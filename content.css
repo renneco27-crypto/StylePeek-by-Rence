@@ -159,6 +159,15 @@
   transform: none !important;
 }
 
+#sp-select-badge.sp-badge-bottom {
+  top: auto !important;
+  bottom: -34px !important;
+}
+
+#sp-select-badge.sp-badge-hidden {
+  display: none !important;
+}
+
 #sp-select-badge .sp-badge-info {
   display: inline-flex !important;
   align-items: center !important;
@@ -167,7 +176,14 @@
   white-space: nowrap !important;
   flex-shrink: 0 !important;
   margin: 0 !important;
-  padding: 0 !important;
+  padding: 2px 4px !important;
+  border-radius: 4px !important;
+  cursor: pointer !important;
+  transition: background-color 0.12s ease !important;
+}
+
+#sp-select-badge .sp-badge-info:hover {
+  background: rgba(244, 243, 238, 0.14) !important;
 }
 
 #sp-select-badge span {

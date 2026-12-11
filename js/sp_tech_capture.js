@@ -185,83 +185,101 @@
   }
 
   /* ══════════════════════════════════════════════════════════
-     Full-Page Site Auto-Scroll Capture & Download
+     Full-Page Site Auto-Scroll Capture & Download (Full Frontend Code)
      ══════════════════════════════════════════════════════════ */
-  async function captureVisibleViewport() {
-    if (window.showToast) window.showToast("Scrolling down panel to capture full page...");
+  const AD_SCRIPT_OR_FRAME_RE = /(googlesyndication\.com|doubleclick\.net|googleadservices\.com|pagead|adsbygoogle|adservice\.google|taboola\.com|outbrain\.com)/i;
+
+  function isStylePeekOrAdScript(scriptEl) {
+    if (!scriptEl) return true;
+    const id = (scriptEl.id || "").toLowerCase();
+    if (id.startsWith("sp-") && id !== "sp-state-data" && id !== "sp-offline-runtime") return true;
+    const src = (scriptEl.getAttribute("src") || "").trim();
+    if (src.startsWith("chrome-extension://") || src.startsWith("moz-extension://")) return true;
+    if (src && AD_SCRIPT_OR_FRAME_RE.test(src)) return true;
+    return false;
+  }
+
+  async function captureVisibleViewport(options = {}) {
+    const keepScripts = options.keepScripts !== false;
+    const doAutoScroll = options.autoScroll !== false;
+    if (window.showToast) window.showToast("Capturing full frontend HTML, CSS, 3D & scripts...");
 
     try {
       const origScrollX = window.scrollX || window.pageXOffset || 0;
       const origScrollY = window.scrollY || window.pageYOffset || 0;
 
-      // 1. Auto-scroll down website panel and window
-      try {
-        const promoteLazy = () => {
-          document.querySelectorAll("img, [data-src], [data-lazy-src], [data-original], [data-lazy], [data-bg], [data-bg-url]").forEach(el => {
-            if (el.tagName === "IMG" && el.loading === "lazy") el.loading = "eager";
-            const lazySrc = el.getAttribute("data-src") || el.getAttribute("data-lazy-src") || el.getAttribute("data-original") || el.getAttribute("data-lazy");
-            if (lazySrc && el.tagName === "IMG" && (!el.src || el.src.startsWith("data:image/svg") || el.src.startsWith("data:image/gif"))) {
-              el.src = lazySrc;
-            }
-            const bgSrc = el.getAttribute("data-bg") || el.getAttribute("data-bg-url");
-            if (bgSrc && !el.style.backgroundImage) {
-              el.style.backgroundImage = `url("${bgSrc}")`;
-            }
-          });
-        };
-        promoteLazy();
+      // 1. Auto-scroll down website panel and window to trigger lazy images/chunks
+      if (doAutoScroll) {
+        try {
+          const promoteLazy = () => {
+            document.querySelectorAll("img, [data-src], [data-lazy-src], [data-original], [data-lazy], [data-bg], [data-bg-url]").forEach(el => {
+              if (el.tagName === "IMG" && el.loading === "lazy") el.loading = "eager";
+              const lazySrc = el.getAttribute("data-src") || el.getAttribute("data-lazy-src") || el.getAttribute("data-original") || el.getAttribute("data-lazy");
+              if (lazySrc && el.tagName === "IMG" && (!el.src || el.src.startsWith("data:image/svg") || el.src.startsWith("data:image/gif"))) {
+                el.src = lazySrc;
+              }
+              const bgSrc = el.getAttribute("data-bg") || el.getAttribute("data-bg-url");
+              if (bgSrc && !el.style.backgroundImage) {
+                el.style.backgroundImage = `url("${bgSrc}")`;
+              }
+            });
+          };
+          promoteLazy();
 
-        const candidates = Array.from(document.querySelectorAll("main, [role='main'], [class*='deck'], [class*='slide'], [class*='panel'], [class*='content'], article, section, div"));
-        let scrollablePanel = null;
-        let maxScrollHeight = 0;
-        for (const el of candidates) {
-          if (el.clientHeight > 150 && el.scrollHeight > el.clientHeight + 60) {
-            const cs = window.getComputedStyle(el);
-            const oy = cs.overflowY || cs.overflow;
-            if (oy === "auto" || oy === "scroll" || oy === "overlay") {
-              if (el.scrollHeight > maxScrollHeight) {
-                maxScrollHeight = el.scrollHeight;
-                scrollablePanel = el;
+          const candidates = Array.from(document.querySelectorAll("main, [role='main'], [class*='deck'], [class*='slide'], [class*='panel'], [class*='content'], article, section, div"));
+          let scrollablePanel = null;
+          let maxScrollHeight = 0;
+          for (const el of candidates) {
+            if (el.clientHeight > 150 && el.scrollHeight > el.clientHeight + 60) {
+              const cs = window.getComputedStyle(el);
+              const oy = cs.overflowY || cs.overflow;
+              if (oy === "auto" || oy === "scroll" || oy === "overlay") {
+                if (el.scrollHeight > maxScrollHeight) {
+                  maxScrollHeight = el.scrollHeight;
+                  scrollablePanel = el;
+                }
               }
             }
           }
-        }
 
-        if (scrollablePanel) {
-          const pOrigY = scrollablePanel.scrollTop;
-          const pTotal = scrollablePanel.scrollHeight;
-          const step = Math.max(250, Math.floor(scrollablePanel.clientHeight * 0.65));
-          for (let pos = 0; pos <= pTotal; pos += step) {
-            scrollablePanel.scrollTop = pos;
+          if (scrollablePanel) {
+            const pOrigY = scrollablePanel.scrollTop;
+            const pTotal = scrollablePanel.scrollHeight;
+            const step = Math.max(250, Math.floor(scrollablePanel.clientHeight * 0.65));
+            for (let pos = 0; pos <= pTotal; pos += step) {
+              scrollablePanel.scrollTop = pos;
+              promoteLazy();
+              await new Promise(r => setTimeout(r, 65));
+            }
+            scrollablePanel.scrollTop = pTotal;
             promoteLazy();
-            await new Promise(r => setTimeout(r, 65));
+            await new Promise(r => setTimeout(r, 120));
+            scrollablePanel.scrollTop = pOrigY;
+            await new Promise(r => setTimeout(r, 80));
           }
-          scrollablePanel.scrollTop = pTotal;
-          promoteLazy();
-          await new Promise(r => setTimeout(r, 120));
-          scrollablePanel.scrollTop = pOrigY;
-          await new Promise(r => setTimeout(r, 50));
-        }
 
-        const scrollHeight = Math.max(
-          document.body ? document.body.scrollHeight : 0,
-          document.documentElement ? document.documentElement.scrollHeight : 0,
-          window.innerHeight
-        );
-        if (scrollHeight > window.innerHeight + 60) {
-          const step = Math.max(280, Math.floor(window.innerHeight * 0.65));
-          for (let pos = 0; pos <= scrollHeight; pos += step) {
-            window.scrollTo(0, pos);
+          const scrollHeight = Math.max(
+            document.body ? document.body.scrollHeight : 0,
+            document.documentElement ? document.documentElement.scrollHeight : 0,
+            window.innerHeight
+          );
+          if (scrollHeight > window.innerHeight + 60) {
+            const step = Math.max(280, Math.floor(window.innerHeight * 0.65));
+            for (let pos = 0; pos <= scrollHeight; pos += step) {
+              window.scrollTo({ top: pos, behavior: "instant" });
+              promoteLazy();
+              await new Promise(r => setTimeout(r, 65));
+            }
+            window.scrollTo({ top: scrollHeight, behavior: "instant" });
             promoteLazy();
-            await new Promise(r => setTimeout(r, 65));
+            await new Promise(r => setTimeout(r, 120));
+            // Return cleanly to top (0, 0) so scroll-driven hero animations & clip-path/opacity reset!
+            window.scrollTo({ left: 0, top: 0, behavior: "instant" });
+            window.dispatchEvent(new Event("scroll"));
+            await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 280))));
           }
-          window.scrollTo(0, scrollHeight);
-          promoteLazy();
-          await new Promise(r => setTimeout(r, 120));
-          window.scrollTo(origScrollX, origScrollY);
-          await new Promise(r => setTimeout(r, 60));
-        }
-      } catch (e) {}
+        } catch (e) {}
+      }
 
       // 2. Hide extension overlays before cloning
       const toast = document.getElementById("sp-toast");
@@ -278,18 +296,70 @@
       if (root && root.parentNode) root.remove();
       const docClone = document.documentElement.cloneNode(true);
 
-      // Reattach root
+      // Reattach root and restore original scroll position
       if (root) {
         (document.body || document.documentElement).appendChild(root);
         if (state.isEnabled && state.selectedEl && typeof window.updateSelectBox === "function") {
           window.updateSelectBox(state.selectedEl);
         }
       }
+      if (origScrollX || origScrollY) {
+        try { window.scrollTo({ left: origScrollX, top: origScrollY, behavior: "instant" }); } catch {}
+      }
 
-      // 4. Purge extension elements, scripts, ads
-      docClone.querySelectorAll("script, noscript").forEach(s => s.remove());
-      docClone.querySelectorAll("iframe#google_esf, iframe").forEach(f => f.remove());
-      docClone.querySelectorAll("#sp-root, [id^='sp-'], [class^='sp-'], [class*=' sp-'], .sp-popover, #sp-dock, #sp-sidebar-dock, #sp-drawer, #sp-panel, #sp-toast, #sp-select-box, #sp-hover-box, #sp-hover-label").forEach(e => e.remove());
+      // 4. Purge ONLY StylePeek UI overlays and ad/tracker frames — KEEP all frontend scripts & 3D/animations!
+      docClone.querySelectorAll(
+        "#sp-root, #sp-panel, #sp-toast, #sp-select-box, #sp-hover-box, #sp-hover-label, #sp-dock, #sp-sidebar-dock, #sp-drawer, #sp-context-menu, #sp-code-modal, #sp-palette-modal, #sp-h2d-interactive-modal, #sp-snap-guide-h, #sp-snap-guide-v, #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, figma-html-to-design-toolbar, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], amp-ad"
+      ).forEach(e => e.remove());
+
+      docClone.querySelectorAll("iframe").forEach(f => {
+        const fsrc = f.getAttribute("src") || "";
+        if (AD_SCRIPT_OR_FRAME_RE.test(fsrc)) f.remove();
+      });
+
+      // Handle <script> tags: preserve all real frontend JS (Three.js, GSAP, animations, app logic)
+      const clonedScripts = Array.from(docClone.querySelectorAll("script"));
+      for (const s of clonedScripts) {
+        if (isStylePeekOrAdScript(s)) {
+          s.remove();
+          continue;
+        }
+        if (!keepScripts) {
+          const stype = (s.getAttribute("type") || "").toLowerCase();
+          if (stype !== "application/json" && stype !== "application/ld+json" && stype !== "importmap") {
+            s.remove();
+          }
+          continue;
+        }
+        // Inline external classic scripts (e.g. three.min.js, gsap.min.js) so offline/standalone HTML works 100%
+        const rawSrc = (s.getAttribute("src") || "").trim();
+        const stype = (s.getAttribute("type") || "").toLowerCase();
+        if (rawSrc && !rawSrc.startsWith("data:") && !rawSrc.startsWith("blob:")) {
+          try {
+            const absUrl = new URL(rawSrc, window.location.href).href;
+            s.setAttribute("src", absUrl);
+            if (stype !== "module" && (absUrl.startsWith("http://") || absUrl.startsWith("https://"))) {
+              const resp = await fetch(absUrl);
+              if (resp.ok) {
+                const jsText = await resp.text();
+                if (jsText && jsText.length < 4 * 1024 * 1024) {
+                  s.removeAttribute("src");
+                  s.removeAttribute("integrity");
+                  s.removeAttribute("crossorigin");
+                  s.setAttribute("data-sp-inlined-src", absUrl);
+                  s.textContent = jsText.replace(/<\/script/gi, "<\\/script");
+                }
+              }
+            }
+          } catch {}
+        }
+      }
+
+      // Remove stale runtime-generated 3D WebGL canvases (e.g. Three.js data-engine) when scripts are kept
+      // so the live script creates a fresh, active WebGL canvas on load without duplicates
+      if (keepScripts) {
+        docClone.querySelectorAll("canvas[data-engine]").forEach(c => c.remove());
+      }
 
       // 5. Clean residual attributes
       const allClonedNodes = Array.from(docClone.querySelectorAll("*"));
@@ -331,37 +401,76 @@
         }
       }
 
-      // 7. Inline stylesheets
+      // 7. Inline stylesheets (including cross-origin S3/CDN CSS via background.js CORS-free fetch)
+      const fetchCrossOriginText = async (absUrl) => {
+        try {
+          const res = await fetch(absUrl);
+          if (res.ok) return await res.text();
+        } catch {}
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+          return await new Promise((resolve) => {
+            try {
+              chrome.runtime.sendMessage({ action: "fetchText", url: absUrl }, (resp) => {
+                if (chrome.runtime.lastError || !resp || !resp.ok) resolve(null);
+                else resolve(resp.text || null);
+              });
+              setTimeout(() => resolve(null), 8500);
+            } catch { resolve(null); }
+          });
+        }
+        return null;
+      };
+
+      const absolutizeCssUrls = (cssText, baseCssUrl) => {
+        if (!cssText) return "";
+        return cssText.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, q, rawRef) => {
+          const ref = (rawRef || "").trim();
+          if (!ref || ref.startsWith("data:") || ref.startsWith("#") || ref.startsWith("blob:")) return m;
+          try {
+            return `url("${new URL(ref, baseCssUrl).href}")`;
+          } catch {
+            return m;
+          }
+        });
+      };
+
       let fullCSS = `\n/* ── StylePeek Studio: Full-Page Clean Site Export ── */\n* { box-sizing: border-box; }\nhtml { margin: 0; padding: 0; min-height: 100vh; width: 100%; }\nbody { margin: 0; padding: 0; min-height: 100vh; width: 100%; }\n`;
 
-      const styleLinks = Array.from(document.querySelectorAll("link[rel='stylesheet']"));
+      const inlinedHrefs = new Set();
+      const styleLinks = Array.from(document.querySelectorAll("link[rel~='stylesheet'], link[rel='preload'][as='style']"));
       for (const link of styleLinks) {
         const href = link.getAttribute("href");
         if (!href) continue;
+        let absUrl = href;
+        try { absUrl = new URL(href, window.location.href).href; } catch {}
+        if (inlinedHrefs.has(absUrl)) continue;
+
         let inlined = false;
         try {
           if (link.sheet && link.sheet.cssRules) {
             const rulesText = Array.from(link.sheet.cssRules).map(r => r.cssText).join("\n");
             if (rulesText) {
-              fullCSS += `\n/* Inlined from sheet ${href} */\n` + rulesText + "\n";
+              fullCSS += `\n/* Inlined from sheet ${absUrl} */\n` + absolutizeCssUrls(rulesText, absUrl) + "\n";
               inlined = true;
             }
           }
         } catch (e) {}
 
         if (!inlined) {
-          try {
-            const absUrl = new URL(href, window.location.href).href;
-            const res = await fetch(absUrl);
-            if (res.ok) {
-              const text = await res.text();
-              fullCSS += `\n/* Inlined from fetch ${href} */\n` + text + "\n";
-            }
-          } catch (e) {}
+          const fetchedCss = await fetchCrossOriginText(absUrl);
+          if (fetchedCss) {
+            fullCSS += `\n/* Inlined from fetch ${absUrl} */\n` + absolutizeCssUrls(fetchedCss, absUrl) + "\n";
+            inlined = true;
+          }
+        }
+
+        if (inlined) {
+          inlinedHrefs.add(href);
+          inlinedHrefs.add(absUrl);
         }
       }
 
-      const styleTags = Array.from(document.querySelectorAll("style"));
+      const styleTags = Array.from(document.querySelectorAll("head style"));
       for (const st of styleTags) {
         if (st.closest && st.closest("#sp-root")) continue;
         fullCSS += "\n" + (st.textContent || "") + "\n";
@@ -372,7 +481,20 @@
         cloneHead = document.createElement("head");
         docClone.insertBefore(cloneHead, cloneBody);
       }
-      cloneHead.querySelectorAll("link[rel='stylesheet'], style").forEach(el => el.remove());
+
+      // Only remove <link> stylesheets that were actually inlined; keep failed ones with absolute URLs!
+      cloneHead.querySelectorAll("link[rel~='stylesheet'], link[rel='preload'][as='style']").forEach(el => {
+        const rawHref = el.getAttribute("href") || "";
+        let absHref = rawHref;
+        try { absHref = new URL(rawHref, window.location.href).href; } catch {}
+        if (inlinedHrefs.has(rawHref) || inlinedHrefs.has(absHref)) {
+          el.remove();
+        } else if (absHref) {
+          el.setAttribute("href", absHref);
+          if (el.getAttribute("rel") === "preload") el.setAttribute("rel", "stylesheet");
+        }
+      });
+      cloneHead.querySelectorAll("style").forEach(el => el.remove());
 
       if (window.location.protocol.startsWith("http") && window.location.origin && window.location.origin !== "null") {
         let baseEl = cloneHead.querySelector("base");
@@ -384,7 +506,7 @@
       }
 
       const styleEl = document.createElement("style");
-      styleEl.textContent = fullCSS;
+      styleEl.textContent = fullCSS.replace(/<\/style/gi, "<\\/style");
       cloneHead.appendChild(styleEl);
 
       const finalHtml = "<!DOCTYPE html>\n" + docClone.outerHTML;
@@ -483,7 +605,7 @@
         } else if (msg.action === "getStatus") {
           res({ active: state.isEnabled, mode: state.activeToolMode, hasSelection: !!state.selectedEl });
         } else if (msg.action === "captureViewport") {
-          captureVisibleViewport().then(filename => {
+          captureVisibleViewport(msg.options || {}).then(filename => {
             res({ success: true, filename });
           }).catch(err => {
             res({ success: false, error: err?.message || String(err) });

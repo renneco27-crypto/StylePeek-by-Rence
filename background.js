@@ -691,6 +691,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  // 1b. CORS-free text fetch proxy for cross-origin S3/CDN stylesheets & scripts
+  if (msg && msg.action === "fetchText" && msg.url) {
+    fetch(msg.url, { credentials: "omit", signal: AbortSignal.timeout(8000) })
+      .then(async (r) => {
+        if (!r.ok) return sendResponse({ ok: false, status: r.status });
+        const text = await r.text();
+        sendResponse({ ok: true, text });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
   // 2. Get active tool states & HTTP headers for popup
   if (msg && msg.action === "getToolStates") {
     const tabId = msg.tabId || sender?.tab?.id;

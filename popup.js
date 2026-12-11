@@ -948,16 +948,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   const btnCopyLastCode = document.getElementById("btnCopyLastCode");
   const btnToggleFigmaBar = document.getElementById("btnToggleFigmaBar");
 
+  const btnExportPptx = document.getElementById("btnExportPptx");
+  const btnSendLivePptx = document.getElementById("btnSendLivePptx");
+  const btnImportPptxToHtml = document.getElementById("btnImportPptxToHtml");
   const btnExportHtml = document.getElementById("btnExportHtml");
   const btnExportZip = document.getElementById("btnExportZip");
   const btnDetectTech = document.getElementById("btnDetectTech");
   const btnBuildAndroid = document.getElementById("btnBuildAndroid");
 
   const autoScrollToggle = document.getElementById("autoScrollToggle");
+  const paginateSlidesToggle = document.getElementById("paginateSlidesToggle");
   const treeCrawlToggle = document.getElementById("treeCrawlToggle");
   const scrapeLinksToggle = document.getElementById("scrapeLinksToggle");
   const keepScriptsToggle = document.getElementById("keepScriptsToggle");
 
+  const pptxFileInput = document.getElementById("pptxFileInput");
   const zipFileInput = document.getElementById("zipFileInput");
   const parentFolderPicker = document.getElementById("parentFolderPicker");
   const statusPill = document.getElementById("statusPill");
@@ -1305,7 +1310,87 @@ document.addEventListener("DOMContentLoaded", async () => {
     setStatus("Copied Tailwind Config!", "ok");
   });
 
-  // Mode 3: Export HTML (Shares the EXACT same captureVisibleViewport function as on-canvas capture)
+  // Mode 3A: Export Website DOM Boxes as Editable PowerPoint (.PPTX) + Embedded Original HTML
+  async function triggerPptxExport(sendToLivePowerPoint = false) {
+    const activeBtn = sendToLivePowerPoint ? btnSendLivePptx : btnExportPptx;
+    if (activeBtn) activeBtn.disabled = true;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab || !tab.id) throw new Error("No active tab");
+      if (tab.url?.startsWith("chrome://") || tab.url?.startsWith("edge://") || tab.url?.startsWith("about:")) {
+        throw new Error("Cannot export browser system pages");
+      }
+      setStatus(sendToLivePowerPoint ? "Sending live DOM to PowerPoint Studio..." : "Compiling DOM boxes to .PPTX...");
+
+      const exportOpts = {
+        autoScroll: autoScrollToggle?.checked ?? true,
+        paginateSlides: paginateSlidesToggle?.checked ?? true,
+        keepScripts: keepScriptsToggle?.checked ?? true,
+        sendToLivePowerPoint
+      };
+
+      let res = await chrome.tabs.sendMessage(tab.id, { action: "exportPageToPptx", options: exportOpts }).catch(() => null);
+      if (!res?.success) {
+        const pptFiles = [
+          "dist/jszip.min.js",
+          "js/sp_crawler.js",
+          "js/sp_ppt_meta.js",
+          "js/sp_html2pptx.js"
+        ];
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: pptFiles }).catch(() => {});
+        res = await chrome.tabs.sendMessage(tab.id, { action: "exportPageToPptx", options: exportOpts }).catch(() => null);
+      }
+
+      if (res?.success) {
+        const msg = res.openedLive
+          ? `Opened ${res.filename} in PowerPoint`
+          : `Saved ${res.filename} (${res.shapeCount || 0} shapes)`;
+        setStatus(msg, "ok");
+      } else {
+        throw new Error(res?.error || "PPTX export failed on this page.");
+      }
+    } catch (err) {
+      setStatus(`PPTX error: ${err.message || err}`, "err");
+    } finally {
+      if (activeBtn) activeBtn.disabled = false;
+    }
+  }
+
+  btnExportPptx?.addEventListener("click", () => triggerPptxExport(false));
+  btnSendLivePptx?.addEventListener("click", () => triggerPptxExport(true));
+
+  // Mode 3B: Round-Trip PPTX -> Enhanced Original Website .HTML
+  btnImportPptxToHtml?.addEventListener("click", () => {
+    if (pptxFileInput) {
+      pptxFileInput.value = "";
+      pptxFileInput.click();
+    }
+  });
+
+  pptxFileInput?.addEventListener("change", async () => {
+    const file = pptxFileInput.files?.[0];
+    if (!file) return;
+    try {
+      setStatus(`Patching ${file.name} back to .HTML...`);
+      const buf = await file.arrayBuffer();
+      let fallbackHtml = null;
+      try {
+        const stored = await chrome.storage.local.get(["sp_last_pptx_cache"]);
+        fallbackHtml = stored?.sp_last_pptx_cache?.originalHtml || null;
+      } catch {}
+      const converter = window.StylePeek?.pptx2html?.convertPptxArrayBufferToEnhancedHtml;
+      if (!converter) throw new Error("PPTX-to-HTML patcher unavailable");
+      const out = await converter(buf, fallbackHtml);
+      const baseName = file.name.replace(/\.pptx$/i, "");
+      const outBlob = new Blob([out.html], { type: "text/html;charset=utf-8" });
+      await downloadBlobOrDataUrl(outBlob, `${baseName}-enhanced.html`);
+      setStatus(`Built ${baseName}-enhanced.html (${out.patchedCount} boxes)`, "ok");
+    } catch (err) {
+      setStatus(`PPTX->HTML failed: ${err.message || err}`, "err");
+    }
+  });
+
+  // Mode 3C: Export HTML (Shares the EXACT same captureVisibleViewport function as on-canvas capture)
   btnExportHtml?.addEventListener("click", async () => {
     btnExportHtml.disabled = true;
     try {
@@ -1313,17 +1398,21 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!tab || !tab.id) throw new Error("No active tab");
       setStatus("Scrolling down panel & saving HTML...");
 
-      // Send captureViewport to execute captureVisibleViewport() on the tab
-      let res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport" }).catch(() => null);
+      // Send captureViewport with full frontend script/3D preservation options
+      const captureOpts = {
+        keepScripts: keepScriptsToggle?.checked ?? true,
+        autoScroll: autoScrollToggle?.checked ?? true
+      };
+      let res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
       if (!res?.success) {
         // If content script wasn't active on tab, inject content scripts and run
         const spContentFiles = [
-          "technologies.js", "js/sp_utils.js", "js/sp_panel.js", "js/sp_deep_layers.js",
+          "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js", "js/sp_deep_layers.js",
           "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js", "js/sp_inspect.js",
           "js/sp_tech_capture.js", "content.js"
         ];
         await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: spContentFiles }).catch(() => {});
-        res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport" }).catch(() => null);
+        res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
       }
 
       if (res?.success) {
@@ -1348,7 +1437,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       const { zip, websiteName } = await buildWebsiteZipFromTab(tab, {
         autoScroll: autoScrollToggle?.checked ?? true,
         treeCrawl: treeCrawlToggle?.checked ?? true,
-        scrapeLinks: scrapeLinksToggle?.checked ?? false
+        scrapeLinks: scrapeLinksToggle?.checked ?? false,
+        keepScripts: keepScriptsToggle?.checked ?? true
       });
       const content = await zip.generateAsync({ type: "blob" });
       await downloadBlobOrDataUrl(content, `${websiteName}.zip`);

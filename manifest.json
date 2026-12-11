@@ -39,6 +39,7 @@
       "js": [
         "technologies.js",
         "js/sp_utils.js",
+        "js/sp_container_lock.js",
         "js/sp_palette.js",
         "js/sp_panel.js",
         "js/sp_deep_layers.js",
@@ -48,6 +49,9 @@
         "js/sp_inspect.js",
         "js/sp_tech_capture.js",
         "js/sp_crawler.js",
+        "dist/jszip.min.js",
+        "js/sp_ppt_meta.js",
+        "js/sp_html2pptx.js",
         "content.js"
       ],
       "css": ["tokens.css", "content.css"],

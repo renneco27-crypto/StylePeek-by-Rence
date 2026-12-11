@@ -300,6 +300,31 @@
                 <button type="button" class="sp-scale-chip" data-scale="2.0">2x</button>
                 <button type="button" class="sp-scale-chip" data-scale="3.0">3x</button>
               </div>
+              <div class="sp-dimension-inputs-row" style="margin-top:8px;padding-top:8px;border-top:1px solid #DCD9CE;">
+                <div class="sp-dimension-input-col">
+                  <span class="sp-dim-label">Font (cqw)</span>
+                  <div class="sp-stepper-wrap">
+                    <button type="button" class="sp-stepper-btn" id="sp-btn-cqw-minus">-</button>
+                    <input type="number" class="sp-stepper-input" id="sp-input-font-cqw" value="2.5" min="0.2" max="40" step="0.1">
+                    <button type="button" class="sp-stepper-btn" id="sp-btn-cqw-plus">+</button>
+                  </div>
+                </div>
+                <div class="sp-dimension-input-col">
+                  <span class="sp-dim-label">Box / Img (%)</span>
+                  <div class="sp-stepper-wrap">
+                    <button type="button" class="sp-stepper-btn" id="sp-btn-pct-minus">-</button>
+                    <input type="number" class="sp-stepper-input" id="sp-input-width-pct" value="30" min="1" max="100" step="0.5">
+                    <button type="button" class="sp-stepper-btn" id="sp-btn-pct-plus">+</button>
+                  </div>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:8px;flex-wrap:wrap;">
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#57534E;cursor:pointer;">
+                  <input type="checkbox" id="sp-toggle-scale-children" checked style="accent-color:#C84B44;" />
+                  <span>Scale child fonts &amp; images on resize</span>
+                </label>
+                <button type="button" class="sp-scale-chip" id="sp-btn-lock-container" title="Lock element % coords, cqw font & parent picture aspect-ratio">Lock % + cqw</button>
+              </div>
             </div>
           </div>
 

@@ -82,10 +82,24 @@
     selectBox.classList.toggle("sp-deep-mode", state.isDeepLayerMode);
 
     if (selectBadge) {
-      if (r.top < 36) {
-        selectBadge.style.top = "4px";
+      // 3-state temporary tag cycle per selected element: "top" -> (click) "bottom" -> (click) "hidden"
+      const stage = (state.badgeTargetEl === el && state.badgeStage) ? state.badgeStage : "top";
+      if (stage === "hidden") {
+        selectBadge.classList.add("sp-badge-hidden");
+        selectBadge.classList.remove("sp-badge-bottom");
+        return;
+      }
+      selectBadge.classList.remove("sp-badge-hidden");
+
+      if (stage === "bottom") {
+        selectBadge.classList.add("sp-badge-bottom");
+        const spaceBelow = (window.innerHeight || 800) - r.bottom;
+        selectBadge.style.setProperty("top", "auto", "important");
+        selectBadge.style.setProperty("bottom", spaceBelow < 42 ? "4px" : "-34px", "important");
       } else {
-        selectBadge.style.top = "-34px";
+        selectBadge.classList.remove("sp-badge-bottom");
+        selectBadge.style.setProperty("bottom", "auto", "important");
+        selectBadge.style.setProperty("top", r.top < 36 ? "4px" : "-34px", "important");
       }
 
       const tagStr = el.tagName.toLowerCase();
@@ -95,10 +109,46 @@
         ? ` · Deep Layer (${state.deepLayerIndex + 1}/${Math.max(1, state.deepLayerStack.length)})`
         : "";
 
-      const pageX = Math.round(r.left + (window.scrollX || window.pageXOffset || 0));
-      const pageY = Math.round(r.top + (window.scrollY || window.pageYOffset || 0));
+      const rel = SP.containerLock ? SP.containerLock.measureRelativeToContainer(el) : null;
+      const coordText = rel
+        ? `· L:${rel.leftPct}% T:${rel.topPct}% · ${rel.fontCqw}cqw`
+        : `· X: ${Math.round(r.left + (window.scrollX || 0))} Y: ${Math.round(r.top + (window.scrollY || 0))}`;
+      const isLocked = el.getAttribute("data-sp-container-locked") === "true";
+      const clickHint = stage === "top"
+        ? "Click tag to move to bottom"
+        : "Click tag to hide temporarily (reappears after selecting another element)";
 
-      selectBadge.innerHTML = `<div class="sp-badge-info"><span class="sp-badge-tag">${tagStr}</span>${idStr ? `<span class="sp-badge-id">${idStr}</span>` : ""}${clsStr ? `<span class="sp-badge-class">${clsStr}</span>` : ""}<span class="sp-badge-dim">(${Math.round(r.width)}×${Math.round(r.height)})</span><span class="sp-badge-coords">· X: ${pageX} Y: ${pageY}</span>${depthLabel ? `<span class="sp-badge-depth">${depthLabel}</span>` : ""}</div><div class="sp-badge-sep"></div><div class="sp-badge-actions"><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-layer-behind" title="Step 1 layer behind front element">↓ Step Behind</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-code" title="Transform Element Code / Overwrite">Code</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-style" title="Open Style & Alignment">Style</button></div>`;
+      selectBadge.innerHTML = `<div class="sp-badge-info" id="sp-badge-hide-trigger" title="${clickHint}"><span class="sp-badge-tag">${tagStr}</span>${idStr ? `<span class="sp-badge-id">${idStr}</span>` : ""}${clsStr ? `<span class="sp-badge-class">${clsStr}</span>` : ""}<span class="sp-badge-dim">(${Math.round(r.width)}×${Math.round(r.height)})</span><span class="sp-badge-coords">${coordText}</span>${depthLabel ? `<span class="sp-badge-depth">${depthLabel}</span>` : ""}</div><div class="sp-badge-sep"></div><div class="sp-badge-actions"><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-lock-pct" title="Lock element position (%), width (%), font (cqw) & parent aspect-ratio">${isLocked ? "Locked %" : "Lock %"}</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-layer-behind" title="Step 1 layer behind front element">↓ Step Behind</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-code" title="Transform Element Code / Overwrite">Code</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-style" title="Open Style & Alignment">Style</button></div>`;
+
+      // Click 1: top -> bottom; Click 2: bottom -> hidden (resets once another element is selected)
+      selectBadge.querySelector("#sp-badge-hide-trigger")?.addEventListener("click", e => {
+        e.preventDefault(); e.stopPropagation();
+        state.badgeTargetEl = el;
+        if (stage === "top") {
+          state.badgeStage = "bottom";
+          updateSelectBox(el);
+          if (window.spPlayKeyClick) window.spPlayKeyClick(180);
+          if (window.showToast) window.showToast("Tag moved to bottom — click again to hide");
+        } else {
+          state.badgeStage = "hidden";
+          selectBadge.classList.add("sp-badge-hidden");
+          if (window.spPlayKeyClick) window.spPlayKeyClick(150);
+          if (window.showToast) window.showToast("Tag hidden — select another element then re-select to show again");
+        }
+      });
+
+      selectBadge.querySelector("#sp-badge-btn-lock-pct")?.addEventListener("click", async e => {
+        e.preventDefault(); e.stopPropagation();
+        const targetEl = state.selectedEl || el;
+        if (!SP.containerLock || !targetEl) return;
+        const res = await SP.containerLock.lockElementToContainer(targetEl);
+        updateSelectBox(targetEl);
+        if (res && window.showToast) {
+          const css = SP.containerLock.buildLockedCssSnippet(targetEl, res);
+          if (navigator.clipboard && css) navigator.clipboard.writeText(css).catch(() => {});
+          window.showToast(`Locked to parent (${res.metrics.leftPct}%, ${res.metrics.topPct}%, ${res.metrics.fontCqw}cqw) — CSS copied`);
+        }
+      });
 
       selectBadge.querySelector("#sp-badge-btn-layer-behind")?.addEventListener("click", e => {
         e.preventDefault(); e.stopPropagation();
@@ -123,6 +173,8 @@
 
   function clearSelection() {
     state.selectedEl = null;
+    state.badgeTargetEl = null;
+    state.badgeStage = "top";
     state.isTargetLocked = false;
     state.unlockPending = false;
     if (selectBox) selectBox.style.display = "none";
@@ -134,6 +186,12 @@
   function selectElement(el, preserveDeepStack = false, openPanel = true) {
     if (!el || (window.isOwn && window.isOwn(el))) return;
     ensureInspectAttached();
+
+    // Selecting a different element resets the temporary top -> bottom -> hidden cycle
+    if (state.badgeTargetEl && state.badgeTargetEl !== el) {
+      state.badgeTargetEl = null;
+      state.badgeStage = "top";
+    }
 
     if (!preserveDeepStack) {
       if (typeof window.clearPassthroughFrontNodes === "function") window.clearPassthroughFrontNodes();
@@ -193,13 +251,21 @@
     }
     if (typeof window.buildBreadcrumbs === "function") window.buildBreadcrumbs(el);
 
-    // Sync Width & Height into Style Drawer and Mobile Adjuster
+    // Sync Width, Height & Container-Relative cqw / % into Style Drawer and Mobile Adjuster
+    const r = el.getBoundingClientRect();
     const curW = Math.round(r.width);
     const curH = Math.round(r.height);
     const inputW = document.getElementById("sp-input-width");
     const inputH = document.getElementById("sp-input-height");
     if (inputW) inputW.value = curW;
     if (inputH) inputH.value = curH;
+    if (SP.containerLock) {
+      const rel = SP.containerLock.measureRelativeToContainer(el);
+      const inputCqw = document.getElementById("sp-input-font-cqw");
+      const inputPct = document.getElementById("sp-input-width-pct");
+      if (rel && inputCqw) inputCqw.value = rel.fontCqw;
+      if (rel && inputPct) inputPct.value = rel.widthPct;
+    }
     if (typeof window.syncMobileAdjuster === "function") {
       window.syncMobileAdjuster(el, curW, curH);
     }
@@ -351,11 +417,18 @@
       newY = resizeStart.transY - actualDeltaH;
     }
 
+    const prevRectW = state.selectedEl.getBoundingClientRect().width;
     if (window.applySizeToElement) {
       window.applySizeToElement(state.selectedEl, newW, newH);
     } else {
       state.selectedEl.style.width = newW + "px";
       state.selectedEl.style.height = newH + "px";
+    }
+
+    // Proportional child font (cqw) & image (%) scaling when resizing a parent div
+    const scaleChildrenToggle = document.getElementById("sp-toggle-scale-children");
+    if (scaleChildrenToggle && scaleChildrenToggle.checked && SP.containerLock) {
+      SP.containerLock.scaleChildrenProportionallyOnDivResize(state.selectedEl, prevRectW, newW);
     }
 
     if (window.setElementTranslate) window.setElementTranslate(state.selectedEl, newX, newY);
@@ -366,6 +439,13 @@
     const inputH = document.getElementById("sp-input-height");
     if (inputW) inputW.value = newW;
     if (inputH) inputH.value = newH;
+    if (SP.containerLock) {
+      const rel = SP.containerLock.measureRelativeToContainer(state.selectedEl);
+      const inputCqw = document.getElementById("sp-input-font-cqw");
+      const inputPct = document.getElementById("sp-input-width-pct");
+      if (rel && inputCqw) inputCqw.value = rel.fontCqw;
+      if (rel && inputPct) inputPct.value = rel.widthPct;
+    }
     const mobDim = document.getElementById("sp-mob-dim");
     if (mobDim) mobDim.textContent = `${newW}×${newH}`;
   }
@@ -375,6 +455,10 @@
       isResizing = false;
       justFinishedDrag = true;
       setTimeout(() => { justFinishedDrag = false; }, 250);
+      // If container-locked, re-bake final resized geometry into exact % + cqw
+      if (state.selectedEl.getAttribute("data-sp-container-locked") === "true" && SP.containerLock) {
+        SP.containerLock.lockElementToContainer(state.selectedEl).then(() => updateSelectBox(state.selectedEl));
+      }
       const curTrans = window.getElementTranslate ? window.getElementTranslate(state.selectedEl) : { x: 0, y: 0 };
       state.undoStack.push({
         type: "resize",

@@ -141,10 +141,12 @@
     selectBox.style.height = boxH + "px";
     selectBox.classList.remove("sp-deep-mode");
 
-    if (minTop < 36) {
-      selectBadge.style.top = "4px";
+    const spaceBelow = (window.innerHeight || 800) - maxBottom;
+    selectBadge.style.setProperty("top", "auto", "important");
+    if (spaceBelow < 42) {
+      selectBadge.style.setProperty("bottom", "4px", "important");
     } else {
-      selectBadge.style.top = "-34px";
+      selectBadge.style.setProperty("bottom", "-34px", "important");
     }
 
     const pageX = Math.round(minLeft + (window.scrollX || window.pageXOffset || 0));
@@ -312,7 +314,17 @@
             oldTranslate: { x: dragOrigin.elemX, y: dragOrigin.elemY },
             translate: { ...(dragTarget._spTranslate || { x: 0, y: 0 }) }
           });
-          if (window.showToast) window.showToast("Moved layer (Ctrl+Z to undo)");
+          if (dragTarget.getAttribute("data-sp-container-locked") === "true" && SP.containerLock) {
+            const movedEl = dragTarget;
+            SP.containerLock.lockElementToContainer(movedEl).then((res) => {
+              if (typeof window.updateSelectBox === "function") window.updateSelectBox(movedEl);
+              if (res && window.showToast) {
+                window.showToast(`Locked move: left ${res.metrics.leftPct}%, top ${res.metrics.topPct}%`);
+              }
+            });
+          } else if (window.showToast) {
+            window.showToast("Moved layer (Ctrl+Z to undo)");
+          }
         }
         justFinishedDrag = true;
         setTimeout(() => { justFinishedDrag = false; }, 250);

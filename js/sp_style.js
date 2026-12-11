@@ -471,6 +471,11 @@
         state.selectedEl.style.height = newH + "px";
       }
 
+      const scaleKids = document.getElementById("sp-toggle-scale-children");
+      if (scaleKids && scaleKids.checked && SP.containerLock && deltaW !== 0) {
+        SP.containerLock.scaleChildrenProportionallyOnDivResize(state.selectedEl, curW, newW);
+      }
+
       if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
       if (typeof window.syncMobileAdjuster === "function") window.syncMobileAdjuster(state.selectedEl, newW, newH);
       if (window.spPlayKeyClick) window.spPlayKeyClick(240);
@@ -531,6 +536,55 @@
     document.getElementById("sp-btn-reset-transform")?.addEventListener("click", () => {
       const area = document.getElementById("sp-transform-code");
       if (area && state.selectedEl) area.value = state.selectedEl.outerHTML || state.selectedEl.textContent || "";
+    });
+
+    // Container-Locked Proportional Font (cqw) & Image/Box Width (%) Controls
+    const inputCqw = document.getElementById("sp-input-font-cqw");
+    const inputPct = document.getElementById("sp-input-width-pct");
+
+    const applyCqw = async (val) => {
+      if (!state.selectedEl || !SP.containerLock) return;
+      const clamped = Math.round(Math.max(0.2, Math.min(40, Number(val) || 2)) * 100) / 100;
+      if (inputCqw) inputCqw.value = clamped;
+      await SP.containerLock.setElementFontCqw(state.selectedEl, clamped);
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
+      if (window.spPlayKeyClick) window.spPlayKeyClick(210);
+    };
+
+    const applyPct = async (val) => {
+      if (!state.selectedEl || !SP.containerLock) return;
+      const clamped = Math.round(Math.max(1, Math.min(100, Number(val) || 25)) * 100) / 100;
+      if (inputPct) inputPct.value = clamped;
+      await SP.containerLock.setElementWidthPct(state.selectedEl, clamped);
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
+      if (window.spPlayKeyClick) window.spPlayKeyClick(210);
+    };
+
+    document.getElementById("sp-btn-cqw-minus")?.addEventListener("click", () => applyCqw((parseFloat(inputCqw?.value) || 2) - 0.15));
+    document.getElementById("sp-btn-cqw-plus")?.addEventListener("click", () => applyCqw((parseFloat(inputCqw?.value) || 2) + 0.15));
+    inputCqw?.addEventListener("change", () => applyCqw(inputCqw.value));
+
+    document.getElementById("sp-btn-pct-minus")?.addEventListener("click", () => applyPct((parseFloat(inputPct?.value) || 30) - 1));
+    document.getElementById("sp-btn-pct-plus")?.addEventListener("click", () => applyPct((parseFloat(inputPct?.value) || 30) + 1));
+    inputPct?.addEventListener("change", () => applyPct(inputPct.value));
+
+    document.getElementById("sp-btn-lock-container")?.addEventListener("click", async () => {
+      if (!state.selectedEl || !SP.containerLock) {
+        if (window.showToast) window.showToast("Select an element first");
+        return;
+      }
+      const res = await SP.containerLock.lockElementToContainer(state.selectedEl);
+      if (res) {
+        if (inputCqw) inputCqw.value = res.metrics.fontCqw;
+        if (inputPct) inputPct.value = res.metrics.widthPct;
+        const css = SP.containerLock.buildLockedCssSnippet(state.selectedEl, res);
+        if (navigator.clipboard && css) navigator.clipboard.writeText(css).catch(() => {});
+        if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
+        if (window.spPlayKeyClick) window.spPlayKeyClick(240);
+        if (window.showToast) {
+          window.showToast(`Locked ${res.metrics.leftPct}%, ${res.metrics.topPct}% · ${res.metrics.fontCqw}cqw (CSS copied)`);
+        }
+      }
     });
 
     // Dynamic Website Colors Strip in Drawer

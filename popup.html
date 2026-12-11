@@ -543,12 +543,24 @@
   <!-- TAB 4: EXPORT (Full Site & Apps) -->
   <div id="view-export" class="view-panel">
     <!-- One Obvious Primary CTA -->
-    <button id="btnExportHtml" class="btn-primary">
-      <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-      Download Site as .HTML
+    <button id="btnExportPptx" class="btn-primary">
+      <svg class="ico" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      Download Site as .PPTX
     </button>
 
     <div class="secondary-actions">
+      <button id="btnImportPptxToHtml" class="action-link">
+        <span>PPTX to Enhanced .HTML</span>
+        <span class="arrow">&rarr;</span>
+      </button>
+      <button id="btnSendLivePptx" class="action-link">
+        <span>Open Live in PowerPoint Studio</span>
+        <span class="arrow">&rarr;</span>
+      </button>
+      <button id="btnExportHtml" class="action-link">
+        <span>Download Site as .HTML</span>
+        <span class="arrow">&rarr;</span>
+      </button>
       <button id="btnExportZip" class="action-link">
         <span>Download Full Site .ZIP</span>
         <span class="arrow">&rarr;</span>
@@ -568,9 +580,10 @@
       <summary><span>Options</span></summary>
       <div class="options-stack">
         <label><input type="checkbox" id="autoScrollToggle" checked> Auto-Scroll &amp; Render</label>
+        <label><input type="checkbox" id="paginateSlidesToggle" checked> Paginate Slides (16:9)</label>
         <label><input type="checkbox" id="treeCrawlToggle" checked> Capture Button States</label>
         <label><input type="checkbox" id="scrapeLinksToggle"> Include Linked Pages</label>
-        <label><input type="checkbox" id="keepScriptsToggle"> Keep Scripts</label>
+        <label><input type="checkbox" id="keepScriptsToggle" checked> Keep Site Scripts (Round-Trip)</label>
       </div>
     </details>
   </div>
@@ -578,9 +591,13 @@
   <!-- Minimal status output (Law 2: Earned copy only) -->
   <div id="statusText" class="status-bar">Ready</div>
 
+  <input type="file" id="pptxFileInput" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation">
   <input type="file" id="zipFileInput" accept=".zip,application/zip">
   <input type="file" id="parentFolderPicker" webkitdirectory directory multiple>
 
+  <script src="dist/pptx2html.min.js"></script>
+  <script src="js/sp_ppt_meta.js"></script>
+  <script src="js/sp_pptx2html.js"></script>
   <script src="js/sp_android_export.js"></script>
   <script src="popup.js"></script>
 </body>
