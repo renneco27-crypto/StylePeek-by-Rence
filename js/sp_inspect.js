@@ -368,6 +368,8 @@
     resizeDir = dir;
     const r = state.selectedEl.getBoundingClientRect();
     const curTrans = window.getElementTranslate ? window.getElementTranslate(state.selectedEl) : { x: 0, y: 0 };
+    const snap = SP.containerLock ? SP.containerLock.snapshotElementContentForResize(state.selectedEl) : null;
+    const multiSnaps = SP.containerLock ? SP.containerLock.snapshotMultiResize(state.multiSelectedEls, state.selectedEl) : [];
     resizeStart = {
       mouseX: clientX,
       mouseY: clientY,
@@ -376,7 +378,9 @@
       startStyleW: state.selectedEl.style.width,
       startStyleH: state.selectedEl.style.height,
       transX: curTrans.x,
-      transY: curTrans.y
+      transY: curTrans.y,
+      contentSnap: snap,
+      multiSnaps
     };
     if (e) {
       e.preventDefault();
@@ -385,7 +389,7 @@
     }
   }
 
-  function handleResizeMove(clientX, clientY) {
+  function handleResizeMove(clientX, clientY, isShiftHeld = false) {
     if (!isResizing || !state.selectedEl) return;
     const deltaX = clientX - resizeStart.mouseX;
     const deltaY = clientY - resizeStart.mouseY;
@@ -401,23 +405,28 @@
     } else if (resizeDir === "sw") {
       newW = Math.max(8, Math.round(resizeStart.width - deltaX));
       newH = Math.max(8, Math.round(resizeStart.height + deltaY));
-      const actualDeltaW = newW - resizeStart.width;
-      newX = resizeStart.transX - actualDeltaW;
     } else if (resizeDir === "ne") {
       newW = Math.max(8, Math.round(resizeStart.width + deltaX));
       newH = Math.max(8, Math.round(resizeStart.height - deltaY));
-      const actualDeltaH = newH - resizeStart.height;
-      newY = resizeStart.transY - actualDeltaH;
     } else if (resizeDir === "nw") {
       newW = Math.max(8, Math.round(resizeStart.width - deltaX));
       newH = Math.max(8, Math.round(resizeStart.height - deltaY));
-      const actualDeltaW = newW - resizeStart.width;
-      const actualDeltaH = newH - resizeStart.height;
-      newX = resizeStart.transX - actualDeltaW;
-      newY = resizeStart.transY - actualDeltaH;
     }
 
-    const prevRectW = state.selectedEl.getBoundingClientRect().width;
+    // Hold Shift -> lock exact aspect ratio so shape never distorts, only overall size changes
+    if (isShiftHeld && resizeStart.width > 0 && resizeStart.height > 0) {
+      const sx = newW / resizeStart.width;
+      const sy = newH / resizeStart.height;
+      const uScale = Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy;
+      newW = Math.max(8, Math.round(resizeStart.width * uScale));
+      newH = Math.max(8, Math.round(resizeStart.height * uScale));
+    }
+
+    if (resizeDir === "sw" || resizeDir === "nw") newX = resizeStart.transX - (newW - resizeStart.width);
+    if (resizeDir === "ne" || resizeDir === "nw") newY = resizeStart.transY - (newH - resizeStart.height);
+
+    const scaleX = newW / Math.max(1, resizeStart.width);
+    const scaleY = newH / Math.max(1, resizeStart.height);
     if (window.applySizeToElement) {
       window.applySizeToElement(state.selectedEl, newW, newH);
     } else {
@@ -425,10 +434,16 @@
       state.selectedEl.style.height = newH + "px";
     }
 
-    // Proportional child font (cqw) & image (%) scaling when resizing a parent div
+    // Proportionally scale own text, inner text, images & SVGs with the resized element (default ON)
     const scaleChildrenToggle = document.getElementById("sp-toggle-scale-children");
-    if (scaleChildrenToggle && scaleChildrenToggle.checked && SP.containerLock) {
-      SP.containerLock.scaleChildrenProportionallyOnDivResize(state.selectedEl, prevRectW, newW);
+    const shouldScaleContent = !scaleChildrenToggle || scaleChildrenToggle.checked;
+    if (shouldScaleContent && SP.containerLock && resizeStart.contentSnap) {
+      SP.containerLock.applyProportionalResizeScale(state.selectedEl, resizeStart.contentSnap, scaleX, scaleY, isShiftHeld);
+    }
+
+    // Scale any Shift-multi-selected sibling elements proportionally too
+    if (SP.containerLock && resizeStart.multiSnaps && resizeStart.multiSnaps.length) {
+      SP.containerLock.applyMultiResize(resizeStart.multiSnaps, scaleX, scaleY, isShiftHeld, shouldScaleContent);
     }
 
     if (window.setElementTranslate) window.setElementTranslate(state.selectedEl, newX, newY);
@@ -490,9 +505,9 @@
       }, { passive: false });
     });
 
-    // Mouse move & up
+    // Mouse move & up (passes Shift key for aspect-ratio-locked uniform resizing)
     window.addEventListener("mousemove", e => {
-      handleResizeMove(e.clientX, e.clientY);
+      handleResizeMove(e.clientX, e.clientY, e.shiftKey);
     }, true);
 
     window.addEventListener("mouseup", () => {
@@ -612,8 +627,8 @@
         return;
       }
 
-      // Ctrl+Click multi-selection toggle
-      if (e.ctrlKey || e.metaKey) {
+      // Shift+Click or Ctrl/Cmd+Click multi-selection toggle
+      if (e.shiftKey || e.ctrlKey || e.metaKey) {
         if (target && (!window.isPageRootOrFullWrapper || !window.isPageRootOrFullWrapper(target))) {
           if (state.multiSelectedEls.has(target)) {
             state.multiSelectedEls.delete(target);
@@ -628,6 +643,7 @@
             state.selectedEl = target;
             if (window.showToast) window.showToast(`Included element (${state.multiSelectedEls.size} selected)`);
           }
+          if (state.selectedEl) updateSelectBox(state.selectedEl);
           if (typeof window.updateMultiSelectUI === "function") window.updateMultiSelectUI();
           return;
         }

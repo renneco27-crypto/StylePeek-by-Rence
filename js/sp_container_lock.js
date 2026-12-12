@@ -274,6 +274,91 @@
     return `${cSel} {\n  position: relative;\n${aspectLine}  container-type: inline-size;\n}\n${eSel} {\n  position: absolute;\n  left: ${m.leftPct}%;\n  top: ${m.topPct}%;\n  width: ${m.widthPct}%;\n  font-size: ${m.fontCqw}cqw;\n}`;
   }
 
+  /**
+   * Snapshots an element's own font/padding and all inner text/image/SVG descendants
+   * at the start of a resize drag so scaling stays drift-free and proportional.
+   */
+  function snapshotElementContentForResize(el) {
+    if (!el || el.nodeType !== 1) return null;
+    const cs = window.getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    const hasOwnText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+    const items = [];
+    const descendants = el.querySelectorAll("*");
+    descendants.forEach((child) => {
+      if (window.isOwn && window.isOwn(child)) return;
+      const ccs = window.getComputedStyle(child);
+      const cr = child.getBoundingClientRect();
+      const tag = child.tagName ? child.tagName.toUpperCase() : "";
+      const isMedia = tag === "IMG" || tag === "SVG" || tag === "VIDEO" || tag === "CANVAS";
+      const childHasText = !isMedia && Array.from(child.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+      if (isMedia || childHasText) {
+        items.push({
+          node: child,
+          isMedia,
+          fontSize: parseFloat(ccs.fontSize) || 0,
+          width: cr.width,
+          height: cr.height
+        });
+      }
+    });
+    return {
+      width: Math.max(1, r.width),
+      height: Math.max(1, r.height),
+      hasOwnText,
+      fontSize: parseFloat(cs.fontSize) || 0,
+      items
+    };
+  }
+
+  /**
+   * Proportionally scales an element's own text AND inner text/images/SVGs during resize.
+   */
+  function applyProportionalResizeScale(el, snap, scaleX, scaleY, isUniform) {
+    if (!el || !snap) return;
+    const ratio = isUniform ? scaleX : Math.sqrt(Math.max(0.05, scaleX * scaleY));
+    if (!Number.isFinite(ratio) || ratio <= 0) return;
+
+    if (snap.hasOwnText && snap.fontSize > 0) {
+      el.style.setProperty("font-size", `${round2(Math.max(6, snap.fontSize * ratio))}px`, "important");
+    }
+    for (const item of snap.items) {
+      if (item.isMedia) {
+        if (item.width > 0) {
+          item.node.style.setProperty("width", `${round2(Math.max(4, item.width * scaleX))}px`, "important");
+        }
+        if (item.height > 0) {
+          const hScale = isUniform ? scaleX : scaleY;
+          item.node.style.setProperty("height", `${round2(Math.max(4, item.height * hScale))}px`, "important");
+        }
+      } else if (item.fontSize > 0) {
+        item.node.style.setProperty("font-size", `${round2(Math.max(6, item.fontSize * ratio))}px`, "important");
+      }
+    }
+  }
+
+  function snapshotMultiResize(multiSet, primaryEl) {
+    const list = [];
+    if (!multiSet || multiSet.size <= 1) return list;
+    multiSet.forEach((node) => {
+      if (node === primaryEl) return;
+      const mr = node.getBoundingClientRect();
+      list.push({ node, width: mr.width, height: mr.height, snap: snapshotElementContentForResize(node) });
+    });
+    return list;
+  }
+
+  function applyMultiResize(multiSnaps, scaleX, scaleY, isUniform, shouldScaleContent) {
+    if (!multiSnaps || !multiSnaps.length) return;
+    multiSnaps.forEach((ms) => {
+      const mw = Math.max(8, Math.round(ms.width * scaleX));
+      const mh = Math.max(8, Math.round(ms.height * (isUniform ? scaleX : scaleY)));
+      if (window.applySizeToElement) window.applySizeToElement(ms.node, mw, mh);
+      else { ms.node.style.width = mw + "px"; ms.node.style.height = mh + "px"; }
+      if (shouldScaleContent && ms.snap) applyProportionalResizeScale(ms.node, ms.snap, scaleX, scaleY, isUniform);
+    });
+  }
+
   SP.containerLock = {
     findReferenceContainer,
     measureRelativeToContainer,
@@ -283,6 +368,10 @@
     setElementFontCqw,
     setElementWidthPct,
     scaleChildrenProportionallyOnDivResize,
+    snapshotElementContentForResize,
+    applyProportionalResizeScale,
+    snapshotMultiResize,
+    applyMultiResize,
     buildLockedCssSnippet
   };
 
