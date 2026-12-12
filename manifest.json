@@ -40,6 +40,7 @@
         "technologies.js",
         "js/sp_utils.js",
         "js/sp_container_lock.js",
+        "js/sp_smart_cut.js",
         "js/sp_palette.js",
         "js/sp_panel.js",
         "js/sp_deep_layers.js",

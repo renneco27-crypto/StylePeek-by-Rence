@@ -275,28 +275,35 @@
   }
 
   /**
-   * Snapshots an element's own font/padding and all inner text/image/SVG descendants
-   * at the start of a resize drag so scaling stays drift-free and proportional.
+   * Snapshots an element's own font/padding/line-height/alignment and all inner text/image/SVG descendants
+   * at the start of a resize drag so scaling stays drift-free, centered, and strictly inside the box.
    */
   function snapshotElementContentForResize(el) {
     if (!el || el.nodeType !== 1) return null;
     const cs = window.getComputedStyle(el);
     const r = el.getBoundingClientRect();
+    const tag = el.tagName ? el.tagName.toUpperCase() : "";
     const hasOwnText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
+    const isCentered =
+      cs.textAlign === "center" ||
+      cs.justifyContent === "center" ||
+      tag === "BUTTON" ||
+      (tag === "A" && (cs.display.includes("flex") || cs.display === "inline-block" || parseFloat(cs.borderRadius) > 4));
     const items = [];
     const descendants = el.querySelectorAll("*");
     descendants.forEach((child) => {
       if (window.isOwn && window.isOwn(child)) return;
       const ccs = window.getComputedStyle(child);
       const cr = child.getBoundingClientRect();
-      const tag = child.tagName ? child.tagName.toUpperCase() : "";
-      const isMedia = tag === "IMG" || tag === "SVG" || tag === "VIDEO" || tag === "CANVAS";
+      const ctag = child.tagName ? child.tagName.toUpperCase() : "";
+      const isMedia = ctag === "IMG" || ctag === "SVG" || ctag === "VIDEO" || ctag === "CANVAS";
       const childHasText = !isMedia && Array.from(child.childNodes).some((n) => n.nodeType === 3 && n.textContent.trim().length > 0);
       if (isMedia || childHasText) {
         items.push({
           node: child,
           isMedia,
           fontSize: parseFloat(ccs.fontSize) || 0,
+          lineHeight: parseFloat(ccs.lineHeight) || 0,
           width: cr.width,
           height: cr.height
         });
@@ -305,34 +312,101 @@
     return {
       width: Math.max(1, r.width),
       height: Math.max(1, r.height),
+      display: cs.display || "",
+      flexDirection: cs.flexDirection || "",
+      isCentered,
       hasOwnText,
       fontSize: parseFloat(cs.fontSize) || 0,
+      lineHeight: parseFloat(cs.lineHeight) || 0,
+      padT: parseFloat(cs.paddingTop) || 0,
+      padR: parseFloat(cs.paddingRight) || 0,
+      padB: parseFloat(cs.paddingBottom) || 0,
+      padL: parseFloat(cs.paddingLeft) || 0,
       items
     };
   }
 
   /**
-   * Proportionally scales an element's own text AND inner text/images/SVGs during resize.
+   * Proportionally scales an element's own text, padding, line-height AND inner text/images/SVGs,
+   * preserving center alignment and guaranteeing text stays strictly inside the resized div box.
    */
   function applyProportionalResizeScale(el, snap, scaleX, scaleY, isUniform) {
     if (!el || !snap) return;
-    const ratio = isUniform ? scaleX : Math.sqrt(Math.max(0.05, scaleX * scaleY));
+    const ratio = isUniform ? scaleX : Math.min(scaleX, scaleY);
     if (!Number.isFinite(ratio) || ratio <= 0) return;
 
-    if (snap.hasOwnText && snap.fontSize > 0) {
-      el.style.setProperty("font-size", `${round2(Math.max(6, snap.fontSize * ratio))}px`, "important");
+    el.style.setProperty("box-sizing", "border-box", "important");
+    el.style.setProperty("overflow", "hidden", "important");
+
+    // Scale padding proportionally so buttons/cards don't push text out when shrunk
+    if (snap.padT || snap.padR || snap.padB || snap.padL) {
+      el.style.setProperty(
+        "padding",
+        `${round2(snap.padT * scaleY)}px ${round2(snap.padR * scaleX)}px ${round2(snap.padB * scaleY)}px ${round2(snap.padL * scaleX)}px`,
+        "important"
+      );
     }
+
+    // Keep centered pills/buttons/containers dead-center inside their box
+    if (snap.isCentered) {
+      const targetDisplay = snap.display.startsWith("inline") ? "inline-flex" : "flex";
+      el.style.setProperty("display", targetDisplay, "important");
+      el.style.setProperty("align-items", "center", "important");
+      el.style.setProperty("justify-content", "center", "important");
+      el.style.setProperty("text-align", "center", "important");
+    }
+
+    // Wrap & contain text inside the resized box
+    el.style.setProperty("white-space", "normal", "important");
+    el.style.setProperty("overflow-wrap", "break-word", "important");
+    el.style.setProperty("word-break", "break-word", "important");
+
+    if (snap.hasOwnText && snap.fontSize > 0) {
+      let fs = Math.max(6, snap.fontSize * ratio);
+      el.style.setProperty("font-size", `${round2(fs)}px`, "important");
+      el.style.setProperty("line-height", "1.15", "important");
+      // Auto-fit pass: if text still overflows width or height, shrink font smoothly to fit inside box
+      for (let pass = 0; pass < 3; pass++) {
+        const ow = el.scrollWidth > el.clientWidth + 1 ? el.clientWidth / Math.max(1, el.scrollWidth) : 1;
+        const oh = el.scrollHeight > el.clientHeight + 1 ? el.clientHeight / Math.max(1, el.scrollHeight) : 1;
+        const fit = Math.min(ow, oh);
+        if (fit >= 0.98 || fs <= 6) break;
+        fs = Math.max(6, fs * fit * 0.96);
+        el.style.setProperty("font-size", `${round2(fs)}px`, "important");
+      }
+    }
+
     for (const item of snap.items) {
       if (item.isMedia) {
         if (item.width > 0) {
           item.node.style.setProperty("width", `${round2(Math.max(4, item.width * scaleX))}px`, "important");
+          item.node.style.setProperty("max-width", "100%", "important");
         }
         if (item.height > 0) {
           const hScale = isUniform ? scaleX : scaleY;
           item.node.style.setProperty("height", `${round2(Math.max(4, item.height * hScale))}px`, "important");
         }
       } else if (item.fontSize > 0) {
+        item.node.style.setProperty("max-width", "100%", "important");
+        item.node.style.setProperty("white-space", "normal", "important");
+        item.node.style.setProperty("overflow-wrap", "break-word", "important");
         item.node.style.setProperty("font-size", `${round2(Math.max(6, item.fontSize * ratio))}px`, "important");
+        item.node.style.setProperty("line-height", "1.2", "important");
+      }
+    }
+
+    // Final container-wide auto-fit pass for multi-child divs (like Image 4: Central Office / address)
+    if (snap.items.length > 0 && el.clientWidth > 10 && el.clientHeight > 10) {
+      const ow = el.scrollWidth > el.clientWidth + 2 ? el.clientWidth / Math.max(1, el.scrollWidth) : 1;
+      const oh = el.scrollHeight > el.clientHeight + 2 ? el.clientHeight / Math.max(1, el.scrollHeight) : 1;
+      const fit = Math.min(ow, oh);
+      if (fit < 0.98) {
+        for (const item of snap.items) {
+          if (!item.isMedia && item.fontSize > 0) {
+            const cur = parseFloat(item.node.style.fontSize) || item.fontSize * ratio;
+            item.node.style.setProperty("font-size", `${round2(Math.max(6, cur * fit * 0.95))}px`, "important");
+          }
+        }
       }
     }
   }
