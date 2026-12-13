@@ -245,7 +245,10 @@
     const htmlCs = window.getComputedStyle(document.documentElement);
     const pageBg = normalizeColorObj(bodyCs.backgroundColor) || normalizeColorObj(htmlCs.backgroundColor) || { hex: "#FFFFFF", alpha: 1 };
 
-    const allNodes = Array.from((document.body || document.documentElement).querySelectorAll("*"));
+    const rawNodes = Array.from((document.body || document.documentElement).querySelectorAll("*"));
+    const allNodes = (SP.sceneExtractor && SP.sceneExtractor.sortElementsByStackingContext)
+      ? SP.sceneExtractor.sortElementsByStackingContext(rawNodes, document.body || document.documentElement)
+      : rawNodes;
     let idx = 0;
 
     for (const el of allNodes) {
@@ -264,11 +267,23 @@
       }
 
       const rect = el.getBoundingClientRect();
-      const absX = rect.left + scrollX;
-      const absY = rect.top + scrollY;
-      const w = rect.width;
-      const h = rect.height;
+      const rawAbsRect = { left: rect.left + scrollX, top: rect.top + scrollY, width: rect.width, height: rect.height };
+      const tf = (SP.sceneExtractor && SP.sceneExtractor.decomposeCssTransform)
+        ? SP.sceneExtractor.decomposeCssTransform(cs.transform, el.offsetWidth, el.offsetHeight, rawAbsRect)
+        : { rotDeg: 0, pitchDeg: 0, yawDeg: 0, tz: 0 };
+
+      let absX = tf.unrotatedX !== undefined ? tf.unrotatedX : rawAbsRect.left;
+      let absY = tf.unrotatedY !== undefined ? tf.unrotatedY : rawAbsRect.top;
+      let w = tf.unrotatedW !== undefined ? tf.unrotatedW : rawAbsRect.width;
+      let h = tf.unrotatedH !== undefined ? tf.unrotatedH : rawAbsRect.height;
       if (w < 6 || h < 6 || absX + w < 0 || absY + h < 0) continue;
+
+      const clipRes = (SP.sceneExtractor && SP.sceneExtractor.computeOverflowClip)
+        ? SP.sceneExtractor.computeOverflowClip(el, absX, absY, w, h, scrollX, scrollY)
+        : { visible: true, x: absX, y: absY, w, h, crop: null };
+      if (!clipRes.visible) continue;
+      absX = clipRes.x; absY = clipRes.y; w = clipRes.w; h = clipRes.h;
+      const imgCrop = clipRes.crop;
 
       const bgObj = normalizeColorObj(cs.backgroundColor);
       const borderW = parseFloat(cs.borderTopWidth || "0") || 0;
@@ -288,7 +303,19 @@
       const parentTagged = el.parentElement && el.parentElement.closest ? el.parentElement.closest("[data-ppt-dom-id]") : null;
       const parentCs = el.parentElement ? window.getComputedStyle(el.parentElement) : null;
 
-      const borderRadiusPx = parseFloat(cs.borderTopLeftRadius || "0") || 0;
+      const corners = [
+        parseFloat(cs.borderTopLeftRadius || "0") || 0,
+        parseFloat(cs.borderTopRightRadius || "0") || 0,
+        parseFloat(cs.borderBottomRightRadius || "0") || 0,
+        parseFloat(cs.borderBottomLeftRadius || "0") || 0
+      ];
+      const borderRadiusPx = Math.round((corners[0] + corners[1] + corners[2] + corners[3]) / 4);
+      const textLines = (leafText && SP.sceneExtractor && SP.sceneExtractor.extractExactTextLines)
+        ? SP.sceneExtractor.extractExactTextLines(el, leafText)
+        : (leafText ? leafText.split(/\r?\n/) : []);
+      if (leafText && !bgObj && !borderObj && !hasBgGrad && !isMedia) {
+        w = Math.round(w * 1.02 * 100) / 100;
+      }
       const textColorObj = normalizeColorObj(cs.color) || { hex: "#1C1C1E", alpha: 1 };
       const fontSizePx = parseFloat(cs.fontSize || "16") || 16;
       const fontWeight = cs.fontWeight || "400";
@@ -347,12 +374,12 @@
           base: {
             x: Math.round(absX * 100) / 100,
             y: Math.round(absY * 100) / 100,
-            z: 0,
+            z: Math.round((tf.tz || 0) * 100) / 100,
             width: Math.round(w * 100) / 100,
             height: Math.round(h * 100) / 100,
-            pitch: 0,
-            yaw: 0,
-            roll: 0,
+            pitch: tf.pitchDeg || 0,
+            yaw: tf.yawDeg || 0,
+            roll: tf.rotDeg || 0,
             opacity: bgObj ? Math.round(opacity * bgObj.alpha * 1000) / 1000 : opacity,
             scale: 1,
             fill: bgObj ? bgObj.hex : "transparent",
@@ -383,23 +410,28 @@
       };
 
       items.push({
+        el,
         domId,
         tag,
         absX,
         absY,
         w,
         h,
+        rotDeg: tf.rotDeg || 0,
+        corners,
         bgObj,
         borderObj,
         borderW,
         borderRadiusPx,
         leafText,
+        textLines,
         textColorObj,
         fontSizePx,
         fontWeight,
         fontFamily,
         textAlign,
         imageDataUri,
+        imgCrop,
         meta
       });
     }
@@ -441,15 +473,26 @@
     const cyEmu = Math.round(slideH * EMU_PER_PX);
     const bgHexClean = (extracted.pageBg?.hex || "#FFFFFF").replace("#", "");
 
-    // Group items into slides
-    const slidesItems = Array.from({ length: slideCount }, () => []);
-    for (const item of extracted.items) {
-      const sIdx = paginate ? Math.min(slideCount - 1, Math.max(0, Math.floor(item.absY / slideH))) : 0;
-      const localY = paginate ? (item.absY - sIdx * slideH) : item.absY;
-      const clonedMeta = JSON.parse(JSON.stringify(item.meta));
-      clonedMeta.states.base.y = Math.round(localY * 100) / 100;
-      clonedMeta.states.base.pageAbsY = Math.round(item.absY * 100) / 100;
-      slidesItems[sIdx].push(Object.assign({}, item, { localY, meta: clonedMeta }));
+    // Group items into slides (or live Web Animations API RDP-segmented Morph slides with pre-wired ROYGBIV noodles!)
+    const liveAnimSlides = (options.captureAnimations !== false && SP.sceneExtractor && SP.sceneExtractor.captureLiveAnimationsToMorphSlides)
+      ? SP.sceneExtractor.captureLiveAnimationsToMorphSlides(extracted.items, slideH)
+      : null;
+
+    let slidesItems;
+    let finalSlideCount = slideCount;
+    if (liveAnimSlides && liveAnimSlides.length >= 2) {
+      slidesItems = liveAnimSlides;
+      finalSlideCount = liveAnimSlides.length;
+    } else {
+      slidesItems = Array.from({ length: slideCount }, () => []);
+      for (const item of extracted.items) {
+        const sIdx = paginate ? Math.min(slideCount - 1, Math.max(0, Math.floor(item.absY / slideH))) : 0;
+        const localY = paginate ? (item.absY - sIdx * slideH) : item.absY;
+        const clonedMeta = JSON.parse(JSON.stringify(item.meta));
+        clonedMeta.states.base.y = Math.round(localY * 100) / 100;
+        clonedMeta.states.base.pageAbsY = Math.round(item.absY * 100) / 100;
+        slidesItems[sIdx].push(Object.assign({}, item, { localY, meta: clonedMeta }));
+      }
     }
 
     // Core package files
@@ -526,7 +569,7 @@
     ];
     const slideShapeMetas = [];
 
-    for (let sIdx = 0; sIdx < slideCount; sIdx++) {
+    for (let sIdx = 0; sIdx < finalSlideCount; sIdx++) {
       const slideNum = sIdx + 1;
       const presRelId = `rId${slideNum + 2}`;
       slideIdEntries.push(`    <p:sldId id="${256 + sIdx}" r:id="${presRelId}"/>`);
@@ -559,6 +602,13 @@
           const imgRelId = `rId${relSeq++}`;
           slideRels.push(`  <Relationship Id="${imgRelId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/${mediaFile}"/>`);
 
+          const rotAttrPic = it.rotDeg && Math.abs(it.rotDeg) > 0.05
+            ? ` rot="${Math.round((((it.rotDeg % 360) + 360) % 360) * 60000)}"`
+            : "";
+          const srcRectXml = it.imgCrop
+            ? `\n          <a:srcRect l="${it.imgCrop.l}" t="${it.imgCrop.t}" r="${it.imgCrop.r}" b="${it.imgCrop.b}"/>`
+            : "";
+
           shapesXml += `
       <p:pic>
         <p:nvPicPr>
@@ -567,24 +617,31 @@
           <p:nvPr/>
         </p:nvPicPr>
         <p:blipFill>
-          <a:blip r:embed="${imgRelId}"/>
+          <a:blip r:embed="${imgRelId}"/>${srcRectXml}
           <a:stretch><a:fillRect/></a:stretch>
         </p:blipFill>
         <p:spPr>
-          <a:xfrm><a:off x="${xEmu}" y="${yEmu}"/><a:ext cx="${wEmu}" cy="${hEmu}"/></a:xfrm>
+          <a:xfrm${rotAttrPic}><a:off x="${xEmu}" y="${yEmu}"/><a:ext cx="${wEmu}" cy="${hEmu}"/></a:xfrm>
           <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
         </p:spPr>
       </p:pic>`;
           continue;
         }
 
-        // Standard vector box / card / typography shape
-        const isRounded = it.borderRadiusPx >= 2;
+        // Standard vector box / card / typography shape (with 4-corner custom yellow handles when corners differ!)
+        const rotAttrSp = it.rotDeg && Math.abs(it.rotDeg) > 0.05
+          ? ` rot="${Math.round((((it.rotDeg % 360) + 360) % 360) * 60000)}"`
+          : "";
+        const cArr = it.corners || [it.borderRadiusPx || 0, it.borderRadiusPx || 0, it.borderRadiusPx || 0, it.borderRadiusPx || 0];
+        const unequalC = !(cArr[0] === cArr[1] && cArr[1] === cArr[2] && cArr[2] === cArr[3]);
+        const isRounded = it.borderRadiusPx >= 2 || cArr.some(v => v >= 2);
         const minSide = Math.max(1, Math.min(it.w, it.h));
         const adjVal = isRounded ? Math.min(50000, Math.round((it.borderRadiusPx / minSide) * 100000)) : 0;
-        const geomXml = isRounded
-          ? `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adjVal}"/></a:avLst></a:prstGeom>`
-          : `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`;
+        const geomXml = (unequalC && SP.sceneExtractor && SP.sceneExtractor.buildFourCornerOpenXmlCustGeom)
+          ? SP.sceneExtractor.buildFourCornerOpenXmlCustGeom(it.w, it.h, cArr)
+          : (isRounded
+            ? `<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adjVal}"/></a:avLst></a:prstGeom>`
+            : `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`);
 
         let fillXml = "<a:noFill/>";
         if (it.bgObj && it.bgObj.hex) {
@@ -601,13 +658,13 @@
           lineXml = `<a:ln w="${lnW}"><a:solidFill><a:srgbClr val="${it.borderObj.hex.replace("#", "")}"/></a:solidFill></a:ln>`;
         }
 
-        let txBodyXml = `<p:txBody><a:bodyPr wrap="square" rtlCol="0"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>`;
+        let txBodyXml = `<p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0"/><a:lstStyle/><a:p><a:endParaRPr lang="en-US"/></a:p></p:txBody>`;
         if (it.leafText) {
           const ptHundredths = Math.max(600, Math.min(16000, Math.round((it.fontSizePx * 72 / 96) * 100)));
           const isBold = Number(it.fontWeight) >= 600 || it.fontWeight === "bold" ? ' b="1"' : "";
           const algn = it.textAlign === "center" ? "ctr" : it.textAlign === "right" ? "r" : "l";
           const txtHex = (it.textColorObj?.hex || "#1C1C1E").replace("#", "");
-          const lines = it.leafText.split(/\r?\n/);
+          const lines = (it.textLines && it.textLines.length) ? it.textLines : it.leafText.split(/\r?\n/);
           const paras = lines.map(line => `
           <a:p>
             <a:pPr algn="${algn}"/>
@@ -619,7 +676,7 @@
               <a:t>${xmlEsc(line)}</a:t>
             </a:r>
           </a:p>`).join("");
-          txBodyXml = `<p:txBody><a:bodyPr wrap="square" lIns="45720" tIns="27432" rIns="45720" bIns="27432" anchor="ctr"/><a:lstStyle/>${paras}</p:txBody>`;
+          txBodyXml = `<p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="ctr"/><a:lstStyle/>${paras}</p:txBody>`;
         }
 
         shapesXml += `
@@ -630,7 +687,7 @@
           <p:nvPr/>
         </p:nvSpPr>
         <p:spPr>
-          <a:xfrm><a:off x="${xEmu}" y="${yEmu}"/><a:ext cx="${wEmu}" cy="${hEmu}"/></a:xfrm>
+          <a:xfrm${rotAttrSp}><a:off x="${xEmu}" y="${yEmu}"/><a:ext cx="${wEmu}" cy="${hEmu}"/></a:xfrm>
           ${geomXml}
           ${fillXml}
           ${lineXml}
@@ -705,7 +762,7 @@ ${ctOverrides.join("\n")}
 
     return {
       blob,
-      slideCount,
+      slideCount: finalSlideCount,
       shapeCount: extracted.items.length,
       originalHtml: extracted.originalHtml,
       domManifest: extracted.domManifest,

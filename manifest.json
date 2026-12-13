@@ -52,6 +52,7 @@
         "js/sp_crawler.js",
         "dist/jszip.min.js",
         "js/sp_ppt_meta.js",
+        "js/sp_anim_morph_extractor.js",
         "js/sp_html2pptx.js",
         "content.js"
       ],
