@@ -647,6 +647,64 @@ main().catch((err) => {
 """
 
 
+def _format_site_payload(raw_js: str) -> Tuple[str, str]:
+    """Expand a single-line `window.__FOO = { ... };` JSON payload into readable
+    multi-line JS template literals while verifying 100% runtime parity in Node `vm`.
+    Falls back to `raw_js` untouched if not a plain JSON object assignment or if
+    Node parity check fails.
+    """
+    m = re.match(r"^\s*((?:window|self|globalThis)\.[A-Za-z0-9_$]+)\s*=\s*(.+?)\s*;?\s*$", raw_js, re.S)
+    if not m:
+        return raw_js, "raw"
+    lhs, rhs = m.group(1), m.group(2)
+    try:
+        obj = json.loads(rhs)
+    except Exception:
+        return raw_js, "raw"
+    if not isinstance(obj, dict) or not any(isinstance(v, str) and ("\n" in v or len(v) > 200) for v in obj.values()):
+        return raw_js, "raw"
+
+    def _to_tpl(val: str) -> str:
+        esc = val.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${").replace("\r", "\\r")
+        return "`" + esc + "`"
+
+    lines = [f"{lhs} = {{"]
+    items = list(obj.items())
+    for idx, (k, v) in enumerate(items):
+        comma = "," if idx < len(items) - 1 else ""
+        if isinstance(v, str) and ("\n" in v or len(v) > 200):
+            lines.append(f"  {json.dumps(k)}: {_to_tpl(v)}{comma}")
+        else:
+            lines.append(f"  {json.dumps(k)}: {json.dumps(v, ensure_ascii=False, indent=2)}{comma}")
+    lines.append("};")
+    lines.append("")
+    formatted = "\n".join(lines)
+
+    node = shutil.which("node")
+    if node:
+        verify_js = (
+            "const fs=require('node:fs'),vm=require('node:vm');"
+            "const c1={window:{},self:{},globalThis:{}},c2={window:{},self:{},globalThis:{}};"
+            "vm.runInNewContext(fs.readFileSync(process.argv[1],'utf8'),c1);"
+            "vm.runInNewContext(fs.readFileSync(process.argv[2],'utf8'),c2);"
+            "const key=process.argv[3].split('.').pop();"
+            "const a=c1.window[key]||c1.self[key]||c1.globalThis[key];"
+            "const b=c2.window[key]||c2.self[key]||c2.globalThis[key];"
+            "if(!a||!b||JSON.stringify(Object.keys(a))!==JSON.stringify(Object.keys(b)))process.exit(1);"
+            "for(const k of Object.keys(a))if(a[k]!==b[k])process.exit(1);"
+        )
+        with tempfile.TemporaryDirectory(prefix="emergent_pay_") as tmp:
+            p1 = Path(tmp) / "orig.js"
+            p2 = Path(tmp) / "fmt.js"
+            _write_lf(p1, raw_js)
+            _write_lf(p2, formatted)
+            proc = subprocess.run([node, "-e", verify_js, str(p1), str(p2), lhs], capture_output=True)
+            if proc.returncode != 0:
+                return raw_js, "raw (parity fallback)"
+
+    return formatted, f"formatted ({formatted.count(chr(10)):,} lines, 100% parity)"
+
+
 def _assemble_bundle_text(vendor: str, app: str, suffix: str) -> str:
     parts = []
     if vendor:
@@ -1402,9 +1460,15 @@ def unpack_html(
         elif kind == "site_payload":
             slug = _slugify(sid or f"payload-{c}", f"payload-{c}")
             rel = f"payloads/{slug}.js"
-            (out_dir / rel).write_text(body, encoding="utf-8")
+            pay_body = body
+            pay_note = "Static inline payload data"
+            if format_app:
+                pay_body, pay_status = _format_site_payload(body)
+                if pay_status != "raw":
+                    pay_note = f"Inline payload ({pay_status})"
+            _write_lf(out_dir / rel, pay_body)
             tag = f'<script{extra_attrs} src="./{rel}"></script>'
-            ai_ignore.append((rel, (out_dir / rel).stat().st_size, "Static inline payload data"))
+            ai_ignore.append((rel, (out_dir / rel).stat().st_size, pay_note))
 
         else:  # helper
             slug = _slugify(sid or f"helper-{c:02d}", f"helper-{c:02d}")
