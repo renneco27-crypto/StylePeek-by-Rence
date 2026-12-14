@@ -24,20 +24,24 @@ Run the unpacker on the downloaded `.html` file:
 python "C:\Users\yuze2\.gemini\config\skills\emergent-unpack\scripts\emergent_unpack.py" "<path/to/export.html>"
 ```
 
-Optional: pass `--out-dir <folder>` to choose the output folder (defaults to `<stem>-modular`), or `--strict-html` to also run `html-validate` (pure Node.js HTML5 spec linter, no Java required).
+Optional flags:
+- `--out-dir <folder>` — choose output folder (defaults to `<stem>-modular`)
+- `--deobfuscate` — enable `webcrack` deobfuscation + sandboxed `node:vm` custom cipher (ROT/XOR/Base64/`String.fromCharCode`) string folding for obfuscated bundles
+- `--strict-html` — also run `html-validate` (pure Node.js HTML5 spec linter, no Java required)
+- `--no-unminify`, `--no-annotate`, `--no-assets`, `--no-format`, `--no-graphify` — opt out of individual stages
 
 This automatically:
-- Separates Base64 asset caches into `data-payload.js`
+- Separates Base64 asset caches into `data-payload.js`, indexes every embedded asset into `src/ASSETS_MANIFEST.md`, decodes any embedded 3D `.glb` models to `assets/*.glb`, and runs `gltf-transform inspect --format md` into `src/*.GLB_INSPECT.md` so AI and Graphify can read 3D meshes, materials, textures, and animations in plain Markdown
 - Extracts `<style>` blocks into `styles.css` and removes remote `<base href="http...">` tags so local `./` paths work on `file://` and `localhost`
-- Splits the main bundle 3 ways into `vendor/vendor-prefix.js` (minified vendor libs) + `src/app.js` (**`webcrack` AST-unminified + Prettier multi-line formatted + Babel behavioral JSDoc annotations** `/** @symbol ... @renders ... @strings ... @calls ... */`) + `vendor/vendor-suffix.js` (closing IIFE wrapper), keeping `app.bundle.js` synced (pass `--no-unminify`, `--no-annotate`, or `--no-format` to opt out)
+- Splits the main bundle 3 ways into `vendor/vendor-prefix.js` (minified vendor libs) + `src/app.js` (**`webcrack` AST-unminified + Prettier multi-line formatted + Babel behavioral JSDoc annotations** `/** @symbol ... @renders ... @strings ... @calls ... */`) + `vendor/vendor-suffix.js` (closing IIFE wrapper), keeping `app.bundle.js` synced
 - Generates `src/SYMBOL_GRAPH.md` mapping every minified symbol (`Yx`, `Kx`, `Jx`, etc.) to its exact line number, inferred role (`ReactComponent`, `ThreeJSWorld`, `CanvasProcedural`, `MathOrGeometryHelper`), UI text strings, rendered DOM tags, React hooks, WebGL/DOM APIs, and caller/callee graph
 - Extracts `window.__*` data blobs into `payloads/` and small inline scripts into `helpers/`
 - Writes `PROJECT_MAP.md` and `emergent-manifest.json`
 - Runs JS (`node --check` V8 parser), CSS (braces/parens/quotes/comments), HTML (tag balance + local link existence), and 3-way bundle parity checks
-- Runs `graphify update <out-dir>/src --force` (0 LLM tokens) to build `src/graphify-out/graph.json`, `graph.html`, and `GRAPH_REPORT.md` indexing **only** the editable app code + behavioral symbol graph (pass `--no-graphify` to skip)
+- Runs `graphify update <out-dir>/src --force` (0 LLM tokens) to build `src/graphify-out/graph.json`, `graph.html`, and `GRAPH_REPORT.md` indexing **only** the editable app code, behavioral symbol graph, and 3D/asset manifests
 
-### 2. Read `PROJECT_MAP.md`, `src/SYMBOL_GRAPH.md` & Graphify Report First
-Open `<stem>-modular/PROJECT_MAP.md` and `<stem>-modular/src/SYMBOL_GRAPH.md` (plus `src/graphify-out/GRAPH_REPORT.md`) to locate any minified component by UI text, rendered DOM tag, or behavior before reading `src/app.js`:
+### 2. Read `PROJECT_MAP.md`, `src/SYMBOL_GRAPH.md` & `src/ASSETS_MANIFEST.md` First
+Open `<stem>-modular/PROJECT_MAP.md`, `src/SYMBOL_GRAPH.md`, and `src/ASSETS_MANIFEST.md` (plus any `src/*.GLB_INSPECT.md` and `src/graphify-out/GRAPH_REPORT.md`) to locate any minified component or 3D mesh/material before reading `src/app.js`:
 - **Edit ONLY**: `index.html`, `src/app.js`, `styles.css`, and small `helpers/*.js`
 - **NEVER open or read**: `data-payload.js`, `vendor/vendor-prefix.js`, `vendor/vendor-suffix.js`, `app.bundle.js`, or large `payloads/*.js`
 - **Query the graph**: `graphify query "<question>" --graph "<stem>-modular/src/graphify-out/graph.json"`

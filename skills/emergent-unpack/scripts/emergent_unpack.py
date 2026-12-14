@@ -24,10 +24,13 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -45,6 +48,7 @@ def _write_lf(path: Path, text: str) -> None:
 _FORMAT_APP_CJS = r"""
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { execSync } = require('node:child_process');
 
 function loadPkg(name) {
@@ -64,13 +68,13 @@ function tryLoadPkg(name) {
   }
 }
 
-function tryLoadBabelParser() {
-  const candidates = ['@babel/parser'];
+function tryLoadBabelMod(modName) {
+  const candidates = [modName];
   try {
     const globalRoot = execSync('npm root -g', { encoding: 'utf8' }).trim();
     candidates.push(
-      path.join(globalRoot, 'webcrack', 'node_modules', '@babel', 'parser'),
-      path.join(globalRoot, '@babel', 'parser')
+      path.join(globalRoot, 'webcrack', 'node_modules', ...modName.split('/')),
+      path.join(globalRoot, ...modName.split('/'))
     );
   } catch {}
   for (const p of candidates) {
@@ -79,6 +83,98 @@ function tryLoadBabelParser() {
     } catch {}
   }
   return null;
+}
+
+function tryLoadBabelParser() {
+  return tryLoadBabelMod('@babel/parser');
+}
+
+function deobfuscateCustomCiphers(code) {
+  const parser = tryLoadBabelMod('@babel/parser');
+  const traverseMod = tryLoadBabelMod('@babel/traverse');
+  const generateMod = tryLoadBabelMod('@babel/generator');
+  const t = tryLoadBabelMod('@babel/types');
+  if (!parser || !traverseMod || !generateMod || !t) return { code, count: 0 };
+
+  const traverse = traverseMod.default || traverseMod;
+  const generate = generateMod.default || generateMod;
+
+  const WRAP_PREFIX = 'function __EMERGENT_DEOBF__() {\n';
+  let ast;
+  try {
+    ast = parser.parse(`${WRAP_PREFIX}${code}\n}`, {
+      sourceType: 'unambiguous',
+      errorRecovery: true,
+      plugins: ['jsx', 'classProperties', 'classPrivateProperties', 'classPrivateMethods', 'optionalChaining', 'nullishCoalescingOperator'],
+    });
+  } catch {
+    return { code, count: 0 };
+  }
+
+  const sandbox = vm.createContext({
+    String, Array, Number, Math, parseInt, parseFloat,
+    decodeURIComponent, unescape,
+    atob: (b64) => Buffer.from(b64, 'base64').toString('binary'),
+  });
+
+  const decoderFunctions = new Set();
+  traverse(ast, {
+    FunctionDeclaration(p) {
+      const name = p.node.id && p.node.id.name;
+      if (!name || name === '__EMERGENT_DEOBF__') return;
+      const fnCode = generate(p.node).code;
+      if (/fromCharCode|charCodeAt|atob|parseInt|\^|<<|>>/.test(fnCode) && !/window|document|fetch|XMLHttpRequest/.test(fnCode)) {
+        try {
+          vm.runInContext(fnCode, sandbox, { timeout: 50 });
+          decoderFunctions.add(name);
+        } catch {}
+      }
+    },
+  });
+
+  let replaced = 0;
+  traverse(ast, {
+    CallExpression(p) {
+      const callee = p.node.callee;
+      if (
+        t.isIdentifier(callee) &&
+        decoderFunctions.has(callee.name) &&
+        p.node.arguments.length > 0 &&
+        p.node.arguments.every((arg) => t.isStringLiteral(arg) || t.isNumericLiteral(arg))
+      ) {
+        try {
+          const callCode = generate(p.node).code;
+          const decrypted = vm.runInContext(callCode, sandbox, { timeout: 20 });
+          if (typeof decrypted === 'string' || typeof decrypted === 'number') {
+            p.replaceWith(t.valueToNode(decrypted));
+            replaced++;
+            return;
+          }
+        } catch {}
+      }
+      const ev = p.evaluate();
+      if (ev.confident && (typeof ev.value === 'string' || typeof ev.value === 'number')) {
+        p.replaceWith(t.valueToNode(ev.value));
+        replaced++;
+      }
+    },
+    BinaryExpression(p) {
+      const ev = p.evaluate();
+      if (ev.confident && (typeof ev.value === 'string' || typeof ev.value === 'number')) {
+        p.replaceWith(t.valueToNode(ev.value));
+        replaced++;
+      }
+    },
+  });
+
+  if (replaced === 0) return { code, count: 0 };
+  const out = generate(ast, { retainLines: false }).code.trim();
+  const openBrace = out.indexOf('{');
+  const closeBrace = out.lastIndexOf('}');
+  if (openBrace !== -1 && closeBrace > openBrace) {
+    return { code: out.slice(openBrace + 1, closeBrace).trim(), count: replaced };
+  }
+  return { code, count: 0 };
 }
 
 const REACT_HOOKS = new Set([
@@ -440,11 +536,12 @@ function scanJsTokens(code, stopWhenDepthDropsBelow = null, initialDepth = 0) {
 }
 
 async function main() {
-  const [prefixPath, rawAppPath, outAppPath, outSuffixPath, unminifyFlag, annotateFlag, outGraphMdPath] = process.argv.slice(2);
+  const [prefixPath, rawAppPath, outAppPath, outSuffixPath, unminifyFlag, annotateFlag, outGraphMdPath, deobfFlag] = process.argv.slice(2);
   const wantUnminify = unminifyFlag !== '0';
   const wantAnnotate = annotateFlag !== '0';
+  const wantDeobf = deobfFlag === '1';
   const prettier = loadPkg('prettier');
-  const webcrackMod = wantUnminify ? tryLoadPkg('webcrack') : null;
+  const webcrackMod = (wantUnminify || wantDeobf) ? tryLoadPkg('webcrack') : null;
   const webcrackFn = webcrackMod && (webcrackMod.webcrack || webcrackMod.default);
 
   const prefixCode = fs.readFileSync(prefixPath, 'utf8');
@@ -457,13 +554,14 @@ async function main() {
   const suffix = splitIndex !== -1 ? rawAppCode.slice(splitIndex) : '';
 
   let unminified = false;
+  let deobfCount = 0;
   if (webcrackFn) {
     try {
       const wrapped = `function __EMERGENT_WRAP__() {\n${cleanApp}\n}`;
       const res = await webcrackFn(wrapped, {
         unpack: false,
-        deobfuscate: false,
-        unminify: true,
+        deobfuscate: wantDeobf,
+        unminify: wantUnminify || wantDeobf,
         jsx: false,
         mangle: false,
       });
@@ -475,9 +573,16 @@ async function main() {
         unminified = true;
       }
     } catch (e) {
-      // Gracefully fall back to Prettier-only if webcrack rejects exotic syntax
       unminified = false;
     }
+  }
+
+  if (wantDeobf) {
+    try {
+      const dr = deobfuscateCustomCiphers(cleanApp);
+      cleanApp = dr.code;
+      deobfCount = dr.count;
+    } catch {}
   }
 
   const START_SENTINEL = '/*___EMERGENT_APP_START___*/';
@@ -531,7 +636,8 @@ async function main() {
 
   fs.writeFileSync(outAppPath, formattedApp, 'utf8');
   fs.writeFileSync(outSuffixPath, suffix.trim() ? suffix.trim() + '\n' : '', 'utf8');
-  console.log(`${unminified ? 'WEBCRACK+PRETTIER' : 'PRETTIER'}|${annotatedCount}`);
+  const tag = wantDeobf ? 'DEOBF+WEBCRACK+PRETTIER' : (unminified ? 'WEBCRACK+PRETTIER' : 'PRETTIER');
+  console.log(`${tag}|${annotatedCount}|${deobfCount}`);
 }
 
 main().catch((err) => {
@@ -557,8 +663,9 @@ def _format_app_with_prettier(
     unminify: bool = True,
     annotate: bool = True,
     out_graph_md: Optional[Path] = None,
+    deobfuscate: bool = False,
 ) -> Tuple[Optional[str], Optional[str], str]:
-    """Run embedded Node + webcrack (unminify) + Prettier + Babel behavioral JSDoc annotator.
+    """Run embedded Node + webcrack (unminify/deobfuscate) + custom cipher VM + Prettier + Babel JSDoc annotator.
 
     Returns (formatted_app, suffix_part, status_msg). On any failure returns
     (None, None, reason) so the caller can gracefully fall back to unformatted code.
@@ -589,6 +696,7 @@ def _format_app_with_prettier(
             "1" if unminify else "0",
             "1" if annotate else "0",
             str(out_graph_md) if (annotate and out_graph_md) else "",
+            "1" if deobfuscate else "0",
         ]
         proc = subprocess.run(
             cmd,
@@ -612,10 +720,17 @@ def _format_app_with_prettier(
             return None, None, f"post-format node --check failed: {msg}"
 
         raw_out = (proc.stdout or "").strip()
-        mode_tag, _, sym_cnt = raw_out.partition("|")
-        mode_tag = mode_tag or "PRETTIER"
+        parts = raw_out.split("|")
+        mode_tag = parts[0] if parts else "PRETTIER"
+        sym_cnt = parts[1] if len(parts) > 1 else "0"
+        deobf_cnt = parts[2] if len(parts) > 2 else "0"
         line_count = formatted_app.count("\n")
-        label = "webcrack + Prettier" if mode_tag == "WEBCRACK+PRETTIER" else "Prettier"
+        if mode_tag == "DEOBF+WEBCRACK+PRETTIER":
+            label = f"deobf({deobf_cnt}) + webcrack + Prettier"
+        elif mode_tag == "WEBCRACK+PRETTIER":
+            label = "webcrack + Prettier"
+        else:
+            label = "Prettier"
         ann_str = f", {sym_cnt} JSDoc symbols" if (sym_cnt and sym_cnt != "0") else ""
         return formatted_app, suffix_part, f"{label} ({line_count:,} lines{ann_str})"
 
@@ -998,6 +1113,117 @@ def run_all_checks(out_dir: Path, strict_html: bool = False) -> bool:
     return all_ok
 
 
+def _inspect_glb_bytes_fallback(raw: bytes, glb_name: str) -> str:
+    """Pure-Python GLB Chunk-0 JSON inspector fallback if gltf-transform is unavailable."""
+    if len(raw) < 20 or raw[:4] != b"glTF":
+        return f"# GLB Inspect: `{glb_name}`\n\n(Not a valid binary glTF header)\n"
+    chunk_len, chunk_type = struct.unpack_from("<II", raw, 12)
+    if chunk_type != 0x4E4F534A:  # 'JSON'
+        return f"# GLB Inspect: `{glb_name}`\n\n(Missing JSON chunk)\n"
+    meta = json.loads(raw[20 : 20 + chunk_len].decode("utf-8", errors="replace"))
+    lines = [
+        f"# 3D Model Inspect: `{glb_name}` ({_fmt_size(len(raw))})",
+        "",
+        f"- **Meshes**: {len(meta.get('meshes', []))} — " + ", ".join(m.get("name", f"mesh_{i}") for i, m in enumerate(meta.get("meshes", []))[:15]),
+        f"- **Nodes**: {len(meta.get('nodes', []))} — " + ", ".join(n.get("name", f"node_{i}") for i, n in enumerate(meta.get("nodes", []))[:20]),
+        f"- **Materials**: {len(meta.get('materials', []))} — " + ", ".join(m.get("name", f"mat_{i}") for i, m in enumerate(meta.get("materials", []))[:15]),
+        f"- **Textures/Images**: {len(meta.get('images', []))}",
+        f"- **Animations**: {len(meta.get('animations', []))} — " + ", ".join(a.get("name", f"anim_{i}") for i, a in enumerate(meta.get("animations", []))[:10]),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def inspect_base64_assets(out_dir: Path) -> int:
+    """Extract deduplicated Base64 asset metadata from data-payload*.js into
+    src/ASSETS_MANIFEST.md and inspect any embedded 3D .glb models with
+    `gltf-transform inspect --format md` so Graphify and AI agents can read 3D
+    meshes, materials, textures, and animations in plain Markdown."""
+    payload_files = sorted(out_dir.glob("data-payload*.js"))
+    if not payload_files:
+        return 0
+
+    # Map sha256 -> {mime, raw_bytes, keys: [...]}
+    seen: Dict[str, Dict] = {}
+    pat = re.compile(r'"([^"]{1,300})"\s*:\s*"data:([^;,"]+);base64,([^"]+)"')
+    for pf in payload_files:
+        txt = pf.read_text(encoding="utf-8", errors="replace")
+        for m in pat.finditer(txt):
+            key, mime, b64 = m.group(1), m.group(2).lower(), m.group(3)
+            h = hashlib.sha256(b64.encode("ascii", errors="ignore")).hexdigest()[:16]
+            if h not in seen:
+                try:
+                    raw = base64.b64decode(b64, validate=False)
+                except Exception:
+                    continue
+                seen[h] = {"mime": mime, "raw": raw, "keys": [key]}
+            elif key not in seen[h]["keys"]:
+                seen[h]["keys"].append(key)
+
+    if not seen:
+        return 0
+
+    assets_dir = out_dir / "assets"
+    src_dir = out_dir / "src"
+    gltf_cli = shutil.which("gltf-transform")
+
+    md_lines = [
+        "# Embedded Base64 Assets Manifest (`data-payload.js`)",
+        "",
+        "Auto-extracted metadata for all offline Base64 assets cached in `data-payload.js` so AI agents and Graphify can inspect images, textures, SVGs, and 3D `.glb` models without reading raw Base64 blobs.",
+        "",
+        "| Asset / Route | MIME Type | Decoded Size | Notes / 3D Inspection |",
+        "| :--- | :--- | ---: | :--- |",
+    ]
+
+    glb_count = 0
+    for h, entry in sorted(seen.items(), key=lambda kv: len(kv[1]["raw"]), reverse=True):
+        raw = entry["raw"]
+        mime = entry["mime"]
+        keys = entry["keys"]
+        # Pick shortest human-friendly route as primary label
+        primary = min(keys, key=len)
+        is_glb = (
+            raw[:4] == b"glTF"
+            or "gltf-binary" in mime
+            or primary.lower().endswith(".glb")
+        )
+        note = f"{len(keys)} URL alias(es)"
+        if is_glb:
+            glb_count += 1
+            assets_dir.mkdir(exist_ok=True)
+            stem = _slugify(Path(primary).stem or f"model_{glb_count}", f"model_{glb_count}")
+            glb_path = assets_dir / f"{stem}.glb"
+            glb_path.write_bytes(raw)
+            inspect_md_path = src_dir / f"{stem}.GLB_INSPECT.md"
+
+            report_md = None
+            if gltf_cli:
+                proc = subprocess.run(
+                    [gltf_cli, "inspect", str(glb_path), "--format", "md"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                if proc.returncode == 0 and proc.stdout.strip():
+                    report_md = f"# 3D Model Inspect: `{primary}` ({_fmt_size(len(raw))})\n\n" + proc.stdout.strip() + "\n"
+            if not report_md:
+                report_md = _inspect_glb_bytes_fallback(raw, primary)
+            _write_lf(inspect_md_path, report_md)
+            note = f"3D GLB decoded -> `assets/{stem}.glb`, inspected -> `src/{stem}.GLB_INSPECT.md`"
+            print(f"  [3D GLB] {primary} ({_fmt_size(len(raw))}) -> src/{stem}.GLB_INSPECT.md")
+
+        md_lines.append(
+            f"| `{primary}` | `{mime}` | {_fmt_size(len(raw))} | {note} |"
+        )
+
+    md_lines.append("")
+    _write_lf(src_dir / "ASSETS_MANIFEST.md", "\n".join(md_lines))
+    print(f"  [ASSETS] Indexed {len(seen)} unique Base64 assets ({glb_count} 3D GLB) -> src/ASSETS_MANIFEST.md")
+    return len(seen)
+
+
 def run_graphify_update(out_dir: Path) -> bool:
     """Automatically run `graphify update <out_dir>/src --force` (0 LLM tokens)
     so the unpacked editable app code has an up-to-date knowledge graph ready for AI."""
@@ -1048,6 +1274,8 @@ def unpack_html(
     format_app: bool = True,
     unminify_app: bool = True,
     annotate_app: bool = True,
+    deobfuscate_app: bool = False,
+    inspect_assets: bool = True,
 ) -> bool:
     raw = html_path.read_text(encoding="utf-8")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1133,6 +1361,7 @@ def unpack_html(
                     unminify=unminify_app,
                     annotate=annotate_app,
                     out_graph_md=(out_dir / graph_md_rel) if annotate_app else None,
+                    deobfuscate=deobfuscate_app,
                 )
                 if fmt_app is not None and fmt_suffix is not None:
                     app_part = fmt_app
@@ -1267,6 +1496,8 @@ def unpack_html(
         print(f"  [IGNORE] {rel:<24s} {_fmt_size(sz):>10s} — {desc}")
 
     ok = run_all_checks(out_dir, strict_html=strict_html)
+    if inspect_assets:
+        inspect_base64_assets(out_dir)
     if update_graphify:
         run_graphify_update(out_dir)
     return ok
@@ -1336,7 +1567,9 @@ def main() -> None:
     ap.add_argument("--strict-html", action="store_true", help="Also run `html-validate` (HTML5 spec linter) on index.html")
     ap.add_argument("--no-format", action="store_true", help="Skip Prettier multi-line formatting of src/app.js")
     ap.add_argument("--no-unminify", action="store_true", help="Skip webcrack AST unminification (Prettier-only formatting)")
+    ap.add_argument("--deobfuscate", action="store_true", help="Enable webcrack deobfuscation + sandboxed node:vm custom cipher (ROT/XOR/Base64) string folding")
     ap.add_argument("--no-annotate", action="store_true", help="Skip Babel behavioral JSDoc annotations and SYMBOL_GRAPH.md")
+    ap.add_argument("--no-assets", action="store_true", help="Skip Base64 asset manifest & 3D .glb gltf-transform inspection")
     ap.add_argument("--no-graphify", action="store_true", help="Skip automatic `graphify update` on src/")
     ap.add_argument("--pack", action="store_true", help="Repack modular folder into a single standalone .html")
     ap.add_argument("-o", "--output", type=Path, help="Output .html path when using --pack")
@@ -1347,6 +1580,8 @@ def main() -> None:
     do_format = not args.no_format
     do_unminify = not args.no_unminify
     do_annotate = not args.no_annotate
+    do_deobf = args.deobfuscate
+    do_assets = not args.no_assets
 
     if args.check:
         ok = run_all_checks(target, strict_html=args.strict_html)
@@ -1373,6 +1608,8 @@ def main() -> None:
         format_app=do_format,
         unminify_app=do_unminify,
         annotate_app=do_annotate,
+        deobfuscate_app=do_deobf,
+        inspect_assets=do_assets,
     )
     raise SystemExit(0 if ok else 1)
 
