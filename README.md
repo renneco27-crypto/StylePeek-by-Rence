@@ -185,11 +185,31 @@ The **Pinpoint Backgrounds** engine solves this automatically:
 
 ## 📦 AI-Friendly Single-HTML Unpacker (`emergent_unpack.py`)
 
-Single-file `.html` exports from StylePeek / Emergent can grow to 10–20 MB due to inlined Base64 asset caches (`sp-network-replay`) and minified vendor libraries. Use the bundled [`emergent_unpack.py`](./emergent_unpack.py) CLI (or the included Antigravity skill at [`skills/emergent-unpack/`](./skills/emergent-unpack/SKILL.md)) to split any single-file export into small, AI-editable files with automatic JS/CSS/HTML syntax checks and Graphify indexing:
+Single-file `.html` exports from StylePeek / Emergent can grow to 10–20 MB due to inlined Base64 asset caches (`sp-network-replay`) and minified vendor libraries. Use the bundled [`emergent_unpack.py`](./emergent_unpack.py) CLI (or the included Antigravity skill at [`skills/emergent-unpack/`](./skills/emergent-unpack/SKILL.md)) to split any single-file export into small, AI-editable files with automatic JS/CSS/HTML syntax checks, 3D `.glb` inspection, and Graphify indexing.
 
+### Prerequisites (What to Download)
+1. **Python 3.10+** — `emergent_unpack.py` uses Python's standard library (zero extra `pip` packages required for core unpacking).
+2. **Node.js (v18+ recommended)** — Used for `node --check` V8 JS syntax validation and running the AST tools.
+3. **Global npm tools** (install once on your device):
+   ```powershell
+   npm install -g prettier webcrack @gltf-transform/cli html-validate
+   ```
+   - `prettier` — Multi-line AST formatting for `src/app.js`
+   - `webcrack` — Unminifies Terser comma-chains/`!0`/`void 0` + provides `@babel/*` for behavioral JSDoc annotations, `SYMBOL_GRAPH.md`, and `--deobfuscate`
+   - `@gltf-transform/cli` — Inspects embedded 3D `.glb` models into `src/*.GLB_INSPECT.md` (falls back to built-in Python GLB inspector if omitted)
+   - `html-validate` — Optional offline HTML5 spec linter used when passing `--strict-html`
+4. **Graphify (optional, auto-detected)** — Automatically builds `src/graphify-out/` knowledge graphs on unpack and `--rebuild`:
+   ```powershell
+   pip install graphifyy
+   ```
+
+### Usage
 ```powershell
-# 1. Unpack any StylePeek / Emergent single-file .html + run JS/CSS/HTML checks + Graphify update
+# 1. Unpack any StylePeek / Emergent single-file .html + unminify + JSDoc + 3D GLB inspect + Graphify
 python emergent_unpack.py "path/to/export.html"
+
+#    Optional: add --deobfuscate for ROT/XOR/cipher string folding
+python emergent_unpack.py "path/to/export.html" --deobfuscate
 
 # 2. After editing src/app.js or styles.css, rebuild bundle + syntax-check + refresh Graphify
 python emergent_unpack.py --rebuild "export-modular"
