@@ -1,0 +1,724 @@
+#!/usr/bin/env python3
+"""
+Emergent / StylePeek Single-File HTML Unpacker, Validator & Repacker
+====================================================================
+A general-purpose tool for turning any large single-file HTML export
+(e.g., from Emergent / StylePeek) into a small, AI-friendly modular project
+with automatic JS/CSS/HTML syntax checking and 1-command single-file repacking.
+
+Usage:
+  # 1. Unpack ANY Emergent HTML export into <name>-modular/ + run syntax checks
+  python scripts/emergent_unpack.py "MyApp.html"
+  python scripts/emergent_unpack.py "MyApp.html" --out-dir ./my-app-modular
+
+  # 2. After AI edits src/app.js or styles.css, rebuild bundle + run syntax checks
+  python scripts/emergent_unpack.py --rebuild ./my-app-modular
+
+  # 3. Run JS + CSS + HTML syntax & link checks on demand (exits 1 on any error)
+  python scripts/emergent_unpack.py --check ./my-app-modular
+
+  # 4. Pack back into a single standalone offline .html file
+  python scripts/emergent_unpack.py --pack ./my-app-modular -o "MyApp_fixed.html"
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+import sys
+from html.parser import HTMLParser
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+
+VOID_ELEMENTS = frozenset(
+    {
+        "area", "base", "br", "col", "embed", "hr", "img", "input",
+        "link", "meta", "param", "source", "track", "wbr",
+    }
+)
+
+
+def _fmt_size(n_bytes: int) -> str:
+    if n_bytes >= 1024 * 1024:
+        return f"{n_bytes / (1024 * 1024):.2f} MB"
+    return f"{n_bytes / 1024:.1f} KB"
+
+
+def _slugify(text: str, fallback: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "-", text.strip()).strip("-.")
+    return cleaned or fallback
+
+
+def _get_attr(attrs_str: str, name: str) -> Optional[str]:
+    m = re.search(
+        rf'(?:^|\s){re.escape(name)}\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))',
+        attrs_str,
+        re.I,
+    )
+    if not m:
+        return None
+    return m.group(1) or m.group(2) or m.group(3) or ""
+
+
+def _find_vendor_app_split(bundle_js: str) -> Tuple[int, str]:
+    """Heuristically find a safe boundary between minified vendor libs and app code.
+
+    Returns (split_index, reason). If no safe boundary is found, returns (0, 'none')
+    so the entire bundle stays in src/app.js without breaking any closure.
+    """
+    n = len(bundle_js)
+    if n < 50_000:
+        return 0, "small_bundle_no_split_needed"
+
+    # 1. End of Three.js WebGLRenderer class (common in 3D Emergent exports)
+    m = re.search(
+        r"unpackColorSpace\s*=\s*[A-Za-z0-9_$.]+\([^)]*\)\s*\}\s*\}",
+        bundle_js,
+    )
+    if m and 0.3 * n < m.end() < 0.98 * n:
+        return m.end(), "after_threejs_webglrenderer"
+
+    # 2. End of Webpack CJS module map + runtime (`var e={...},t={};function n(i){...}`)
+    m = re.search(
+        r"\}\s*,\s*[a-zA-Z_$]=\{\}\s*;\s*function\s+[a-zA-Z_$]\([a-zA-Z_$]\)\{[^}]{20,300}\}",
+        bundle_js,
+    )
+    if m and 0.1 * n < m.end() < 0.95 * n:
+        return m.end(), "after_webpack_cjs_runtime"
+
+    return 0, "no_safe_split_found"
+
+
+def _classify_script(
+    idx: int, attrs_str: str, body: str, all_sizes: List[int]
+) -> str:
+    """Classify an inline <script> block generically."""
+    if _get_attr(attrs_str, "src") is not None:
+        return "external"
+
+    # Leave non-JavaScript <script> blocks (JSON-LD, importmap, templates, etc.) inline
+    stype = (_get_attr(attrs_str, "type") or "").strip().lower()
+    if stype and stype not in ("text/javascript", "application/javascript", "module", ""):
+        return "external"
+
+    if not body.strip():
+        return "external"
+
+    sid = (_get_attr(attrs_str, "id") or "").lower()
+    inlined_src = (_get_attr(attrs_str, "data-sp-inlined-src") or "").lower()
+    size = len(body.encode("utf-8"))
+    head = body.lstrip()[:300]
+
+    # 1. StylePeek / Emergent offline asset replay cache (Base64 map)
+    if sid == "sp-network-replay" or (
+        size > 100_000
+        and ('"data:' in body[:5000] or "'data:" in body[:5000])
+        and ("var C=" in body[:400] or "window.fetch" in body[-4000:])
+    ):
+        return "data_payload"
+
+    # 2. Main application bundle (Webpack / Vite / CRA)
+    if inlined_src and any(k in inlined_src for k in ("main.", "index.", "app.", "bundle.")):
+        return "app_bundle"
+    if size > 100_000 and any(
+        tok in body for tok in ("createRoot", "ReactDOM", "__webpack_require__", "react.element")
+    ):
+        return "app_bundle"
+
+    # 3. Large static data payload (window.__* / JSON blob)
+    if size > 20_000 and (
+        re.match(r"^(?:window|self|globalThis)\.__[A-Za-z0-9_]+\s*=", head)
+        or "payload" in sid
+        or "data" in sid
+    ):
+        return "site_payload"
+
+    # 4. Fallback: if it's the largest non-replay script and > 80KB, treat as bundle
+    if size > 80_000 and size == max(all_sizes):
+        return "app_bundle"
+
+    return "helper"
+
+
+# ---------------------------------------------------------------------------
+# Syntax & Integrity Validators (JS, CSS, HTML)
+# ---------------------------------------------------------------------------
+
+
+def check_js_syntax(js_path: Path) -> Tuple[bool, str]:
+    """Validate JavaScript syntax using `node --check` (V8 parser)."""
+    node = shutil.which("node")
+    if not node:
+        return True, "SKIPPED (node not found in PATH)"
+    proc = subprocess.run(
+        [node, "--check", str(js_path)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode == 0:
+        return True, "OK"
+    err = (proc.stderr or proc.stdout).strip()
+    lines = err.splitlines()
+    snippet = "\n    ".join(lines[:6])
+    return False, snippet
+
+
+def check_css_syntax(css_path: Path) -> Tuple[bool, str]:
+    """Check CSS for unclosed comments, unclosed strings, and unbalanced {} / ()."""
+    text = css_path.read_text(encoding="utf-8", errors="replace")
+    i = 0
+    n = len(text)
+    line = 1
+    brace_depth = 0
+    paren_depth = 0
+    in_str: Optional[str] = None
+    in_comment = False
+    comment_start_line = 0
+    str_start_line = 0
+
+    while i < n:
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+
+        if ch == "\n":
+            line += 1
+
+        if in_comment:
+            if ch == "*" and nxt == "/":
+                in_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+
+        if in_str is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+
+        if ch == "/" and nxt == "*":
+            in_comment = True
+            comment_start_line = line
+            i += 2
+            continue
+
+        if ch in ('"', "'"):
+            in_str = ch
+            str_start_line = line
+            i += 1
+            continue
+
+        if ch == "{":
+            brace_depth += 1
+        elif ch == "}":
+            brace_depth -= 1
+            if brace_depth < 0:
+                return False, f"Unexpected closing '}}' at line {line}"
+        elif ch == "(":
+            paren_depth += 1
+        elif ch == ")":
+            paren_depth -= 1
+            if paren_depth < 0:
+                return False, f"Unexpected closing ')' at line {line}"
+        i += 1
+
+    if in_comment:
+        return False, f"Unclosed CSS comment /* started at line {comment_start_line}"
+    if in_str is not None:
+        return False, f"Unclosed CSS string {in_str} started at line {str_start_line}"
+    if brace_depth != 0:
+        return False, f"Unbalanced CSS braces: {brace_depth} unclosed '{{'"
+    if paren_depth != 0:
+        return False, f"Unbalanced CSS parentheses: {paren_depth} unclosed '('"
+    return True, "OK"
+
+
+class _HTMLValidator(HTMLParser):
+    def __init__(self, base_dir: Path) -> None:
+        super().__init__()
+        self.base_dir = base_dir
+        self.stack: List[Tuple[str, int]] = []
+        self.errors: List[str] = []
+        self.warnings: List[str] = []
+
+    def handle_starttag(self, tag: str, attrs) -> None:
+        t = tag.lower()
+        attr_map = {k.lower(): (v or "") for k, v in attrs}
+        line = self.getpos()[0]
+
+        if t == "base" and attr_map.get("href", "").startswith(("http://", "https://")):
+            self.errors.append(
+                f"Line {line}: <base href='{attr_map['href']}'> will break local ./script and ./css links"
+            )
+
+        if t == "script":
+            src = attr_map.get("src", "")
+            if src.startswith("./") or (src and not src.startswith(("http://", "https://", "//", "data:"))):
+                target = (self.base_dir / src).resolve()
+                if not target.is_file():
+                    self.errors.append(f"Line {line}: missing local script '{src}'")
+
+        if t == "link" and attr_map.get("rel", "").lower() == "stylesheet":
+            href = attr_map.get("href", "")
+            if href.startswith("./") or (href and not href.startswith(("http://", "https://", "//", "data:"))):
+                target = (self.base_dir / href).resolve()
+                if not target.is_file():
+                    self.errors.append(f"Line {line}: missing local stylesheet '{href}'")
+
+        if t not in VOID_ELEMENTS:
+            self.stack.append((t, line))
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in VOID_ELEMENTS:
+            return
+        line = self.getpos()[0]
+        if not self.stack:
+            self.errors.append(f"Line {line}: unexpected closing </{t}>")
+            return
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == t:
+                if i != len(self.stack) - 1:
+                    unclosed = ", ".join(f"<{x}>(L{l})" for x, l in self.stack[i + 1 :])
+                    self.warnings.append(f"Line {line}: </{t}> implicitly closed {unclosed}")
+                del self.stack[i:]
+                return
+        self.errors.append(f"Line {line}: unmatched closing </{t}>")
+
+
+def check_html_validate(index_path: Path) -> Tuple[bool, str]:
+    """Optional strict HTML5 spec check via `html-validate` (Node.js, no Java)."""
+    hv = shutil.which("html-validate")
+    npx = shutil.which("npx")
+    if hv:
+        cmd = [hv, str(index_path)]
+    elif npx:
+        cmd = [npx, "--yes", "html-validate", str(index_path)]
+    else:
+        return True, "SKIPPED (neither html-validate nor npx found in PATH)"
+    proc = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    if proc.returncode == 0:
+        return True, "OK (html-validate)"
+    out = (proc.stdout or proc.stderr).strip()
+    snippet = "\n    ".join(out.splitlines()[:10])
+    return False, snippet
+
+
+def run_all_checks(out_dir: Path, strict_html: bool = False) -> bool:
+    """Validate HTML, CSS, and all JS files in an unpacked modular directory."""
+    manifest_path = out_dir / "emergent-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+
+    print(f"\n=== Syntax & Integrity Check: {out_dir} ===")
+    all_ok = True
+
+    # 1. HTML check
+    index_path = out_dir / "index.html"
+    if not index_path.is_file():
+        print("  [FAIL] index.html: file not found")
+        return False
+    validator = _HTMLValidator(out_dir)
+    validator.feed(index_path.read_text(encoding="utf-8", errors="replace"))
+    validator.close()
+    if validator.stack:
+        unclosed = ", ".join(f"<{x}>(L{l})" for x, l in validator.stack)
+        validator.errors.append(f"Unclosed HTML tags at EOF: {unclosed}")
+    if validator.errors:
+        all_ok = False
+        print("  [FAIL] index.html:")
+        for e in validator.errors:
+            print(f"    - {e}")
+    else:
+        print("  [PASS] index.html (valid HTML + all local links exist)")
+    for w in validator.warnings:
+        print(f"  [WARN] index.html: {w}")
+
+    if strict_html:
+        ok, msg = check_html_validate(index_path)
+        status = "PASS" if ok else "WARN"
+        print(f"  [{status}] html-validate (HTML5 spec): {msg}")
+
+    # 2. CSS check
+    for css_file in sorted(out_dir.glob("*.css")):
+        ok, msg = check_css_syntax(css_file)
+        status = "PASS" if ok else "FAIL"
+        if not ok:
+            all_ok = False
+        print(f"  [{status}] {css_file.name}: {msg}")
+
+    # 3. JS syntax checks (check runnable JS files, NOT partial split halves in src/)
+    js_files: List[Path] = []
+    for rel in manifest.get("runnable_js_files", []):
+        p = out_dir / rel
+        if p.is_file():
+            js_files.append(p)
+    if not js_files:
+        # Fallback discovery if no manifest
+        js_files = [
+            p for p in sorted(out_dir.rglob("*.js"))
+            if "src" not in p.relative_to(out_dir).parts
+        ]
+
+    for js_file in js_files:
+        rel = js_file.relative_to(out_dir).as_posix()
+        ok, msg = check_js_syntax(js_file)
+        status = "PASS" if ok else "FAIL"
+        if not ok:
+            all_ok = False
+        print(f"  [{status}] {rel} ({_fmt_size(js_file.stat().st_size)}): {msg}")
+
+    # 4. Split-bundle sync check
+    for b in manifest.get("split_bundles", []):
+        bundle_p = out_dir / b["bundle"]
+        vendor_p = out_dir / b["vendor"]
+        app_p = out_dir / b["app"]
+        if bundle_p.is_file() and vendor_p.is_file() and app_p.is_file():
+            expected = vendor_p.read_text(encoding="utf-8") + app_p.read_text(encoding="utf-8")
+            actual = bundle_p.read_text(encoding="utf-8")
+            if expected != actual:
+                all_ok = False
+                print(
+                    f"  [FAIL] {b['bundle']} is out of sync with {b['app']} — run --rebuild!"
+                )
+            else:
+                print(f"  [PASS] {b['bundle']} matches {b['vendor']} + {b['app']}")
+
+    print(f"=== Result: {'ALL CHECKS PASSED' if all_ok else 'ERRORS FOUND'} ===")
+    return all_ok
+
+
+def run_graphify_update(out_dir: Path) -> bool:
+    """Automatically run `graphify update <out_dir>/src --force` (0 LLM tokens)
+    so the unpacked editable app code has an up-to-date knowledge graph ready for AI."""
+    graphify = shutil.which("graphify")
+    src_dir = out_dir / "src"
+    if not graphify:
+        print("\n[SKIP] graphify not found in PATH — skipping knowledge graph update.")
+        return True
+    if not src_dir.is_dir() or not any(src_dir.glob("*.js")):
+        print("\n[SKIP] No editable JS files in src/ — skipping graphify update.")
+        return True
+
+    print(f"\n=== Graphify Update: {src_dir} ===")
+    env = dict(**__import__("os").environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    proc = subprocess.run(
+        [graphify, "update", str(src_dir), "--force"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=env,
+    )
+    out = (proc.stdout or "").strip()
+    err = (proc.stderr or "").strip()
+    if out:
+        for line in out.splitlines():
+            print(f"  {line}")
+    if proc.returncode != 0:
+        if err:
+            for line in err.splitlines()[:8]:
+                print(f"  [ERR] {line}")
+        print("  [WARN] graphify update returned non-zero (continuing).")
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Unpack, Rebuild, and Repack
+# ---------------------------------------------------------------------------
+
+
+def unpack_html(
+    html_path: Path,
+    out_dir: Path,
+    strict_html: bool = False,
+    update_graphify: bool = True,
+) -> bool:
+    raw = html_path.read_text(encoding="utf-8")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "src").mkdir(exist_ok=True)
+    (out_dir / "vendor").mkdir(exist_ok=True)
+    (out_dir / "helpers").mkdir(exist_ok=True)
+    (out_dir / "payloads").mkdir(exist_ok=True)
+
+    styles = list(re.finditer(r"<style\b([^>]*)>(.*?)</style>", raw, re.I | re.S))
+    scripts = list(re.finditer(r"<script\b([^>]*)>(.*?)</script>", raw, re.I | re.S))
+
+    all_script_sizes = [len(m.group(2).encode("utf-8")) for m in scripts]
+    replacements: List[Tuple[int, int, str]] = []
+    manifest: Dict = {
+        "source_file": html_path.name,
+        "styles_file": None,
+        "runnable_js_files": [],
+        "split_bundles": [],
+        "inline_replacements": [],
+    }
+
+    # Remove <base href="http..."> so local ./ paths work offline and on localhost
+    for bm in re.finditer(r"<base\b[^>]*>", raw, re.I):
+        replacements.append((bm.start(), bm.end(), "<!-- <base> removed for local modular loading -->"))
+
+    # Extract all <style> blocks into styles.css
+    if styles:
+        css_parts = []
+        for idx, sm in enumerate(styles):
+            css_parts.append(f"/* === Style Block {idx} === */\n{sm.group(2).strip()}")
+            if idx == 0:
+                tag = '<link rel="stylesheet" href="./styles.css">'
+                replacements.append((sm.start(), sm.end(), tag))
+                manifest["inline_replacements"].append({"tag": tag, "file": "styles.css", "kind": "style"})
+            else:
+                replacements.append((sm.start(), sm.end(), ""))
+        (out_dir / "styles.css").write_text("\n\n".join(css_parts) + "\n", encoding="utf-8")
+        manifest["styles_file"] = "styles.css"
+
+    # Extract and classify all inline <script> blocks
+    counters = {"data_payload": 0, "app_bundle": 0, "site_payload": 0, "helper": 0}
+    ai_editable: List[Tuple[str, int, str]] = [("index.html", 0, "HTML entry point")]
+    ai_ignore: List[Tuple[str, int, str]] = []
+
+    for idx, sm in enumerate(scripts):
+        attrs_str = sm.group(1)
+        body = sm.group(2)
+        kind = _classify_script(idx, attrs_str, body, all_script_sizes)
+        if kind == "external":
+            continue
+
+        counters[kind] += 1
+        c = counters[kind]
+        sid = _get_attr(attrs_str, "id")
+        stype = (_get_attr(attrs_str, "type") or "").strip().lower()
+        id_attr = f' id="{sid}"' if sid else ""
+        type_attr = ' type="module"' if stype == "module" else ""
+        extra_attrs = id_attr + type_attr
+
+        if kind == "data_payload":
+            rel = "data-payload.js" if c == 1 else f"data-payload-{c}.js"
+            (out_dir / rel).write_text(body, encoding="utf-8")
+            tag = f'<script{extra_attrs} src="./{rel}"></script>'
+            ai_ignore.append((rel, (out_dir / rel).stat().st_size, "Base64 offline asset cache"))
+
+        elif kind == "app_bundle":
+            rel = "app.bundle.js" if c == 1 else f"app-{c}.bundle.js"
+            vendor_rel = "vendor/vendor-prefix.js" if c == 1 else f"vendor/vendor-prefix-{c}.js"
+            app_rel = "src/app.js" if c == 1 else f"src/app-{c}.js"
+
+            split_idx, reason = _find_vendor_app_split(body)
+            vendor_part = body[:split_idx]
+            app_part = body[split_idx:]
+
+            (out_dir / vendor_rel).write_text(vendor_part, encoding="utf-8")
+            (out_dir / app_rel).write_text(app_part, encoding="utf-8")
+            (out_dir / rel).write_text(vendor_part + app_part, encoding="utf-8")
+
+            tag = f'<script{extra_attrs} src="./{rel}"></script>'
+            manifest["split_bundles"].append(
+                {"bundle": rel, "vendor": vendor_rel, "app": app_rel, "split_reason": reason}
+            )
+            ai_editable.append((app_rel, (out_dir / app_rel).stat().st_size, f"Editable app code (split: {reason})"))
+            if vendor_part:
+                ai_ignore.append((vendor_rel, (out_dir / vendor_rel).stat().st_size, "Minified vendor libraries"))
+            ai_ignore.append((rel, (out_dir / rel).stat().st_size, "Auto-built bundle (run --rebuild after editing src/app.js)"))
+
+        elif kind == "site_payload":
+            slug = _slugify(sid or f"payload-{c}", f"payload-{c}")
+            rel = f"payloads/{slug}.js"
+            (out_dir / rel).write_text(body, encoding="utf-8")
+            tag = f'<script{extra_attrs} src="./{rel}"></script>'
+            ai_ignore.append((rel, (out_dir / rel).stat().st_size, "Static inline payload data"))
+
+        else:  # helper
+            slug = _slugify(sid or f"helper-{c:02d}", f"helper-{c:02d}")
+            rel = f"helpers/{slug}.js"
+            (out_dir / rel).write_text(body, encoding="utf-8")
+            tag = f'<script{extra_attrs} src="./{rel}"></script>'
+            ai_editable.append((rel, (out_dir / rel).stat().st_size, "Small inline helper script"))
+
+        replacements.append((sm.start(), sm.end(), tag))
+        manifest["runnable_js_files"].append(rel)
+        manifest["inline_replacements"].append(
+            {"tag": tag, "file": rel, "kind": "script", "id_attr": extra_attrs}
+        )
+
+    # Apply replacements back-to-front
+    replacements.sort(key=lambda r: r[0], reverse=True)
+    modular_html = raw
+    for start, end, repl in replacements:
+        modular_html = modular_html[:start] + repl + modular_html[end:]
+
+    modular_html = re.sub(
+        r">\s*<(head|body|meta|link|title|script|div|iframe)",
+        r">\n<\1",
+        modular_html,
+    )
+    (out_dir / "index.html").write_text(modular_html, encoding="utf-8")
+
+    # Clean up empty optional dirs
+    for sub in ("helpers", "payloads", "vendor"):
+        sub_p = out_dir / sub
+        if sub_p.is_dir() and not any(sub_p.iterdir()):
+            sub_p.rmdir()
+
+    # Save manifest
+    (out_dir / "emergent-manifest.json").write_text(
+        json.dumps(manifest, indent=2), encoding="utf-8"
+    )
+
+    # Update index.html & styles.css sizes for PROJECT_MAP.md
+    ai_editable[0] = ("index.html", (out_dir / "index.html").stat().st_size, "HTML entry point")
+    if manifest["styles_file"]:
+        ai_editable.insert(
+            1, ("styles.css", (out_dir / "styles.css").stat().st_size, "Stylesheet")
+        )
+
+    # Generate PROJECT_MAP.md for Antigravity
+    map_lines = [
+        f"# AI Project Map — `{html_path.name}`",
+        "",
+        f"Unpacked from `{html_path.name}` ({_fmt_size(html_path.stat().st_size)}) for safe AI editing without context bloat.",
+        "",
+        "## Files AI SHOULD Read & Edit",
+    ]
+    for rel, sz, desc in ai_editable:
+        map_lines.append(f"- `{rel}` ({_fmt_size(sz)}) — {desc}")
+
+    map_lines += ["", "## Files AI Should IGNORE (Heavy Data / Vendor / Auto-Built)"]
+    for rel, sz, desc in ai_ignore:
+        map_lines.append(f"- `{rel}` ({_fmt_size(sz)}) — {desc}")
+
+    map_lines += [
+        "",
+        "## Knowledge Graph (Graphify — Auto-Updated on Unpack & Rebuild)",
+        f"- Report: `src/graphify-out/GRAPH_REPORT.md`",
+        f"- Graph JSON: `src/graphify-out/graph.json` (indexes ONLY `src/` editable app code)",
+        f'- Query example: `graphify query "How does navigation work?" --graph "{out_dir}/src/graphify-out/graph.json"`',
+        "",
+        "## Commands",
+        "```powershell",
+        f"# After editing src/app.js, rebuild app.bundle.js + syntax-check + refresh Graphify:",
+        f'python scripts/emergent_unpack.py --rebuild "{out_dir}"',
+        "",
+        f"# Run syntax & link checks only:",
+        f'python scripts/emergent_unpack.py --check "{out_dir}"',
+        "",
+        f"# Repack back into a single standalone .html file:",
+        f'python scripts/emergent_unpack.py --pack "{out_dir}" -o "{html_path.stem}_rebuilt.html"',
+        "```",
+        "",
+    ]
+    (out_dir / "PROJECT_MAP.md").write_text("\n".join(map_lines), encoding="utf-8")
+
+    print(f"Unpacked {html_path.name} ({_fmt_size(html_path.stat().st_size)}) -> {out_dir}/")
+    print(f"  Guide written: {out_dir / 'PROJECT_MAP.md'}")
+    for rel, sz, desc in ai_editable:
+        print(f"  [EDIT]   {rel:<24s} {_fmt_size(sz):>10s} — {desc}")
+    for rel, sz, desc in ai_ignore:
+        print(f"  [IGNORE] {rel:<24s} {_fmt_size(sz):>10s} — {desc}")
+
+    ok = run_all_checks(out_dir, strict_html=strict_html)
+    if update_graphify:
+        run_graphify_update(out_dir)
+    return ok
+
+
+def rebuild_modular(
+    out_dir: Path,
+    strict_html: bool = False,
+    update_graphify: bool = True,
+) -> bool:
+    manifest_path = out_dir / "emergent-manifest.json"
+    if not manifest_path.is_file():
+        raise SystemExit(f"Error: {manifest_path} not found. Run unpack first.")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+
+    for b in manifest.get("split_bundles", []):
+        vendor = (out_dir / b["vendor"]).read_text(encoding="utf-8")
+        app = (out_dir / b["app"]).read_text(encoding="utf-8")
+        bundle_p = out_dir / b["bundle"]
+        bundle_p.write_text(vendor + app, encoding="utf-8")
+        print(f"Rebuilt {bundle_p} ({_fmt_size(bundle_p.stat().st_size)})")
+
+    ok = run_all_checks(out_dir, strict_html=strict_html)
+    if ok and update_graphify:
+        run_graphify_update(out_dir)
+    return ok
+
+
+def pack_single(out_dir: Path, target_html: Path) -> bool:
+    if not rebuild_modular(out_dir, update_graphify=False):
+        print("Aborting pack because syntax/integrity checks failed!", file=sys.stderr)
+        return False
+
+    manifest = json.loads((out_dir / "emergent-manifest.json").read_text(encoding="utf-8"))
+    html = (out_dir / "index.html").read_text(encoding="utf-8")
+
+    for item in manifest.get("inline_replacements", []):
+        content = (out_dir / item["file"]).read_text(encoding="utf-8")
+        if item["kind"] == "style":
+            inlined = f"<style>{content}</style>"
+        else:
+            inlined = f'<script{item.get("id_attr", "")}>{content}</script>'
+        html = html.replace(item["tag"], inlined, 1)
+
+    target_html.write_text(html, encoding="utf-8")
+    print(f"\nPacked single-file HTML -> {target_html} ({_fmt_size(target_html.stat().st_size)})")
+    return True
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description="General Emergent/StylePeek HTML unpacker, syntax validator, Graphify indexer, and repacker."
+    )
+    ap.add_argument("target", help="Input .html file (to unpack) or modular folder (with --rebuild/--check/--pack)")
+    ap.add_argument("--out-dir", type=Path, help="Output modular folder (default: <input_stem>-modular)")
+    ap.add_argument("--rebuild", action="store_true", help="Rebuild bundle(s) from src/, run syntax checks, and update Graphify")
+    ap.add_argument("--check", action="store_true", help="Run JS/CSS/HTML syntax & link checks only")
+    ap.add_argument("--strict-html", action="store_true", help="Also run `html-validate` (HTML5 spec linter) on index.html")
+    ap.add_argument("--no-graphify", action="store_true", help="Skip automatic `graphify update` on src/")
+    ap.add_argument("--pack", action="store_true", help="Repack modular folder into a single standalone .html")
+    ap.add_argument("-o", "--output", type=Path, help="Output .html path when using --pack")
+    args = ap.parse_args()
+
+    target = Path(args.target)
+    do_graphify = not args.no_graphify
+
+    if args.check:
+        ok = run_all_checks(target, strict_html=args.strict_html)
+        raise SystemExit(0 if ok else 1)
+
+    if args.rebuild:
+        ok = rebuild_modular(target, strict_html=args.strict_html, update_graphify=do_graphify)
+        raise SystemExit(0 if ok else 1)
+
+    if args.pack:
+        out_html = args.output or target.with_name(f"{target.name}_rebuilt.html")
+        ok = pack_single(target, out_html)
+        raise SystemExit(0 if ok else 1)
+
+    # Default: unpack a single-file HTML export
+    if not target.is_file():
+        raise SystemExit(f"Error: input HTML file not found: {target}")
+    out_dir = args.out_dir or target.with_name(f"{_slugify(target.stem, 'app')}-modular")
+    ok = unpack_html(target, out_dir, strict_html=args.strict_html, update_graphify=do_graphify)
+    raise SystemExit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()

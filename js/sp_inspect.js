@@ -101,6 +101,15 @@
         selectBadge.style.setProperty("bottom", "auto", "important");
         selectBadge.style.setProperty("top", r.top < 36 ? "4px" : "-34px", "important");
       }
+      // Keep badge inside horizontal viewport even when selecting right-aligned elements
+      const vw = window.innerWidth || 1280;
+      if (r.left > vw - 420) {
+        selectBadge.style.setProperty("left", "auto", "important");
+        selectBadge.style.setProperty("right", "0px", "important");
+      } else {
+        selectBadge.style.setProperty("left", "0px", "important");
+        selectBadge.style.setProperty("right", "auto", "important");
+      }
 
       const tagStr = el.tagName.toLowerCase();
       const idStr = (el.id && typeof el.id === "string") ? "#" + el.id : "";
@@ -607,6 +616,21 @@
       }
       if (typeof window.closeAllPopups === "function") window.closeAllPopups("contextMenu");
       openContextMenu(e.clientX, e.clientY, state.selectedEl || target);
+    }, true);
+
+    // Double-click any text element (even inside sticky / pointer-events:none wrappers) to edit text live
+    document.addEventListener("dblclick", e => {
+      if (!state.isEnabled || (window.isOwn && window.isOwn(e.target))) return;
+      if (SP.activeEditingNode && (SP.activeEditingNode === e.target || SP.activeEditingNode.contains(e.target))) return;
+      if (!state.activeToolMode || state.activeToolMode === "off" || state.activeToolMode === "delete") return;
+      const target = (window.visbugPickElement ? window.visbugPickElement(e.clientX, e.clientY) : null) || e.target;
+      if (!target || (window.isPageRootOrFullWrapper && window.isPageRootOrFullWrapper(target))) return;
+      if (typeof window.startInlineTextEdit === "function") {
+        e.preventDefault();
+        e.stopPropagation();
+        selectElement(target, false, false);
+        window.startInlineTextEdit(target);
+      }
     }, true);
 
     // Canvas click

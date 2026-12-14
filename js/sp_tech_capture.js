@@ -372,7 +372,7 @@
 
       // 4. Purge ONLY StylePeek UI overlays, suppressed popup overlays, and ad/tracker frames — KEEP all frontend scripts & 3D/animations!
       docClone.querySelectorAll(
-        "[data-stylepeek-suppressed-overlay='true'], #sp-root, #sp-panel, #sp-toast, #sp-select-box, #sp-hover-box, #sp-hover-label, #sp-dock, #sp-sidebar-dock, #sp-drawer, #sp-context-menu, #sp-code-modal, #sp-palette-modal, #sp-h2d-interactive-modal, #sp-snap-guide-h, #sp-snap-guide-v, #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, figma-html-to-design-toolbar, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], amp-ad"
+        "[data-stylepeek-suppressed-overlay='true'], #sp-root, #sp-panel, #sp-toast, #sp-scroll-pinpoint, #sp-select-box, #sp-hover-box, #sp-hover-label, #sp-dock, #sp-sidebar-dock, #sp-drawer, #sp-context-menu, #sp-code-modal, #sp-palette-modal, #sp-h2d-interactive-modal, #sp-snap-guide-h, #sp-snap-guide-v, #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, figma-html-to-design-toolbar, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], amp-ad"
       ).forEach(e => e.remove());
 
       docClone.querySelectorAll("iframe").forEach(f => {
@@ -1002,6 +1002,33 @@
   });
 })();`;
       cloneHead.insertBefore(replayScript, cloneHead.firstChild);
+
+      // Replace leftover "emergent" branding/copy in visible text & human-facing attributes with "Lawrence" (skipping <script>/<style> syntax)
+      try {
+        const EMERGENT_WORD_RE = /\b[a-zA-Z0-9_-]*emergent[a-zA-Z0-9_-]*\b/gi;
+        const replaceEmergent = (str) => str.replace(EMERGENT_WORD_RE, (m) => {
+          if (m === m.toUpperCase() && m.length > 1) return "LAWRENCE";
+          if (m[0] && m[0] === m[0].toUpperCase()) return "Lawrence";
+          return "lawrence";
+        });
+        const walker = document.createTreeWalker(docClone, NodeFilter.SHOW_TEXT, null);
+        let tNode;
+        while ((tNode = walker.nextNode())) {
+          const parentTag = tNode.parentElement ? tNode.parentElement.tagName : "";
+          if (parentTag === "SCRIPT" || parentTag === "STYLE" || parentTag === "NOSCRIPT") continue;
+          if (tNode.nodeValue && /emergent/i.test(tNode.nodeValue)) {
+            tNode.nodeValue = replaceEmergent(tNode.nodeValue);
+          }
+        }
+        docClone.querySelectorAll("[alt], [title], [aria-label], [placeholder]").forEach((el) => {
+          ["alt", "title", "aria-label", "placeholder"].forEach((attr) => {
+            const val = el.getAttribute(attr);
+            if (val && /emergent/i.test(val)) {
+              el.setAttribute(attr, replaceEmergent(val));
+            }
+          });
+        });
+      } catch {}
 
       const finalHtml = "<!DOCTYPE html>\n" + docClone.outerHTML;
       const rawTitle = (document.title || window.location.hostname || "website").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 35) || "page";

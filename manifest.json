@@ -60,6 +60,7 @@
         "js/sp_move.js",
         "js/sp_transform.js",
         "js/sp_inspect.js",
+        "js/sp_scroll_pinpoint.js",
         "js/sp_tech_capture.js",
         "js/sp_crawler.js",
         "dist/jszip.min.js",

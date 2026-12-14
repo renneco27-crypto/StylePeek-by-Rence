@@ -148,6 +148,7 @@
       el.closest("#sp-root") ||
       el.closest("#sp-panel") ||
       el.closest("#sp-toast") ||
+      el.closest("#sp-scroll-pinpoint") ||
       el.closest("#__figma_h2d_chrome_extension_toolbar__")
     )) return true;
     const rootNode = el.getRootNode ? el.getRootNode() : null;

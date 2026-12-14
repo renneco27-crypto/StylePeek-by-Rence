@@ -183,6 +183,26 @@ The **Pinpoint Backgrounds** engine solves this automatically:
 
 ---
 
+## 📦 AI-Friendly Single-HTML Unpacker (`emergent_unpack.py`)
+
+Single-file `.html` exports from StylePeek / Emergent can grow to 10–20 MB due to inlined Base64 asset caches (`sp-network-replay`) and minified vendor libraries. Use the bundled [`emergent_unpack.py`](./emergent_unpack.py) CLI (or the included Antigravity skill at [`skills/emergent-unpack/`](./skills/emergent-unpack/SKILL.md)) to split any single-file export into small, AI-editable files with automatic JS/CSS/HTML syntax checks and Graphify indexing:
+
+```powershell
+# 1. Unpack any StylePeek / Emergent single-file .html + run JS/CSS/HTML checks + Graphify update
+python emergent_unpack.py "path/to/export.html"
+
+# 2. After editing src/app.js or styles.css, rebuild bundle + syntax-check + refresh Graphify
+python emergent_unpack.py --rebuild "export-modular"
+
+# 3. Run syntax & link validation only (add --strict-html for html-validate HTML5 linting)
+python emergent_unpack.py --check "export-modular" --strict-html
+
+# 4. Repack back into a single standalone offline .html file (blocks if any syntax errors exist)
+python emergent_unpack.py --pack "export-modular" -o "export_fixed.html"
+```
+
+---
+
 ## 👨‍💻 Author
 
 <div align="center">

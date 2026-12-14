@@ -40,20 +40,91 @@
     return false;
   }
 
+  function isTransparentOverlayWrapper(el, cs) {
+    if (!el || !cs) return false;
+    const pos = cs.position;
+    if (pos !== "sticky" && pos !== "fixed" && pos !== "absolute") return false;
+    const r = el.getBoundingClientRect();
+    const isLarge = r.width >= window.innerWidth * 0.75 && r.height >= window.innerHeight * 0.65;
+    if (!isLarge) return false;
+    const bg = cs.backgroundColor || "";
+    const noBg = !bg || bg === "transparent" || bg === "rgba(0, 0, 0, 0)";
+    const noBgImg = !cs.backgroundImage || cs.backgroundImage === "none";
+    return noBg && noBgImg;
+  }
+
+  // Pierces `pointer-events: none` subtrees inside full-screen sticky/fixed wrappers (e.g., 3D scroll scenes)
+  // to find the deepest visible logo, SVG, image, heading, button, or text block at (clientX, clientY).
+  function pickDeepestVisibleChildAt(rootContainer, clientX, clientY) {
+    if (!rootContainer || !rootContainer.querySelectorAll) return null;
+    const candidates = rootContainer.querySelectorAll("*");
+    let best = null;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (!el || (window.isOwn && window.isOwn(el))) continue;
+      const tag = el.tagName ? el.tagName.toLowerCase() : "";
+      if (tag === "script" || tag === "style" || tag === "noscript" || tag === "path" || tag === "g" || tag === "rect" || tag === "circle" || tag === "line" || tag === "polygon" || tag === "polyline" || tag === "defs" || tag === "clippath" || tag === "lineargradient" || tag === "stop") {
+        continue; // Select the whole <svg> logo rather than an individual <path>
+      }
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) continue;
+      if (clientX < r.left || clientX > r.right || clientY < r.top || clientY > r.bottom) continue;
+      if (isPageRootOrFullWrapper(el)) continue;
+
+      const cs = window.getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.05) continue;
+      if (isTransparentOverlayWrapper(el, cs)) continue;
+
+      const area = r.width * r.height;
+      // Strongly prefer actual content nodes (svg, img, headings, buttons, links, direct text)
+      const isContentTag = tag === "svg" || tag === "img" || tag === "button" || tag === "a" || tag === "h1" || tag === "h2" || tag === "h3" || tag === "h4" || tag === "p" || tag === "span" || tag === "label";
+      let hasDirectText = false;
+      for (const ch of el.childNodes) {
+        if (ch.nodeType === 3 && ch.nodeValue && ch.nodeValue.trim().length > 0) {
+          hasDirectText = true;
+          break;
+        }
+      }
+      const score = area * (isContentTag || hasDirectText ? 0.25 : 1.0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = el;
+      }
+    }
+    return best;
+  }
+
   function visbugPickElement(clientX, clientY) {
     const hits = document.elementsFromPoint(clientX, clientY);
     let fallback = null;
+    const wrappersToPierce = [];
+
     for (const node of hits) {
       if (!node || node.nodeType !== 1 || (window.isOwn && window.isOwn(node))) continue;
       const tag = node.tagName.toLowerCase();
       if (tag === "html" || tag === "body" || tag === "script" || tag === "style") continue;
       const cs = window.getComputedStyle(node);
-      if (cs.pointerEvents === "none" || cs.visibility === "hidden" || parseFloat(cs.opacity) === 0) continue;
-      if (!isPageRootOrFullWrapper(node)) {
-        return node;
+      if (cs.visibility === "hidden" || parseFloat(cs.opacity) < 0.05) continue;
+
+      // If this is a full-screen sticky/fixed/transparent wrapper, queue it for pointer-events:none piercing
+      if (isPageRootOrFullWrapper(node) || isTransparentOverlayWrapper(node, cs)) {
+        if (tag !== "canvas") wrappersToPierce.push(node);
+        if (!fallback) fallback = node;
+        continue;
       }
-      if (!fallback) fallback = node;
+
+      if (cs.pointerEvents === "none") continue;
+      return node;
     }
+
+    // Auto-pierce sticky/fixed/pointer-events:none wrappers to hit logos, SVGs, text, and buttons underneath
+    for (const wrapper of wrappersToPierce) {
+      const pierced = pickDeepestVisibleChildAt(wrapper, clientX, clientY);
+      if (pierced) return pierced;
+    }
+
     return fallback || document.elementFromPoint(clientX, clientY);
   }
 
@@ -340,6 +411,7 @@
   function initMoveListeners() {
     document.addEventListener("mousedown", e => {
       if (!state.isEnabled || (window.isOwn && window.isOwn(e.target))) return;
+      if (SP.activeEditingNode && (SP.activeEditingNode === e.target || SP.activeEditingNode.contains(e.target))) return;
       if (!state.activeToolMode || state.activeToolMode === "off") return;
       if (e.button !== 0) return;
 

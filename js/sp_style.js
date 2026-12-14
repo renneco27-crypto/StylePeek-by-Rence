@@ -135,12 +135,20 @@
 
   function startInlineTextEdit(targetEl) {
     if (!targetEl || (window.isOwn && window.isOwn(targetEl))) return;
-    if (!isTextEditableCandidate(targetEl)) return;
 
     let textEl = targetEl;
-    if (targetEl.childNodes.length === 1 && targetEl.childNodes[0].nodeType === Node.TEXT_NODE) {
-      textEl = targetEl;
-    } else {
+    if (!isTextEditableCandidate(textEl)) {
+      // Drill into inner text leaf if user clicked a wrapper/button containing an icon SVG + text span
+      const innerTextNode = textEl.querySelector && Array.from(
+        textEl.querySelectorAll("span, p, h1, h2, h3, h4, h5, h6, a, button, strong, em, small, label, li")
+      ).find(ch => isTextEditableCandidate(ch));
+      if (innerTextNode) {
+        textEl = innerTextNode;
+      } else {
+        if (window.showToast) window.showToast("Selected element has no editable text");
+        return;
+      }
+    } else if (!(targetEl.childNodes.length === 1 && targetEl.childNodes[0].nodeType === Node.TEXT_NODE)) {
       const candidate = targetEl.closest("span, p, a, button, h1, h2, h3, h4, h5, h6, strong, b, em, i, small, label, li, td, th");
       if (candidate && (!window.isOwn || !window.isOwn(candidate)) && isTextEditableCandidate(candidate)) {
         textEl = candidate;
@@ -156,7 +164,15 @@
     SP.activeEditingNode = textEl;
     textEl._spOriginalHtml = textEl.innerHTML;
     textEl._spOriginalText = textEl.innerText;
+    textEl._spPrevPointerEvents = textEl.style.pointerEvents;
+    textEl._spPrevUserSelect = textEl.style.userSelect;
+    textEl._spPrevCursor = textEl.style.cursor;
+
     textEl.contentEditable = "true";
+    textEl.style.setProperty("pointer-events", "auto", "important");
+    textEl.style.setProperty("user-select", "text", "important");
+    textEl.style.setProperty("-webkit-user-select", "text", "important");
+    textEl.style.setProperty("cursor", "text", "important");
     textEl.classList.add("sp-inline-editing");
     textEl.focus();
 
@@ -221,6 +237,18 @@
     if (!node) return;
     node.contentEditable = "false";
     node.classList.remove("sp-inline-editing");
+    if (node._spPrevPointerEvents) node.style.pointerEvents = node._spPrevPointerEvents;
+    else node.style.removeProperty("pointer-events");
+    if (node._spPrevUserSelect) node.style.userSelect = node._spPrevUserSelect;
+    else {
+      node.style.removeProperty("user-select");
+      node.style.removeProperty("-webkit-user-select");
+    }
+    if (node._spPrevCursor) node.style.cursor = node._spPrevCursor;
+    else node.style.removeProperty("cursor");
+    delete node._spPrevPointerEvents;
+    delete node._spPrevUserSelect;
+    delete node._spPrevCursor;
     if (node._spOriginalHtml !== undefined && node.innerHTML !== node._spOriginalHtml) {
       const oldHtml = node._spOriginalHtml;
       const newHtml = node.innerHTML;

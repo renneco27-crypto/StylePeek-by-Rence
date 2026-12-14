@@ -4,6 +4,7 @@
  */
 
 (function () {
+  if (!document.documentElement || (document.contentType && !/html/i.test(document.contentType))) return;
   if (window.__stylePeekInjected) return;
   window.__stylePeekInjected = true;
 
@@ -154,7 +155,7 @@
       <button class="sp-dock-btn undo-btn" id="sp-dock-undo" title="Undo Last Action (Ctrl+Z)">${SP_ICONS.undo}</button>
       <div class="sp-dock-sep"></div>
       <button class="sp-dock-btn" id="sp-dock-view-mode" title="Toggle Console Taskbar / Floating Dock">${SP_ICONS.mobile}</button>
-      <button class="sp-dock-btn" id="sp-dock-capture" title="Capture Visible Page (Alt+C)">${SP_ICONS.camera}</button>
+      <button class="sp-dock-btn" id="sp-dock-capture" title="Copy AI Page Position Pinpoint to Clipboard">${SP_ICONS.camera}</button>
       <button class="sp-dock-btn power-btn" id="sp-dock-power" title="Close Studio">${SP_ICONS.power}</button>
     </div>
 
@@ -494,23 +495,40 @@
     const handle = root.querySelector("#sp-dock-handle");
     let isDraggingDock = false, dockOffsetX = 0, dockOffsetY = 0;
 
-    handle.addEventListener("mousedown", e => {
+    function startDockDrag(e) {
+      if (isMobileTaskbarMode) return;
+      if (e.button !== undefined && e.button !== 0) return;
       isDraggingDock = true;
       const rect = sidebarDock.getBoundingClientRect();
       dockOffsetX = e.clientX - rect.left;
       dockOffsetY = e.clientY - rect.top;
       sidebarDock.style.right = "auto";
+      sidebarDock.style.bottom = "auto";
       sidebarDock.style.left = rect.left + "px";
       sidebarDock.style.top = rect.top + "px";
-      handle.style.cursor = "grabbing";
+      if (handle) handle.style.cursor = "grabbing";
       e.preventDefault();
       e.stopPropagation();
+    }
+
+    if (handle) {
+      handle.addEventListener("mousedown", startDockDrag);
+    }
+    // Also allow dragging from the dock frame/padding itself (outside buttons)
+    sidebarDock.addEventListener("mousedown", e => {
+      if (e.target === sidebarDock) startDockDrag(e);
     });
 
     window.addEventListener("mousemove", e => {
       if (!isDraggingDock) return;
-      const newX = Math.max(10, Math.min(window.innerWidth - sidebarDock.offsetWidth - 10, e.clientX - dockOffsetX));
-      const newY = Math.max(10, Math.min(window.innerHeight - sidebarDock.offsetHeight - 10, e.clientY - dockOffsetY));
+      const dockW = sidebarDock.offsetWidth || 54;
+      const dockH = sidebarDock.offsetHeight || 200;
+      const maxX = Math.max(8, window.innerWidth - dockW - 8);
+      // Keep at least the top handle + first buttons reachable even on shorter viewports
+      const effectiveH = Math.min(dockH, Math.max(80, window.innerHeight - 96));
+      const maxY = Math.max(8, window.innerHeight - effectiveH - 8);
+      const newX = Math.max(8, Math.min(maxX, e.clientX - dockOffsetX));
+      const newY = Math.max(8, Math.min(maxY, e.clientY - dockOffsetY));
       sidebarDock.style.left = newX + "px";
       sidebarDock.style.top = newY + "px";
     }, true);
@@ -518,7 +536,7 @@
     window.addEventListener("mouseup", () => {
       if (isDraggingDock) {
         isDraggingDock = false;
-        handle.style.cursor = "grab";
+        if (handle) handle.style.cursor = "grab";
       }
     });
   }
@@ -567,8 +585,15 @@
       if (typeof window.performUndo === "function") window.performUndo();
     });
 
-    dockCaptureBtn?.addEventListener("click", () => {
-      if (typeof window.captureVisibleViewport === "function") window.captureVisibleViewport();
+    dockCaptureBtn?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (window.spPlayKeyClick) window.spPlayKeyClick(200);
+      if (typeof window.captureAndCopyPinpoint === "function") {
+        window.captureAndCopyPinpoint();
+      } else if (SP.scrollPinpoint && typeof SP.scrollPinpoint.captureAndCopyPinpoint === "function") {
+        SP.scrollPinpoint.captureAndCopyPinpoint();
+      }
     });
 
     dockPowerBtn?.addEventListener("click", () => {
@@ -597,19 +622,24 @@
     }
   });
 
-  /* ── Global Keyboard Shortcuts ── */
+  /* ── Global Keyboard Shortcuts (Capture phase so host page/React cannot swallow Ctrl+Z) ── */
   window.addEventListener("keydown", e => {
     const tag = (e.target && e.target.tagName ? e.target.tagName : "").toLowerCase();
-    const isTyping = tag === "input" || tag === "textarea" || Boolean(e.target && e.target.isContentEditable);
+    const isTyping = tag === "input" || tag === "textarea" || Boolean(e.target && e.target.isContentEditable) || Boolean(SP.activeEditingNode);
+    const isUndoKey = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.code === "KeyZ" || (e.key && e.key.toLowerCase() === "z"));
 
     // Allow Ctrl+Z / Cmd+Z to restore persisted StylePeek deletions even after page refresh (when StylePeek dock is closed)
     if (!state.isEnabled) {
-      if (!isTyping && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+      if (!isTyping && isUndoKey) {
         const hasUndoable = (state.undoStack && state.undoStack.length > 0) ||
           (typeof window.hasPersistedDeletes === "function" && window.hasPersistedDeletes());
         if (hasUndoable && typeof window.performUndo === "function") {
           e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
           ensureRootAttached();
+          if (sidebarDock) sidebarDock.style.setProperty("display", "none", "important");
+          root.style.setProperty("display", "block", "important");
           window.performUndo();
         }
       }
@@ -640,8 +670,10 @@
 
     if (isTyping) return;
 
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+    if (isUndoKey) {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
       if (typeof window.performUndo === "function") window.performUndo();
       return;
     }
@@ -691,7 +723,7 @@
 
     if (e.altKey && e.key.toLowerCase() === "c") {
       e.preventDefault();
-      if (typeof window.captureVisibleViewport === "function") window.captureVisibleViewport();
+      if (typeof window.captureAndCopyPinpoint === "function") window.captureAndCopyPinpoint();
       return;
     }
 
@@ -716,7 +748,7 @@
         if (typeof window.deleteElementNode === "function") window.deleteElementNode(state.selectedEl);
       }
     }
-  });
+  }, true);
 
   /* ── Mobile Console Taskbar & Adjuster Engine ── */
   let isMobileTaskbarMode = window.innerWidth <= 768;
@@ -771,16 +803,21 @@
   window.syncMobileAdjuster = syncMobileAdjuster;
 
   function initMobileTaskbar() {
+    let manualMobileOverride = false;
     setMobileTaskbarMode(window.innerWidth <= 768);
 
     window.addEventListener("resize", () => {
+      if (manualMobileOverride) return;
       if (window.innerWidth <= 768 && !isMobileTaskbarMode) {
         setMobileTaskbarMode(true);
+      } else if (window.innerWidth > 768 && isMobileTaskbarMode) {
+        setMobileTaskbarMode(false);
       }
     });
 
     const modeBtn = root.querySelector("#sp-dock-view-mode");
     modeBtn?.addEventListener("click", () => {
+      manualMobileOverride = true;
       setMobileTaskbarMode(!isMobileTaskbarMode);
       if (window.spPlayKeyClick) window.spPlayKeyClick(200);
       showToast(isMobileTaskbarMode ? "Switched to Mobile Console Taskbar" : "Switched to Floating Sidebar Dock");
@@ -889,6 +926,7 @@
   initMobileTaskbar();
 
   if (typeof window.initInspect === "function") window.initInspect();
+  if (typeof window.initScrollPinpoint === "function") window.initScrollPinpoint();
   if (typeof window.initMove === "function") window.initMove();
   if (typeof window.initTransform === "function") window.initTransform();
   if (typeof window.initStyle === "function") window.initStyle();
