@@ -25,13 +25,254 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+
+def _write_lf(path: Path, text: str) -> None:
+    """Write UTF-8 text with strict LF newlines so Windows CRLF never corrupts JS template literals."""
+    with path.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+_FORMAT_APP_CJS = r"""
+const fs = require('node:fs');
+const path = require('node:path');
+const { execSync } = require('node:child_process');
+
+function loadPrettier() {
+  try {
+    return require('prettier');
+  } catch {
+    const globalRoot = execSync('npm root -g', { encoding: 'utf8' }).trim();
+    return require(path.join(globalRoot, 'prettier'));
+  }
+}
+
+function scanJsTokens(code, stopWhenDepthDropsBelow = null, initialDepth = 0) {
+  let depth = initialDepth;
+  const templateDepthStack = [];
+  let mode = 'CODE';
+  let prevTokenType = 'START';
+  let lastWord = '';
+
+  for (let i = 0; i < code.length; i++) {
+    const ch = code[i];
+    const next = code[i + 1];
+
+    if (mode === 'LINE_COMMENT') {
+      if (ch === '\n' || ch === '\r') mode = 'CODE';
+      continue;
+    }
+    if (mode === 'BLOCK_COMMENT') {
+      if (ch === '*' && next === '/') { mode = 'CODE'; i++; }
+      continue;
+    }
+    if (mode === 'SINGLE_Q') {
+      if (ch === '\\') { i++; continue; }
+      if (ch === "'") { mode = 'CODE'; prevTokenType = 'VALUE'; }
+      continue;
+    }
+    if (mode === 'DOUBLE_Q') {
+      if (ch === '\\') { i++; continue; }
+      if (ch === '"') { mode = 'CODE'; prevTokenType = 'VALUE'; }
+      continue;
+    }
+    if (mode === 'TEMPLATE') {
+      if (ch === '\\') { i++; continue; }
+      if (ch === '$' && next === '{') {
+        templateDepthStack.push(depth);
+        depth++;
+        mode = 'CODE';
+        prevTokenType = 'PUNCT';
+        i++;
+        continue;
+      }
+      if (ch === '`') { mode = 'CODE'; prevTokenType = 'VALUE'; }
+      continue;
+    }
+    if (mode === 'REGEX') {
+      if (ch === '\\') { i++; continue; }
+      if (ch === '[') { mode = 'REGEX_CLASS'; continue; }
+      if (ch === '/') { mode = 'CODE'; prevTokenType = 'VALUE'; }
+      continue;
+    }
+    if (mode === 'REGEX_CLASS') {
+      if (ch === '\\') { i++; continue; }
+      if (ch === ']') { mode = 'REGEX'; }
+      continue;
+    }
+
+    if (ch === '/' && next === '/') { mode = 'LINE_COMMENT'; i++; continue; }
+    if (ch === '/' && next === '*') { mode = 'BLOCK_COMMENT'; i++; continue; }
+    if (ch === "'") { mode = 'SINGLE_Q'; continue; }
+    if (ch === '"') { mode = 'DOUBLE_Q'; continue; }
+    if (ch === '`') { mode = 'TEMPLATE'; continue; }
+
+    if (ch === '/') {
+      const isRegex =
+        prevTokenType === 'START' ||
+        prevTokenType === 'PUNCT' ||
+        ['return', 'case', 'throw', 'in', 'of', 'delete', 'typeof', 'void', 'yield', 'await'].includes(lastWord);
+      if (isRegex) {
+        mode = 'REGEX';
+        continue;
+      }
+      prevTokenType = 'PUNCT';
+      continue;
+    }
+
+    if (/[a-zA-Z0-9_$]/.test(ch)) {
+      let word = ch;
+      while (i + 1 < code.length && /[a-zA-Z0-9_$]/.test(code[i + 1])) {
+        word += code[++i];
+      }
+      lastWord = word;
+      prevTokenType = 'WORD';
+      continue;
+    }
+
+    if (ch === '{' || ch === '(' || ch === '[') {
+      depth++;
+      prevTokenType = 'PUNCT';
+      lastWord = '';
+    } else if (ch === '}' || ch === ')' || ch === ']') {
+      depth--;
+      if (stopWhenDepthDropsBelow !== null && depth < stopWhenDepthDropsBelow) {
+        return { splitIndex: i, finalDepth: depth };
+      }
+      if (
+        ch === '}' &&
+        templateDepthStack.length > 0 &&
+        depth === templateDepthStack[templateDepthStack.length - 1]
+      ) {
+        templateDepthStack.pop();
+        mode = 'TEMPLATE';
+        continue;
+      }
+      prevTokenType = ch === ')' || ch === ']' ? 'VALUE' : 'PUNCT';
+      lastWord = '';
+    } else if (!/\s/.test(ch)) {
+      prevTokenType = 'PUNCT';
+      lastWord = '';
+    }
+  }
+  return { splitIndex: -1, finalDepth: depth };
+}
+
+async function main() {
+  const [prefixPath, rawAppPath, outAppPath, outSuffixPath] = process.argv.slice(2);
+  const prettier = loadPrettier();
+
+  const prefixCode = fs.readFileSync(prefixPath, 'utf8');
+  const rawAppCode = fs.readFileSync(rawAppPath, 'utf8');
+
+  const { finalDepth: prefixDepth } = scanJsTokens(prefixCode);
+  const { splitIndex } = scanJsTokens(rawAppCode, prefixDepth, prefixDepth);
+
+  const cleanApp = splitIndex !== -1 ? rawAppCode.slice(0, splitIndex) : rawAppCode;
+  const suffix = splitIndex !== -1 ? rawAppCode.slice(splitIndex) : '';
+
+  const START_SENTINEL = '/*___EMERGENT_APP_START___*/';
+  const END_SENTINEL = '/*___EMERGENT_APP_END___*/';
+
+  const fullBundleWithSentinels = `${prefixCode}\n${START_SENTINEL}\n${cleanApp}\n${END_SENTINEL}\n${suffix}`;
+  const rangeStart = prefixCode.length + 1;
+  const rangeEnd = rangeStart + START_SENTINEL.length + 1 + cleanApp.length + 1 + END_SENTINEL.length;
+
+  const formattedBundle = await prettier.format(fullBundleWithSentinels, {
+    parser: 'babel',
+    rangeStart,
+    rangeEnd,
+    printWidth: 100,
+    tabWidth: 2,
+    semi: true,
+    singleQuote: true,
+  });
+
+  const rawStart = formattedBundle.indexOf(START_SENTINEL);
+  const eIdx = formattedBundle.indexOf(END_SENTINEL);
+  if (rawStart === -1 || eIdx === -1 || eIdx < rawStart) {
+    throw new Error('Sentinel comments were lost during Prettier formatting.');
+  }
+  const sIdx = rawStart + START_SENTINEL.length;
+  const formattedApp = formattedBundle.slice(sIdx, eIdx).trim() + '\n';
+
+  fs.writeFileSync(outAppPath, formattedApp, 'utf8');
+  fs.writeFileSync(outSuffixPath, suffix.trim() ? suffix.trim() + '\n' : '', 'utf8');
+}
+
+main().catch((err) => {
+  console.error(err && err.message ? err.message : String(err));
+  process.exit(1);
+});
+"""
+
+
+def _assemble_bundle_text(vendor: str, app: str, suffix: str) -> str:
+    parts = []
+    if vendor:
+        parts.append(vendor)
+    parts.append(app)
+    if suffix:
+        parts.append(suffix)
+    return "\n".join(parts)
+
+
+def _format_app_with_prettier(
+    vendor_part: str, raw_app_part: str
+) -> Tuple[Optional[str], Optional[str], str]:
+    """Run embedded Node + Prettier 3-way split & rangeStart/rangeEnd formatter.
+
+    Returns (formatted_app, suffix_part, status_msg). On any failure returns
+    (None, None, reason) so the caller can gracefully fall back to unformatted code.
+    """
+    node = shutil.which("node")
+    if not node:
+        return None, None, "node not found"
+
+    with tempfile.TemporaryDirectory(prefix="emergent_fmt_") as tmp:
+        tmp_p = Path(tmp)
+        script_p = tmp_p / "format_app.cjs"
+        prefix_p = tmp_p / "prefix.js"
+        raw_app_p = tmp_p / "raw_app.js"
+        out_app_p = tmp_p / "out_app.js"
+        out_suffix_p = tmp_p / "out_suffix.js"
+
+        _write_lf(script_p, _FORMAT_APP_CJS)
+        _write_lf(prefix_p, vendor_part)
+        _write_lf(raw_app_p, raw_app_part)
+
+        proc = subprocess.run(
+            [node, str(script_p), str(prefix_p), str(raw_app_p), str(out_app_p), str(out_suffix_p)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if proc.returncode != 0:
+            err = (proc.stderr or proc.stdout).strip().splitlines()
+            return None, None, err[0] if err else "formatter exited non-zero"
+
+        formatted_app = out_app_p.read_text(encoding="utf-8")
+        suffix_part = out_suffix_p.read_text(encoding="utf-8")
+
+        # Dry-run V8 syntax verification on the assembled 3-way bundle before accepting
+        test_bundle_p = tmp_p / "verify_bundle.js"
+        _write_lf(test_bundle_p, _assemble_bundle_text(vendor_part, formatted_app, suffix_part))
+        ok, msg = check_js_syntax(test_bundle_p)
+        if not ok:
+            return None, None, f"post-format node --check failed: {msg}"
+
+        line_count = formatted_app.count("\n")
+        return formatted_app, suffix_part, f"Prettier formatted ({line_count:,} lines)"
 
 
 VOID_ELEMENTS = frozenset(
@@ -383,13 +624,21 @@ def run_all_checks(out_dir: Path, strict_html: bool = False) -> bool:
             all_ok = False
         print(f"  [{status}] {rel} ({_fmt_size(js_file.stat().st_size)}): {msg}")
 
-    # 4. Split-bundle sync check
+    # 4. Split-bundle sync check (supports both 2-way and 3-way prefix+app+suffix)
     for b in manifest.get("split_bundles", []):
         bundle_p = out_dir / b["bundle"]
         vendor_p = out_dir / b["vendor"]
         app_p = out_dir / b["app"]
+        suffix_rel = b.get("suffix")
+        suffix_p = (out_dir / suffix_rel) if suffix_rel else None
         if bundle_p.is_file() and vendor_p.is_file() and app_p.is_file():
-            expected = vendor_p.read_text(encoding="utf-8") + app_p.read_text(encoding="utf-8")
+            vendor_txt = vendor_p.read_text(encoding="utf-8")
+            app_txt = app_p.read_text(encoding="utf-8")
+            suffix_txt = suffix_p.read_text(encoding="utf-8") if (suffix_p and suffix_p.is_file()) else ""
+            if suffix_rel is not None:
+                expected = _assemble_bundle_text(vendor_txt, app_txt, suffix_txt)
+            else:
+                expected = vendor_txt + app_txt
             actual = bundle_p.read_text(encoding="utf-8")
             if expected != actual:
                 all_ok = False
@@ -397,7 +646,8 @@ def run_all_checks(out_dir: Path, strict_html: bool = False) -> bool:
                     f"  [FAIL] {b['bundle']} is out of sync with {b['app']} — run --rebuild!"
                 )
             else:
-                print(f"  [PASS] {b['bundle']} matches {b['vendor']} + {b['app']}")
+                parts_desc = f"{b['vendor']} + {b['app']}" + (f" + {suffix_rel}" if suffix_rel else "")
+                print(f"  [PASS] {b['bundle']} matches {parts_desc}")
 
     print(f"=== Result: {'ALL CHECKS PASSED' if all_ok else 'ERRORS FOUND'} ===")
     return all_ok
@@ -450,6 +700,7 @@ def unpack_html(
     out_dir: Path,
     strict_html: bool = False,
     update_graphify: bool = True,
+    format_app: bool = True,
 ) -> bool:
     raw = html_path.read_text(encoding="utf-8")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -518,23 +769,51 @@ def unpack_html(
         elif kind == "app_bundle":
             rel = "app.bundle.js" if c == 1 else f"app-{c}.bundle.js"
             vendor_rel = "vendor/vendor-prefix.js" if c == 1 else f"vendor/vendor-prefix-{c}.js"
+            suffix_rel = "vendor/vendor-suffix.js" if c == 1 else f"vendor/vendor-suffix-{c}.js"
             app_rel = "src/app.js" if c == 1 else f"src/app-{c}.js"
 
             split_idx, reason = _find_vendor_app_split(body)
             vendor_part = body[:split_idx]
-            app_part = body[split_idx:]
+            raw_app_part = body[split_idx:]
+            suffix_part = ""
+            fmt_note = "unformatted"
 
-            (out_dir / vendor_rel).write_text(vendor_part, encoding="utf-8")
-            (out_dir / app_rel).write_text(app_part, encoding="utf-8")
-            (out_dir / rel).write_text(vendor_part + app_part, encoding="utf-8")
+            if format_app:
+                fmt_app, fmt_suffix, fmt_status = _format_app_with_prettier(vendor_part, raw_app_part)
+                if fmt_app is not None and fmt_suffix is not None:
+                    app_part = fmt_app
+                    suffix_part = fmt_suffix
+                    fmt_note = fmt_status
+                else:
+                    print(f"  [WARN] Prettier formatting skipped for {app_rel}: {fmt_status}")
+                    app_part = raw_app_part
+                    fmt_note = f"raw fallback ({fmt_status})"
+            else:
+                app_part = raw_app_part
+
+            _write_lf(out_dir / vendor_rel, vendor_part)
+            _write_lf(out_dir / app_rel, app_part)
+            _write_lf(out_dir / suffix_rel, suffix_part)
+            _write_lf(out_dir / rel, _assemble_bundle_text(vendor_part, app_part, suffix_part))
 
             tag = f'<script{extra_attrs} src="./{rel}"></script>'
             manifest["split_bundles"].append(
-                {"bundle": rel, "vendor": vendor_rel, "app": app_rel, "split_reason": reason}
+                {
+                    "bundle": rel,
+                    "vendor": vendor_rel,
+                    "app": app_rel,
+                    "suffix": suffix_rel,
+                    "split_reason": reason,
+                    "format": fmt_note,
+                }
             )
-            ai_editable.append((app_rel, (out_dir / app_rel).stat().st_size, f"Editable app code (split: {reason})"))
+            ai_editable.append(
+                (app_rel, (out_dir / app_rel).stat().st_size, f"Editable app code ({fmt_note}, split: {reason})")
+            )
             if vendor_part:
                 ai_ignore.append((vendor_rel, (out_dir / vendor_rel).stat().st_size, "Minified vendor libraries"))
+            if suffix_part:
+                ai_ignore.append((suffix_rel, (out_dir / suffix_rel).stat().st_size, "Closing IIFE wrapper (do not edit)"))
             ai_ignore.append((rel, (out_dir / rel).stat().st_size, "Auto-built bundle (run --rebuild after editing src/app.js)"))
 
         elif kind == "site_payload":
@@ -651,8 +930,17 @@ def rebuild_modular(
     for b in manifest.get("split_bundles", []):
         vendor = (out_dir / b["vendor"]).read_text(encoding="utf-8")
         app = (out_dir / b["app"]).read_text(encoding="utf-8")
+        suffix_rel = b.get("suffix")
+        suffix = (
+            (out_dir / suffix_rel).read_text(encoding="utf-8")
+            if (suffix_rel and (out_dir / suffix_rel).is_file())
+            else ""
+        )
         bundle_p = out_dir / b["bundle"]
-        bundle_p.write_text(vendor + app, encoding="utf-8")
+        if suffix_rel is not None:
+            _write_lf(bundle_p, _assemble_bundle_text(vendor, app, suffix))
+        else:
+            _write_lf(bundle_p, vendor + app)
         print(f"Rebuilt {bundle_p} ({_fmt_size(bundle_p.stat().st_size)})")
 
     ok = run_all_checks(out_dir, strict_html=strict_html)
@@ -691,6 +979,7 @@ def main() -> None:
     ap.add_argument("--rebuild", action="store_true", help="Rebuild bundle(s) from src/, run syntax checks, and update Graphify")
     ap.add_argument("--check", action="store_true", help="Run JS/CSS/HTML syntax & link checks only")
     ap.add_argument("--strict-html", action="store_true", help="Also run `html-validate` (HTML5 spec linter) on index.html")
+    ap.add_argument("--no-format", action="store_true", help="Skip Prettier multi-line formatting of src/app.js")
     ap.add_argument("--no-graphify", action="store_true", help="Skip automatic `graphify update` on src/")
     ap.add_argument("--pack", action="store_true", help="Repack modular folder into a single standalone .html")
     ap.add_argument("-o", "--output", type=Path, help="Output .html path when using --pack")
@@ -698,6 +987,7 @@ def main() -> None:
 
     target = Path(args.target)
     do_graphify = not args.no_graphify
+    do_format = not args.no_format
 
     if args.check:
         ok = run_all_checks(target, strict_html=args.strict_html)
@@ -716,7 +1006,13 @@ def main() -> None:
     if not target.is_file():
         raise SystemExit(f"Error: input HTML file not found: {target}")
     out_dir = args.out_dir or target.with_name(f"{_slugify(target.stem, 'app')}-modular")
-    ok = unpack_html(target, out_dir, strict_html=args.strict_html, update_graphify=do_graphify)
+    ok = unpack_html(
+        target,
+        out_dir,
+        strict_html=args.strict_html,
+        update_graphify=do_graphify,
+        format_app=do_format,
+    )
     raise SystemExit(0 if ok else 1)
 
 

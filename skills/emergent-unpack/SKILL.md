@@ -29,16 +29,16 @@ Optional: pass `--out-dir <folder>` to choose the output folder (defaults to `<s
 This automatically:
 - Separates Base64 asset caches into `data-payload.js`
 - Extracts `<style>` blocks into `styles.css` and removes remote `<base href="http...">` tags so local `./` paths work on `file://` and `localhost`
-- Splits the main bundle into `vendor/vendor-prefix.js` (minified vendor libs) + `src/app.js` (editable app code), keeping `app.bundle.js` synced
+- Splits the main bundle 3 ways into `vendor/vendor-prefix.js` (minified vendor libs) + `src/app.js` (**Prettier multi-line formatted** editable app code via real-bundle `rangeStart`/`rangeEnd`) + `vendor/vendor-suffix.js` (closing IIFE wrapper), keeping `app.bundle.js` synced (pass `--no-format` to skip formatting)
 - Extracts `window.__*` data blobs into `payloads/` and small inline scripts into `helpers/`
 - Writes `PROJECT_MAP.md` and `emergent-manifest.json`
-- Runs JS (`node --check` V8 parser), CSS (braces/parens/quotes/comments), HTML (tag balance + local link existence), and bundle parity checks
+- Runs JS (`node --check` V8 parser), CSS (braces/parens/quotes/comments), HTML (tag balance + local link existence), and 3-way bundle parity checks
 - Runs `graphify update <out-dir>/src --force` (0 LLM tokens) to build `src/graphify-out/graph.json`, `graph.html`, and `GRAPH_REPORT.md` indexing **only** the editable app code (pass `--no-graphify` to skip)
 
 ### 2. Read `PROJECT_MAP.md` & Graphify Report First
 Open `<stem>-modular/PROJECT_MAP.md` (and `<stem>-modular/src/graphify-out/GRAPH_REPORT.md`) to navigate immediately:
 - **Edit ONLY**: `index.html`, `src/app.js`, `styles.css`, and small `helpers/*.js`
-- **NEVER open or read**: `data-payload.js`, `vendor/vendor-prefix.js`, `app.bundle.js`, or large `payloads/*.js`
+- **NEVER open or read**: `data-payload.js`, `vendor/vendor-prefix.js`, `vendor/vendor-suffix.js`, `app.bundle.js`, or large `payloads/*.js`
 - **Query the graph**: `graphify query "<question>" --graph "<stem>-modular/src/graphify-out/graph.json"`
 
 ### 3. Rebuild, Syntax-Check & Refresh Graphify After Every Edit
@@ -48,7 +48,7 @@ Whenever `src/app.js`, `styles.css`, or `index.html` is edited, run:
 python "C:\Users\yuze2\.gemini\config\skills\emergent-unpack\scripts\emergent_unpack.py" --rebuild "<stem>-modular"
 ```
 
-- Re-concatenates `vendor/vendor-prefix.js + src/app.js -> app.bundle.js`
+- Re-concatenates `vendor/vendor-prefix.js + src/app.js + vendor/vendor-suffix.js -> app.bundle.js` (strict LF newlines)
 - Runs full JS (`node --check`), CSS, HTML, and bundle-sync validation
 - Automatically refreshes `src/graphify-out/` via `graphify update` when checks pass
 - Exits with code `1` and prints exact file/line errors if any syntax error was introduced
