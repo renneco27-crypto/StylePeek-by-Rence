@@ -64,6 +64,270 @@ function tryLoadPkg(name) {
   }
 }
 
+function tryLoadBabelParser() {
+  const candidates = ['@babel/parser'];
+  try {
+    const globalRoot = execSync('npm root -g', { encoding: 'utf8' }).trim();
+    candidates.push(
+      path.join(globalRoot, 'webcrack', 'node_modules', '@babel', 'parser'),
+      path.join(globalRoot, '@babel', 'parser')
+    );
+  } catch {}
+  for (const p of candidates) {
+    try {
+      return require(p);
+    } catch {}
+  }
+  return null;
+}
+
+const REACT_HOOKS = new Set([
+  'useState', 'useEffect', 'useLayoutEffect', 'useRef', 'useMemo',
+  'useCallback', 'useContext', 'useReducer', 'useId', 'useTransition',
+]);
+
+const INTERESTING_APIS = new Set([
+  'addEventListener', 'removeEventListener', 'querySelector', 'querySelectorAll',
+  'getElementById', 'createElement', 'getContext', 'fetch', 'requestAnimationFrame',
+  'cancelAnimationFrame', 'setTimeout', 'setInterval', 'createRoot', 'setItem', 'getItem',
+  'WebGLRenderer', 'PerspectiveCamera', 'CanvasTexture', 'ShaderMaterial', 'BufferGeometry',
+]);
+
+function isLikelyUtilityOrPath(s) {
+  if (s.length < 3 || s.length > 90) return true;
+  if (/^#[0-9a-fA-F]{3,8}$/.test(s)) return true;
+  if (/^M[\d.\s,-]+[Zz]?/.test(s)) return true; // SVG path d=
+  if (/^(rgba?|hsla?|linear-gradient|radial-gradient|calc|clamp)\(/.test(s)) return true;
+  if (/^(flex|grid|block|inline|relative|absolute|fixed|sticky|hidden|w-|h-|p-|px-|py-|m-|mx-|my-|text-|bg-|border-|rounded-|z-\[)/.test(s)) return true;
+  if (/^[a-z0-9_-]+$/.test(s) && s.length <= 5) return true;
+  return false;
+}
+
+function walkAst(node, fn) {
+  if (!node || typeof node !== 'object') return;
+  fn(node);
+  for (const key of Object.keys(node)) {
+    if (key === 'loc' || key === 'start' || key === 'end' || key === 'tokens' || key === 'comments') continue;
+    const val = node[key];
+    if (Array.isArray(val)) {
+      for (const item of val) {
+        if (item && typeof item.type === 'string') walkAst(item, fn);
+      }
+    } else if (val && typeof val.type === 'string') {
+      walkAst(val, fn);
+    }
+  }
+}
+
+function annotateAndBuildGraph(formattedApp, outGraphMdPath) {
+  const babelParser = tryLoadBabelParser();
+  if (!babelParser) return { code: formattedApp, count: 0 };
+
+  const WRAP_PREFIX = 'function __EMERGENT_WRAP__() {\n';
+  const wrapped = `${WRAP_PREFIX}${formattedApp}\n}`;
+  let ast;
+  try {
+    ast = babelParser.parse(wrapped, {
+      sourceType: 'unambiguous',
+      errorRecovery: true,
+      plugins: ['jsx', 'classProperties', 'classPrivateProperties', 'classPrivateMethods', 'optionalChaining', 'nullishCoalescingOperator'],
+    });
+  } catch {
+    return { code: formattedApp, count: 0 };
+  }
+
+  const wrapFn = ast.program.body[0];
+  if (!wrapFn || !wrapFn.body || !Array.isArray(wrapFn.body.body)) {
+    return { code: formattedApp, count: 0 };
+  }
+
+  const stmts = wrapFn.body.body;
+  const symbols = [];
+  const symbolSet = new Set();
+
+  for (const stmt of stmts) {
+    let name = null;
+    let kind = null;
+    if (stmt.type === 'FunctionDeclaration' && stmt.id) {
+      name = stmt.id.name;
+      kind = 'Function';
+    } else if (stmt.type === 'ClassDeclaration' && stmt.id) {
+      name = stmt.id.name;
+      kind = 'Class';
+    } else if (stmt.type === 'VariableDeclaration' && stmt.declarations.length === 1) {
+      const decl = stmt.declarations[0];
+      if (decl.id && decl.id.type === 'Identifier' && decl.init) {
+        const t = decl.init.type;
+        if (
+          t === 'ArrowFunctionExpression' ||
+          t === 'FunctionExpression' ||
+          t === 'ClassExpression' ||
+          (t === 'CallExpression' && decl.init.end - decl.init.start > 120)
+        ) {
+          name = decl.id.name;
+          kind = t === 'ClassExpression' ? 'Class' : 'Function';
+        }
+      }
+    }
+    if (name && typeof stmt.start === 'number' && typeof stmt.end === 'number') {
+      symbols.push({ name, kind, stmt, startOffset: stmt.start - WRAP_PREFIX.length, endOffset: stmt.end - WRAP_PREFIX.length });
+      symbolSet.add(name);
+    }
+  }
+
+  if (symbols.length === 0) return { code: formattedApp, count: 0 };
+
+  // Extract behavioral fingerprints for each symbol
+  const infoMap = new Map();
+  for (const sym of symbols) {
+    const hooks = new Set();
+    const renders = new Set();
+    const strings = new Set();
+    const apis = new Set();
+    const calls = new Set();
+    let usesMath = false;
+    let usesThree = false;
+    let usesCanvas2d = false;
+
+    walkAst(sym.stmt, (n) => {
+      if (n.type === 'CallExpression') {
+        const c = n.callee;
+        let calleeName = null;
+        if (c.type === 'Identifier') {
+          calleeName = c.name;
+        } else if (c.type === 'MemberExpression' && !c.computed && c.property.type === 'Identifier') {
+          calleeName = c.property.name;
+          if (c.object.type === 'Identifier' && c.object.name === 'Math') usesMath = true;
+        } else if (c.type === 'SequenceExpression' && c.expressions.length > 0) {
+          const last = c.expressions[c.expressions.length - 1];
+          if (last.type === 'MemberExpression' && !last.computed && last.property.type === 'Identifier') {
+            calleeName = last.property.name;
+          }
+        }
+
+        if (calleeName) {
+          if (REACT_HOOKS.has(calleeName)) hooks.add(calleeName);
+          if (INTERESTING_APIS.has(calleeName)) apis.add(calleeName);
+          if (symbolSet.has(calleeName) && calleeName !== sym.name) calls.add(calleeName);
+
+          if ((calleeName === 'jsx' || calleeName === 'jsxs' || calleeName === 'createElement') && n.arguments.length >= 1) {
+            const arg0 = n.arguments[0];
+            if (arg0.type === 'StringLiteral') {
+              let tagLabel = `<${arg0.value}>`;
+              if (arg0.value === 'canvas') usesCanvas2d = true;
+              if (n.arguments[1] && n.arguments[1].type === 'ObjectExpression') {
+                for (const prop of n.arguments[1].properties) {
+                  if (prop.type === 'ObjectProperty' && prop.value.type === 'StringLiteral') {
+                    const k = prop.key.type === 'Identifier' ? prop.key.name : (prop.key.type === 'StringLiteral' ? prop.key.value : '');
+                    if (k === 'id') tagLabel = `<${arg0.value}#${prop.value.value}>`;
+                    if (k === 'data-testid') strings.add(`testid:${prop.value.value}`);
+                  }
+                }
+              }
+              renders.add(tagLabel);
+            } else if (arg0.type === 'Identifier' && symbolSet.has(arg0.name) && arg0.name !== sym.name) {
+              calls.add(arg0.name);
+            }
+          }
+        }
+      } else if (n.type === 'NewExpression' && n.callee.type === 'Identifier') {
+        if (symbolSet.has(n.callee.name) && n.callee.name !== sym.name) calls.add(n.callee.name);
+        if (INTERESTING_APIS.has(n.callee.name)) {
+          apis.add(n.callee.name);
+          if (n.callee.name === 'WebGLRenderer' || n.callee.name === 'PerspectiveCamera') usesThree = true;
+        }
+      } else if (n.type === 'Identifier') {
+        if (n.name === 'WebGLRenderer' || n.name === '__RX_THREE') usesThree = true;
+      } else if (n.type === 'StringLiteral') {
+        const v = n.value.trim();
+        if (v === '2d') usesCanvas2d = true;
+        if (v === 'webgl' || v === 'webgl2') usesThree = true;
+        if (!isLikelyUtilityOrPath(v) && strings.size < 10) {
+          strings.add(v.replace(/\s+/g, ' '));
+        }
+      }
+    });
+
+    let role = sym.kind;
+    if (usesThree) role = 'ThreeJSWorld';
+    else if (renders.size > 0 || hooks.size > 0) role = 'ReactComponent';
+    else if (usesCanvas2d) role = 'CanvasProcedural';
+    else if (usesMath && renders.size === 0) role = 'MathOrGeometryHelper';
+    else if (apis.has('addEventListener') || apis.has('fetch') || apis.has('querySelector')) role = 'DOMOrEventHelper';
+
+    infoMap.set(sym.name, {
+      ...sym,
+      role,
+      hooks: [...hooks],
+      renders: [...renders].slice(0, 8),
+      strings: [...strings].slice(0, 8),
+      apis: [...apis].slice(0, 8),
+      calls: [...calls],
+      calledBy: [],
+    });
+  }
+
+  // Compute reverse calledBy links
+  for (const info of infoMap.values()) {
+    for (const callee of info.calls) {
+      const target = infoMap.get(callee);
+      if (target && !target.calledBy.includes(info.name)) {
+        target.calledBy.push(info.name);
+      }
+    }
+  }
+
+  // Inject JSDoc headers from back to front so offsets remain valid
+  let annotated = formattedApp;
+  const ordered = [...infoMap.values()].sort((a, b) => b.startOffset - a.startOffset);
+  for (const info of ordered) {
+    if (info.startOffset < 0 || info.startOffset > annotated.length) continue;
+    const lineStart = annotated.lastIndexOf('\n', info.startOffset - 1) + 1;
+    const indent = (annotated.slice(lineStart, info.startOffset).match(/^\s*/) || [''])[0];
+    const lines = [`${indent}/**`, `${indent} * @symbol ${info.name} (${info.role})`];
+    if (info.hooks.length) lines.push(`${indent} * @hooks ${info.hooks.join(', ')}`);
+    if (info.renders.length) lines.push(`${indent} * @renders ${info.renders.join(', ')}`);
+    if (info.strings.length) lines.push(`${indent} * @strings ${info.strings.map((s) => JSON.stringify(s)).join(', ')}`);
+    if (info.apis.length) lines.push(`${indent} * @api ${info.apis.join(', ')}`);
+    if (info.calls.length) lines.push(`${indent} * @calls ${info.calls.join(', ')}`);
+    if (info.calledBy.length) lines.push(`${indent} * @calledBy ${info.calledBy.join(', ')}`);
+    lines.push(`${indent} */`);
+    const block = lines.join('\n') + '\n';
+    annotated = annotated.slice(0, lineStart) + block + annotated.slice(lineStart);
+  }
+
+  // Compute final line numbers in the annotated file for SYMBOL_GRAPH.md
+  const finalLines = annotated.split('\n');
+  const finalList = [...infoMap.values()].sort((a, b) => a.startOffset - b.startOffset);
+  for (const info of finalList) {
+    const marker = `@symbol ${info.name} (${info.role})`;
+    const idx = finalLines.findIndex((l) => l.includes(marker));
+    info.finalLine = idx !== -1 ? idx + 1 : 1;
+  }
+
+  if (outGraphMdPath) {
+    const md = [
+      '# Behavioral Symbol Graph (`src/app.js`)',
+      '',
+      'Auto-generated via Babel AST behavioral fingerprinting so AI agents and Graphify can search minified symbols by UI text, rendered DOM tags, React hooks, WebGL/DOM APIs, and call relationships.',
+      '',
+      `| Symbol | Role | Line | Renders / Hooks | Key UI Strings / Signals | Calls | Called By |`,
+      `| :--- | :--- | ---: | :--- | :--- | :--- | :--- |`,
+    ];
+    for (const info of finalList) {
+      const rh = [...info.renders.slice(0, 4), ...info.hooks.slice(0, 3)].join(', ').replace(/\|/g, '\\|') || '—';
+      const st = info.strings.slice(0, 4).map((s) => `\`${s.replace(/`/g, '')}\``).join(', ').replace(/\|/g, '\\|') || (info.apis.slice(0, 3).join(', ') || '—');
+      const cl = info.calls.slice(0, 5).join(', ') || '—';
+      const cb = info.calledBy.slice(0, 5).join(', ') || '—';
+      md.push(`| \`${info.name}\` | ${info.role} | L${info.finalLine} | ${rh} | ${st} | ${cl} | ${cb} |`);
+    }
+    md.push('');
+    fs.writeFileSync(outGraphMdPath, md.join('\n'), 'utf8');
+  }
+
+  return { code: annotated, count: finalList.length };
+}
+
 function scanJsTokens(code, stopWhenDepthDropsBelow = null, initialDepth = 0) {
   let depth = initialDepth;
   const templateDepthStack = [];
@@ -176,8 +440,9 @@ function scanJsTokens(code, stopWhenDepthDropsBelow = null, initialDepth = 0) {
 }
 
 async function main() {
-  const [prefixPath, rawAppPath, outAppPath, outSuffixPath, unminifyFlag] = process.argv.slice(2);
+  const [prefixPath, rawAppPath, outAppPath, outSuffixPath, unminifyFlag, annotateFlag, outGraphMdPath] = process.argv.slice(2);
   const wantUnminify = unminifyFlag !== '0';
+  const wantAnnotate = annotateFlag !== '0';
   const prettier = loadPkg('prettier');
   const webcrackMod = wantUnminify ? tryLoadPkg('webcrack') : null;
   const webcrackFn = webcrackMod && (webcrackMod.webcrack || webcrackMod.default);
@@ -257,9 +522,16 @@ async function main() {
     formattedApp = formattedBundle.slice(rawStart + START_SENTINEL.length, eIdx).trim() + '\n';
   }
 
+  let annotatedCount = 0;
+  if (wantAnnotate) {
+    const res = annotateAndBuildGraph(formattedApp, outGraphMdPath || null);
+    formattedApp = res.code;
+    annotatedCount = res.count;
+  }
+
   fs.writeFileSync(outAppPath, formattedApp, 'utf8');
   fs.writeFileSync(outSuffixPath, suffix.trim() ? suffix.trim() + '\n' : '', 'utf8');
-  console.log(unminified ? 'WEBCRACK+PRETTIER' : 'PRETTIER');
+  console.log(`${unminified ? 'WEBCRACK+PRETTIER' : 'PRETTIER'}|${annotatedCount}`);
 }
 
 main().catch((err) => {
@@ -280,9 +552,13 @@ def _assemble_bundle_text(vendor: str, app: str, suffix: str) -> str:
 
 
 def _format_app_with_prettier(
-    vendor_part: str, raw_app_part: str, unminify: bool = True
+    vendor_part: str,
+    raw_app_part: str,
+    unminify: bool = True,
+    annotate: bool = True,
+    out_graph_md: Optional[Path] = None,
 ) -> Tuple[Optional[str], Optional[str], str]:
-    """Run embedded Node + webcrack (unminify) + Prettier 3-way split formatter.
+    """Run embedded Node + webcrack (unminify) + Prettier + Babel behavioral JSDoc annotator.
 
     Returns (formatted_app, suffix_part, status_msg). On any failure returns
     (None, None, reason) so the caller can gracefully fall back to unformatted code.
@@ -303,16 +579,19 @@ def _format_app_with_prettier(
         _write_lf(prefix_p, vendor_part)
         _write_lf(raw_app_p, raw_app_part)
 
+        cmd = [
+            node,
+            str(script_p),
+            str(prefix_p),
+            str(raw_app_p),
+            str(out_app_p),
+            str(out_suffix_p),
+            "1" if unminify else "0",
+            "1" if annotate else "0",
+            str(out_graph_md) if (annotate and out_graph_md) else "",
+        ]
         proc = subprocess.run(
-            [
-                node,
-                str(script_p),
-                str(prefix_p),
-                str(raw_app_p),
-                str(out_app_p),
-                str(out_suffix_p),
-                "1" if unminify else "0",
-            ],
+            cmd,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -332,10 +611,13 @@ def _format_app_with_prettier(
         if not ok:
             return None, None, f"post-format node --check failed: {msg}"
 
-        mode_tag = (proc.stdout or "").strip() or "PRETTIER"
+        raw_out = (proc.stdout or "").strip()
+        mode_tag, _, sym_cnt = raw_out.partition("|")
+        mode_tag = mode_tag or "PRETTIER"
         line_count = formatted_app.count("\n")
-        label = "webcrack unminified + Prettier" if mode_tag == "WEBCRACK+PRETTIER" else "Prettier formatted"
-        return formatted_app, suffix_part, f"{label} ({line_count:,} lines)"
+        label = "webcrack + Prettier" if mode_tag == "WEBCRACK+PRETTIER" else "Prettier"
+        ann_str = f", {sym_cnt} JSDoc symbols" if (sym_cnt and sym_cnt != "0") else ""
+        return formatted_app, suffix_part, f"{label} ({line_count:,} lines{ann_str})"
 
 
 VOID_ELEMENTS = frozenset(
@@ -765,6 +1047,7 @@ def unpack_html(
     update_graphify: bool = True,
     format_app: bool = True,
     unminify_app: bool = True,
+    annotate_app: bool = True,
 ) -> bool:
     raw = html_path.read_text(encoding="utf-8")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -842,9 +1125,14 @@ def unpack_html(
             suffix_part = ""
             fmt_note = "unformatted"
 
+            graph_md_rel = "src/SYMBOL_GRAPH.md" if c == 1 else f"src/SYMBOL_GRAPH_{c}.md"
             if format_app:
                 fmt_app, fmt_suffix, fmt_status = _format_app_with_prettier(
-                    vendor_part, raw_app_part, unminify=unminify_app
+                    vendor_part,
+                    raw_app_part,
+                    unminify=unminify_app,
+                    annotate=annotate_app,
+                    out_graph_md=(out_dir / graph_md_rel) if annotate_app else None,
                 )
                 if fmt_app is not None and fmt_suffix is not None:
                     app_part = fmt_app
@@ -950,9 +1238,10 @@ def unpack_html(
 
     map_lines += [
         "",
-        "## Knowledge Graph (Graphify — Auto-Updated on Unpack & Rebuild)",
-        f"- Report: `src/graphify-out/GRAPH_REPORT.md`",
-        f"- Graph JSON: `src/graphify-out/graph.json` (indexes ONLY `src/` editable app code)",
+        "## Knowledge Graph & Behavioral Symbol Map (Auto-Updated)",
+        f"- Behavioral Symbol Map: `src/SYMBOL_GRAPH.md` (maps every minified symbol to UI text, rendered tags, hooks, APIs & line numbers)",
+        f"- Graphify Report: `src/graphify-out/GRAPH_REPORT.md`",
+        f"- Graphify JSON: `src/graphify-out/graph.json` (indexes ONLY `src/` editable app code)",
         f'- Query example: `graphify query "How does navigation work?" --graph "{out_dir}/src/graphify-out/graph.json"`',
         "",
         "## Commands",
@@ -1047,6 +1336,7 @@ def main() -> None:
     ap.add_argument("--strict-html", action="store_true", help="Also run `html-validate` (HTML5 spec linter) on index.html")
     ap.add_argument("--no-format", action="store_true", help="Skip Prettier multi-line formatting of src/app.js")
     ap.add_argument("--no-unminify", action="store_true", help="Skip webcrack AST unminification (Prettier-only formatting)")
+    ap.add_argument("--no-annotate", action="store_true", help="Skip Babel behavioral JSDoc annotations and SYMBOL_GRAPH.md")
     ap.add_argument("--no-graphify", action="store_true", help="Skip automatic `graphify update` on src/")
     ap.add_argument("--pack", action="store_true", help="Repack modular folder into a single standalone .html")
     ap.add_argument("-o", "--output", type=Path, help="Output .html path when using --pack")
@@ -1056,6 +1346,7 @@ def main() -> None:
     do_graphify = not args.no_graphify
     do_format = not args.no_format
     do_unminify = not args.no_unminify
+    do_annotate = not args.no_annotate
 
     if args.check:
         ok = run_all_checks(target, strict_html=args.strict_html)
@@ -1081,6 +1372,7 @@ def main() -> None:
         update_graphify=do_graphify,
         format_app=do_format,
         unminify_app=do_unminify,
+        annotate_app=do_annotate,
     )
     raise SystemExit(0 if ok else 1)
 
