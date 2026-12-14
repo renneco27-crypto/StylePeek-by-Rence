@@ -38,7 +38,8 @@ This automatically:
 - Extracts `window.__*` data blobs into `payloads/` and small inline scripts into `helpers/`
 - Writes `PROJECT_MAP.md` and `emergent-manifest.json`
 - Runs JS (`node --check` V8 parser), CSS (braces/parens/quotes/comments), HTML (tag balance + local link existence), and 3-way bundle parity checks
-- Runs `graphify update <out-dir>/src --force` (0 LLM tokens) to build `src/graphify-out/graph.json`, `graph.html`, and `GRAPH_REPORT.md` indexing **only** the editable app code, behavioral symbol graph, and 3D/asset manifests
+- Runs `graphify update <out-dir>/src --force` (0 LLM tokens) and **automatically enriches `src/graphify-out/graph.json`** with behavioral symbol labels/UI strings (`SYMBOL_GRAPH.md`), 3D `.glb` mesh nodes (`*.GLB_INSPECT.md`), and formatted payload sections (`payloads/*.js`) — so `graphify query "<natural language>"` immediately finds minified components, UI text, 3D meshes, and site payloads!
+- Automatically activates `webcrack` + sandboxed `node:vm` deobfuscation if obfuscator patterns (`_0x...` or `fromCharCode`/`charCodeAt` cipher loops) are detected (or force with `--deobfuscate`).
 
 ### 2. Read `PROJECT_MAP.md`, `src/SYMBOL_GRAPH.md` & `src/ASSETS_MANIFEST.md` First
 Open `<stem>-modular/PROJECT_MAP.md`, `src/SYMBOL_GRAPH.md`, and `src/ASSETS_MANIFEST.md` (plus any `src/*.GLB_INSPECT.md` and `src/graphify-out/GRAPH_REPORT.md`) to locate any minified component or 3D mesh/material before reading `src/app.js`:

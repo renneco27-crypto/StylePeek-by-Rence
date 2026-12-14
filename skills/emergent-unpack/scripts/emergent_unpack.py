@@ -1282,6 +1282,151 @@ def inspect_base64_assets(out_dir: Path) -> int:
     return len(seen)
 
 
+def enrich_graphify_graph(out_dir: Path) -> int:
+    """Inject behavioral fingerprints (from src/SYMBOL_GRAPH.md), Base64/3D GLB
+    assets (from src/ASSETS_MANIFEST.md & src/*.GLB_INSPECT.md), and formatted
+    payloads (payloads/*.js) directly into src/graphify-out/graph.json so
+    `graphify query "<natural language>"` understands minified symbols, UI text,
+    3D meshes, and site payloads out of the box."""
+    graph_path = out_dir / "src" / "graphify-out" / "graph.json"
+    if not graph_path.is_file():
+        return 0
+
+    g = json.loads(graph_path.read_text(encoding="utf-8"))
+    nodes = g.setdefault("nodes", [])
+    links_key = "links" if "links" in g else "edges"
+    links = g.setdefault(links_key, [])
+
+    node_by_id: Dict[str, Dict] = {n["id"]: n for n in nodes if "id" in n}
+    node_by_label: Dict[str, Dict] = {}
+    for n in nodes:
+        lbl = (n.get("label") or "").strip()
+        if lbl and lbl not in node_by_label:
+            node_by_label[lbl] = n
+
+    added_nodes = 0
+    added_links = 0
+
+    def ensure_node(nid: str, label: str, file_type: str, source_file: str, source_loc: str, community: int = 99) -> Dict:
+        nonlocal added_nodes
+        if nid in node_by_id:
+            return node_by_id[nid]
+        n = {
+            "id": nid,
+            "label": label,
+            "norm_label": re.sub(r"[^a-z0-9]+", " ", label.lower()).strip(),
+            "_origin": "emergent_semantic",
+            "community": community,
+            "community_name": "Semantic Enrichment",
+            "file_type": file_type,
+            "source_file": source_file,
+            "source_location": source_loc,
+        }
+        nodes.append(n)
+        node_by_id[nid] = n
+        added_nodes += 1
+        return n
+
+    def add_link(src: str, dst: str, relation: str, source_file: str, source_loc: str = "L1") -> None:
+        nonlocal added_links
+        links.append(
+            {
+                "source": src,
+                "target": dst,
+                "relation": relation,
+                "_origin": "emergent_semantic",
+                "confidence": "EXTRACTED",
+                "confidence_score": 1.0,
+                "context": relation,
+                "source_file": source_file,
+                "source_location": source_loc,
+                "weight": 1.0,
+            }
+        )
+        added_links += 1
+
+    # 1. Enrich minified AST nodes from src/SYMBOL_GRAPH.md
+    sym_md = out_dir / "src" / "SYMBOL_GRAPH.md"
+    three_node_id: Optional[str] = None
+    if sym_md.is_file():
+        src_app_rel = (out_dir / "src" / "app.js").as_posix()
+        for line in sym_md.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line.startswith("| `"):
+                continue
+            cols = [c.strip() for c in line.strip("|").split("|")]
+            if len(cols) < 5:
+                continue
+            sym = cols[0].strip("` ")
+            role = cols[1]
+            loc = cols[2]
+            renders_hooks = cols[3] if cols[3] != "—" else ""
+            ui_strings = cols[4].replace("`", "") if cols[4] != "—" else ""
+
+            target = node_by_label.get(sym)
+            if not target:
+                target = ensure_node(f"sym_{sym.lower()}", sym, "code", src_app_rel, loc, community=1)
+            if role == "ThreeJSWorld" and not three_node_id:
+                three_node_id = target["id"]
+
+            # Enrich node label & norm_label so Graphify BFS/keyword search hits immediately
+            summary_bits = [b for b in [role, ui_strings[:90], renders_hooks[:60]] if b]
+            if summary_bits:
+                enriched_label = f"{sym} ({' | '.join(summary_bits)})"
+                target["label"] = enriched_label
+                target["norm_label"] = re.sub(r"[^a-z0-9]+", " ", enriched_label.lower()).strip()
+                target["source_location"] = loc
+
+            # Add semantic concept nodes for key UI strings & rendered section/testid anchors
+            for piece in [x.strip() for x in ui_strings.split(",") if len(x.strip()) >= 3][:4]:
+                cid = "ui_" + hashlib.sha1(piece.encode("utf-8")).hexdigest()[:10]
+                ensure_node(cid, f"UI: {piece}", "doc", (out_dir / "src" / "SYMBOL_GRAPH.md").as_posix(), loc, community=98)
+                add_link(target["id"], cid, "displays_ui", src_app_rel, loc)
+
+    # 2. Index 3D .glb models & meshes from src/*.GLB_INSPECT.md
+    for glb_md in sorted((out_dir / "src").glob("*.GLB_INSPECT.md")):
+        txt = glb_md.read_text(encoding="utf-8", errors="replace")
+        stem = glb_md.name.replace(".GLB_INSPECT.md", "")
+        glb_nid = f"glb_{_slugify(stem, 'model').lower()}"
+        ensure_node(glb_nid, f"3D Model GLB: {stem}.glb", "asset", glb_md.as_posix(), "L1", community=97)
+        if three_node_id:
+            add_link(three_node_id, glb_nid, "loads_3d_model", glb_md.as_posix(), "L1")
+
+        in_meshes = False
+        for lno, line in enumerate(txt.splitlines(), 1):
+            if "MESHES" in line:
+                in_meshes = True
+                continue
+            if in_meshes and line.startswith("|") and not line.startswith("| #") and not line.startswith("| ---"):
+                cols = [c.strip() for c in line.strip("|").split("|")]
+                if len(cols) >= 6 and cols[0].isdigit():
+                    mesh_name = cols[1]
+                    verts = cols[5]
+                    mnid = f"mesh_{_slugify(stem + '_' + mesh_name, 'm').lower()}"
+                    ensure_node(mnid, f"3D Mesh: {mesh_name} ({verts} verts, {stem}.glb)", "asset", glb_md.as_posix(), f"L{lno}", community=97)
+                    add_link(glb_nid, mnid, "contains_mesh", glb_md.as_posix(), f"L{lno}")
+            elif in_meshes and line.strip().isupper() and len(line.strip()) > 3 and not line.startswith("|"):
+                in_meshes = False
+
+    # 3. Index formatted payloads (e.g., payloads/rx-site-payload.js)
+    payloads_dir = out_dir / "payloads"
+    if payloads_dir.is_dir():
+        for pf in sorted(payloads_dir.glob("*.js")):
+            ptxt = pf.read_text(encoding="utf-8", errors="replace")
+            pnid = f"payload_{_slugify(pf.stem, 'payload').lower()}"
+            ensure_node(pnid, f"Site Payload: {pf.name} ({ptxt.count(chr(10)):,} lines)", "code", pf.as_posix(), "L1", community=96)
+            for lno, line in enumerate(ptxt.splitlines(), 1):
+                km = re.match(r'^\s*"([a-zA-Z0-9_-]{2,40})"\s*:\s*`', line)
+                if km:
+                    kname = km.group(1)
+                    knid = f"{pnid}_key_{kname.lower()}"
+                    ensure_node(knid, f"Payload Section: {pf.name} -> {kname}", "code", pf.as_posix(), f"L{lno}", community=96)
+                    add_link(pnid, knid, "contains_section", pf.as_posix(), f"L{lno}")
+
+    _write_lf(graph_path, json.dumps(g, indent=2, ensure_ascii=False))
+    print(f"  [GRAPHIFY+] Enriched graph.json (+{added_nodes} semantic/3D/payload nodes, +{added_links} links)")
+    return added_nodes
+
+
 def run_graphify_update(out_dir: Path) -> bool:
     """Automatically run `graphify update <out_dir>/src --force` (0 LLM tokens)
     so the unpacked editable app code has an up-to-date knowledge graph ready for AI."""
@@ -1316,6 +1461,7 @@ def run_graphify_update(out_dir: Path) -> bool:
                 print(f"  [ERR] {line}")
         print("  [WARN] graphify update returned non-zero (continuing).")
         return False
+    enrich_graphify_graph(out_dir)
     return True
 
 
@@ -1413,13 +1559,16 @@ def unpack_html(
 
             graph_md_rel = "src/SYMBOL_GRAPH.md" if c == 1 else f"src/SYMBOL_GRAPH_{c}.md"
             if format_app:
+                auto_deobf = deobfuscate_app or bool(
+                    re.search(r"_0x[0-9a-f]{4,}|fromCharCode\s*\([^)]*charCodeAt", raw_app_part)
+                )
                 fmt_app, fmt_suffix, fmt_status = _format_app_with_prettier(
                     vendor_part,
                     raw_app_part,
                     unminify=unminify_app,
                     annotate=annotate_app,
                     out_graph_md=(out_dir / graph_md_rel) if annotate_app else None,
-                    deobfuscate=deobfuscate_app,
+                    deobfuscate=auto_deobf,
                 )
                 if fmt_app is not None and fmt_suffix is not None:
                     app_part = fmt_app
