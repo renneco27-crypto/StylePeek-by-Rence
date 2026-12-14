@@ -47,12 +47,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execSync } = require('node:child_process');
 
-function loadPrettier() {
+function loadPkg(name) {
   try {
-    return require('prettier');
+    return require(name);
   } catch {
     const globalRoot = execSync('npm root -g', { encoding: 'utf8' }).trim();
-    return require(path.join(globalRoot, 'prettier'));
+    return require(path.join(globalRoot, name));
+  }
+}
+
+function tryLoadPkg(name) {
+  try {
+    return loadPkg(name);
+  } catch {
+    return null;
   }
 }
 
@@ -168,8 +176,11 @@ function scanJsTokens(code, stopWhenDepthDropsBelow = null, initialDepth = 0) {
 }
 
 async function main() {
-  const [prefixPath, rawAppPath, outAppPath, outSuffixPath] = process.argv.slice(2);
-  const prettier = loadPrettier();
+  const [prefixPath, rawAppPath, outAppPath, outSuffixPath, unminifyFlag] = process.argv.slice(2);
+  const wantUnminify = unminifyFlag !== '0';
+  const prettier = loadPkg('prettier');
+  const webcrackMod = wantUnminify ? tryLoadPkg('webcrack') : null;
+  const webcrackFn = webcrackMod && (webcrackMod.webcrack || webcrackMod.default);
 
   const prefixCode = fs.readFileSync(prefixPath, 'utf8');
   const rawAppCode = fs.readFileSync(rawAppPath, 'utf8');
@@ -177,36 +188,78 @@ async function main() {
   const { finalDepth: prefixDepth } = scanJsTokens(prefixCode);
   const { splitIndex } = scanJsTokens(rawAppCode, prefixDepth, prefixDepth);
 
-  const cleanApp = splitIndex !== -1 ? rawAppCode.slice(0, splitIndex) : rawAppCode;
+  let cleanApp = splitIndex !== -1 ? rawAppCode.slice(0, splitIndex) : rawAppCode;
   const suffix = splitIndex !== -1 ? rawAppCode.slice(splitIndex) : '';
+
+  let unminified = false;
+  if (webcrackFn) {
+    try {
+      const wrapped = `function __EMERGENT_WRAP__() {\n${cleanApp}\n}`;
+      const res = await webcrackFn(wrapped, {
+        unpack: false,
+        deobfuscate: false,
+        unminify: true,
+        jsx: false,
+        mangle: false,
+      });
+      const code = (res && res.code ? res.code : '').trim();
+      const openBrace = code.indexOf('{');
+      const closeBrace = code.lastIndexOf('}');
+      if (openBrace !== -1 && closeBrace > openBrace) {
+        cleanApp = code.slice(openBrace + 1, closeBrace).trim();
+        unminified = true;
+      }
+    } catch (e) {
+      // Gracefully fall back to Prettier-only if webcrack rejects exotic syntax
+      unminified = false;
+    }
+  }
 
   const START_SENTINEL = '/*___EMERGENT_APP_START___*/';
   const END_SENTINEL = '/*___EMERGENT_APP_END___*/';
-
-  const fullBundleWithSentinels = `${prefixCode}\n${START_SENTINEL}\n${cleanApp}\n${END_SENTINEL}\n${suffix}`;
-  const rangeStart = prefixCode.length + 1;
-  const rangeEnd = rangeStart + START_SENTINEL.length + 1 + cleanApp.length + 1 + END_SENTINEL.length;
-
-  const formattedBundle = await prettier.format(fullBundleWithSentinels, {
+  const prettierOpts = {
     parser: 'babel',
-    rangeStart,
-    rangeEnd,
     printWidth: 100,
     tabWidth: 2,
     semi: true,
     singleQuote: true,
-  });
+  };
 
-  const rawStart = formattedBundle.indexOf(START_SENTINEL);
-  const eIdx = formattedBundle.indexOf(END_SENTINEL);
-  if (rawStart === -1 || eIdx === -1 || eIdx < rawStart) {
-    throw new Error('Sentinel comments were lost during Prettier formatting.');
+  let formattedApp = null;
+  // Fast path (~150ms): format cleanApp inside a tiny wrapper when it's a valid block body
+  try {
+    const fastWrapped = `function __EMERGENT_WRAP__() {\n${START_SENTINEL}\n${cleanApp}\n${END_SENTINEL}\n}`;
+    const fastOut = await prettier.format(fastWrapped, prettierOpts);
+    const rs = fastOut.indexOf(START_SENTINEL);
+    const re = fastOut.indexOf(END_SENTINEL);
+    if (rs !== -1 && re > rs) {
+      formattedApp = fastOut.slice(rs + START_SENTINEL.length, re).trim() + '\n';
+    }
+  } catch {
+    formattedApp = null;
   }
-  const sIdx = rawStart + START_SENTINEL.length;
-  const formattedApp = formattedBundle.slice(sIdx, eIdx).trim() + '\n';
+
+  // Fallback path: format using real vendor-prefix.js context + rangeStart/rangeEnd
+  if (!formattedApp) {
+    const fullBundleWithSentinels = `${prefixCode}\n${START_SENTINEL}\n${cleanApp}\n${END_SENTINEL}\n${suffix}`;
+    const rangeStart = prefixCode.length + 1;
+    const rangeEnd = rangeStart + START_SENTINEL.length + 1 + cleanApp.length + 1 + END_SENTINEL.length;
+    const formattedBundle = await prettier.format(fullBundleWithSentinels, {
+      ...prettierOpts,
+      rangeStart,
+      rangeEnd,
+    });
+    const rawStart = formattedBundle.indexOf(START_SENTINEL);
+    const eIdx = formattedBundle.indexOf(END_SENTINEL);
+    if (rawStart === -1 || eIdx === -1 || eIdx < rawStart) {
+      throw new Error('Sentinel comments were lost during Prettier formatting.');
+    }
+    formattedApp = formattedBundle.slice(rawStart + START_SENTINEL.length, eIdx).trim() + '\n';
+  }
 
   fs.writeFileSync(outAppPath, formattedApp, 'utf8');
   fs.writeFileSync(outSuffixPath, suffix.trim() ? suffix.trim() + '\n' : '', 'utf8');
+  console.log(unminified ? 'WEBCRACK+PRETTIER' : 'PRETTIER');
 }
 
 main().catch((err) => {
@@ -227,9 +280,9 @@ def _assemble_bundle_text(vendor: str, app: str, suffix: str) -> str:
 
 
 def _format_app_with_prettier(
-    vendor_part: str, raw_app_part: str
+    vendor_part: str, raw_app_part: str, unminify: bool = True
 ) -> Tuple[Optional[str], Optional[str], str]:
-    """Run embedded Node + Prettier 3-way split & rangeStart/rangeEnd formatter.
+    """Run embedded Node + webcrack (unminify) + Prettier 3-way split formatter.
 
     Returns (formatted_app, suffix_part, status_msg). On any failure returns
     (None, None, reason) so the caller can gracefully fall back to unformatted code.
@@ -251,7 +304,15 @@ def _format_app_with_prettier(
         _write_lf(raw_app_p, raw_app_part)
 
         proc = subprocess.run(
-            [node, str(script_p), str(prefix_p), str(raw_app_p), str(out_app_p), str(out_suffix_p)],
+            [
+                node,
+                str(script_p),
+                str(prefix_p),
+                str(raw_app_p),
+                str(out_app_p),
+                str(out_suffix_p),
+                "1" if unminify else "0",
+            ],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -271,8 +332,10 @@ def _format_app_with_prettier(
         if not ok:
             return None, None, f"post-format node --check failed: {msg}"
 
+        mode_tag = (proc.stdout or "").strip() or "PRETTIER"
         line_count = formatted_app.count("\n")
-        return formatted_app, suffix_part, f"Prettier formatted ({line_count:,} lines)"
+        label = "webcrack unminified + Prettier" if mode_tag == "WEBCRACK+PRETTIER" else "Prettier formatted"
+        return formatted_app, suffix_part, f"{label} ({line_count:,} lines)"
 
 
 VOID_ELEMENTS = frozenset(
@@ -701,6 +764,7 @@ def unpack_html(
     strict_html: bool = False,
     update_graphify: bool = True,
     format_app: bool = True,
+    unminify_app: bool = True,
 ) -> bool:
     raw = html_path.read_text(encoding="utf-8")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -779,7 +843,9 @@ def unpack_html(
             fmt_note = "unformatted"
 
             if format_app:
-                fmt_app, fmt_suffix, fmt_status = _format_app_with_prettier(vendor_part, raw_app_part)
+                fmt_app, fmt_suffix, fmt_status = _format_app_with_prettier(
+                    vendor_part, raw_app_part, unminify=unminify_app
+                )
                 if fmt_app is not None and fmt_suffix is not None:
                     app_part = fmt_app
                     suffix_part = fmt_suffix
@@ -980,6 +1046,7 @@ def main() -> None:
     ap.add_argument("--check", action="store_true", help="Run JS/CSS/HTML syntax & link checks only")
     ap.add_argument("--strict-html", action="store_true", help="Also run `html-validate` (HTML5 spec linter) on index.html")
     ap.add_argument("--no-format", action="store_true", help="Skip Prettier multi-line formatting of src/app.js")
+    ap.add_argument("--no-unminify", action="store_true", help="Skip webcrack AST unminification (Prettier-only formatting)")
     ap.add_argument("--no-graphify", action="store_true", help="Skip automatic `graphify update` on src/")
     ap.add_argument("--pack", action="store_true", help="Repack modular folder into a single standalone .html")
     ap.add_argument("-o", "--output", type=Path, help="Output .html path when using --pack")
@@ -988,6 +1055,7 @@ def main() -> None:
     target = Path(args.target)
     do_graphify = not args.no_graphify
     do_format = not args.no_format
+    do_unminify = not args.no_unminify
 
     if args.check:
         ok = run_all_checks(target, strict_html=args.strict_html)
@@ -1012,6 +1080,7 @@ def main() -> None:
         strict_html=args.strict_html,
         update_graphify=do_graphify,
         format_app=do_format,
+        unminify_app=do_unminify,
     )
     raise SystemExit(0 if ok else 1)
 

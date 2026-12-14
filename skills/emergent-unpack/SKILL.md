@@ -29,7 +29,7 @@ Optional: pass `--out-dir <folder>` to choose the output folder (defaults to `<s
 This automatically:
 - Separates Base64 asset caches into `data-payload.js`
 - Extracts `<style>` blocks into `styles.css` and removes remote `<base href="http...">` tags so local `./` paths work on `file://` and `localhost`
-- Splits the main bundle 3 ways into `vendor/vendor-prefix.js` (minified vendor libs) + `src/app.js` (**Prettier multi-line formatted** editable app code via real-bundle `rangeStart`/`rangeEnd`) + `vendor/vendor-suffix.js` (closing IIFE wrapper), keeping `app.bundle.js` synced (pass `--no-format` to skip formatting)
+- Splits the main bundle 3 ways into `vendor/vendor-prefix.js` (minified vendor libs) + `src/app.js` (**`webcrack` AST-unminified + Prettier multi-line formatted** editable app code, expanding comma-chains, `!0`/`!1`, and `void 0` while preserving outer-scope bindings) + `vendor/vendor-suffix.js` (closing IIFE wrapper), keeping `app.bundle.js` synced (pass `--no-unminify` for Prettier-only, or `--no-format` to skip)
 - Extracts `window.__*` data blobs into `payloads/` and small inline scripts into `helpers/`
 - Writes `PROJECT_MAP.md` and `emergent-manifest.json`
 - Runs JS (`node --check` V8 parser), CSS (braces/parens/quotes/comments), HTML (tag balance + local link existence), and 3-way bundle parity checks
