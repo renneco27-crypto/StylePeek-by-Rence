@@ -703,6 +703,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
 
+  // 1c. CORS-free binary/network asset fetch proxy for 3D models (.glb/.gltf/.hdr/.wasm/.splinecode),
+  //     textures, fonts, images, JSON, and scripts sent over the network
+  if (msg && msg.action === "fetchBinaryBase64" && msg.url) {
+    const maxBytes = Number(msg.maxBytes) > 0 ? Number(msg.maxBytes) : 12 * 1024 * 1024;
+    fetch(msg.url, { credentials: "include", signal: AbortSignal.timeout(10000) })
+      .catch(() => fetch(msg.url, { credentials: "omit", signal: AbortSignal.timeout(10000) }))
+      .then(async (r) => {
+        if (!r || !r.ok) return sendResponse({ ok: false, status: r ? r.status : 0 });
+        const cl = parseInt(r.headers.get("content-length") || "0", 10);
+        if (cl > maxBytes) return sendResponse({ ok: false, error: "too_large", size: cl });
+        const buf = await r.arrayBuffer();
+        if (buf.byteLength > maxBytes) return sendResponse({ ok: false, error: "too_large", size: buf.byteLength });
+        const mime = extractMimeType(r.headers.get("content-type"));
+        const base64 = encodeBytesToBase64(new Uint8Array(buf));
+        sendResponse({ ok: true, mime, base64, size: buf.byteLength });
+      })
+      .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+    return true;
+  }
+
   // 2. Get active tool states & HTTP headers for popup
   if (msg && msg.action === "getToolStates") {
     const tabId = msg.tabId || sender?.tab?.id;

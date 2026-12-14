@@ -284,6 +284,275 @@
     executeElementTransform(state.selectedEl, code, false);
   }
 
+  /* ── Persistent DOM Deletion Engine (Survives Refresh & SPA Re-renders, Undoable with Ctrl+Z) ── */
+  const PERSIST_DELETE_PREFIX = "sp_persisted_deletes::";
+  const PERSIST_CHROME_KEY = "sp_persisted_deletes_map";
+  let deleteObserver = null;
+  let deleteObserverScheduled = false;
+  let isApplyingPersistedDeletes = false;
+
+  function getPageDeleteKey() {
+    try {
+      return PERSIST_DELETE_PREFIX + location.origin + location.pathname;
+    } catch {
+      return PERSIST_DELETE_PREFIX + "default";
+    }
+  }
+
+  function cssEscapeIdent(str) {
+    if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+      return CSS.escape(str);
+    }
+    return String(str).replace(/([ !"#$%&'()*+,./:;<=>?@[\\\]^`{|}~])/g, "\\$1");
+  }
+
+  function buildStructuralPath(el) {
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement && depth < 32) {
+      const tag = cur.tagName.toLowerCase();
+      if (tag === "body") {
+        parts.unshift("body");
+        break;
+      }
+      const parent = cur.parentElement;
+      if (!parent) {
+        parts.unshift(tag);
+        break;
+      }
+      let idx = 1;
+      let sib = cur.previousElementSibling;
+      while (sib) {
+        if (sib.tagName === cur.tagName) idx++;
+        sib = sib.previousElementSibling;
+      }
+      parts.unshift(`${tag}:nth-of-type(${idx})`);
+      cur = parent;
+      depth++;
+    }
+    return parts.join(" > ");
+  }
+
+  function buildDurableSelectors(el) {
+    const fallbackSelector = buildStructuralPath(el);
+    let primarySelector = fallbackSelector;
+
+    try {
+      // Prefer stable unique ID (skip ephemeral React/Radix IDs like ":r1:")
+      if (el.id && !/^:r[0-9a-z]+:$/i.test(el.id) && el.id.length < 80) {
+        const idSel = "#" + cssEscapeIdent(el.id);
+        if (document.querySelectorAll(idSel).length === 1) {
+          primarySelector = idSel;
+          return { selector: primarySelector, fallbackSelector };
+        }
+      }
+      // Prefer unique data-testid / data-cy / aria-label if unique on page
+      const stableAttrs = ["data-testid", "data-test", "data-cy", "data-component", "aria-label"];
+      for (const attr of stableAttrs) {
+        const val = el.getAttribute && el.getAttribute(attr);
+        if (val && val.length > 0 && val.length < 100) {
+          const attrSel = `${el.tagName.toLowerCase()}[${attr}="${val.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"]`;
+          if (document.querySelectorAll(attrSel).length === 1) {
+            primarySelector = attrSel;
+            return { selector: primarySelector, fallbackSelector };
+          }
+        }
+      }
+    } catch {}
+
+    return { selector: primarySelector, fallbackSelector };
+  }
+
+  function readPersistedDeletesSync() {
+    try {
+      const raw = localStorage.getItem(getPageDeleteKey());
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function writePersistedDeletes(entries) {
+    const key = getPageDeleteKey();
+    const list = Array.isArray(entries) ? entries.slice(-150) : [];
+    try {
+      if (list.length === 0) {
+        localStorage.removeItem(key);
+      } else {
+        localStorage.setItem(key, JSON.stringify(list));
+      }
+    } catch {}
+
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get([PERSIST_CHROME_KEY], res => {
+          if (chrome.runtime && chrome.runtime.lastError) return;
+          const map = (res && res[PERSIST_CHROME_KEY] && typeof res[PERSIST_CHROME_KEY] === "object")
+            ? { ...res[PERSIST_CHROME_KEY] }
+            : {};
+          if (list.length === 0) {
+            delete map[key];
+          } else {
+            map[key] = list;
+          }
+          chrome.storage.local.set({ [PERSIST_CHROME_KEY]: map });
+        });
+      }
+    } catch {}
+  }
+
+  function persistDeleteEntry(entry) {
+    const list = readPersistedDeletesSync();
+    list.push(entry);
+    writePersistedDeletes(list);
+    ensureDeleteObserver();
+  }
+
+  function removePersistedDeleteById(id) {
+    if (!id) return false;
+    const list = readPersistedDeletesSync();
+    const next = list.filter(item => item && item.id !== id);
+    if (next.length === list.length) return false;
+    writePersistedDeletes(next);
+    if (next.length === 0) stopDeleteObserver();
+    return true;
+  }
+
+  function hasPersistedDeletes() {
+    return readPersistedDeletesSync().length > 0;
+  }
+
+  function findMatchingElementForDeleteEntry(entry) {
+    if (!entry) return null;
+    const candidates = [entry.selector, entry.fallbackSelector].filter(Boolean);
+    for (const sel of candidates) {
+      try {
+        const el = document.querySelector(sel);
+        if (!el) continue;
+        if (el === document.documentElement || el === document.body) continue;
+        if (window.isOwn && window.isOwn(el)) continue;
+        if (window.isPageRootOrFullWrapper && window.isPageRootOrFullWrapper(el)) continue;
+        return el;
+      } catch {}
+    }
+    return null;
+  }
+
+  function applyPersistedDeletesPass() {
+    if (isApplyingPersistedDeletes) return 0;
+    const entries = readPersistedDeletesSync();
+    if (!entries.length) {
+      stopDeleteObserver();
+      return 0;
+    }
+
+    isApplyingPersistedDeletes = true;
+    let removedCount = 0;
+    try {
+      for (const entry of entries) {
+        const el = findMatchingElementForDeleteEntry(entry);
+        if (!el || !el.parentNode) continue;
+
+        const parent = el.parentNode;
+        const next = el.nextSibling;
+        el.remove();
+        removedCount++;
+
+        // Update existing undo entry for this persistedId or push a new one so Ctrl+Z restores it
+        const existingIdx = state.undoStack.findIndex(a => a && a.type === "delete" && a.persistedId === entry.id);
+        const undoRecord = {
+          type: "delete",
+          node: el,
+          parent,
+          next,
+          persistedId: entry.id,
+          selector: entry.selector,
+          fallbackSelector: entry.fallbackSelector
+        };
+        if (existingIdx >= 0) {
+          state.undoStack[existingIdx] = undoRecord;
+        } else {
+          state.undoStack.push(undoRecord);
+        }
+      }
+    } finally {
+      isApplyingPersistedDeletes = false;
+    }
+    return removedCount;
+  }
+
+  function ensureDeleteObserver() {
+    if (deleteObserver || !document.documentElement) return;
+    deleteObserver = new MutationObserver(() => {
+      if (isApplyingPersistedDeletes || deleteObserverScheduled) return;
+      if (!readPersistedDeletesSync().length) {
+        stopDeleteObserver();
+        return;
+      }
+      deleteObserverScheduled = true;
+      requestAnimationFrame(() => {
+        deleteObserverScheduled = false;
+        applyPersistedDeletesPass();
+      });
+    });
+    deleteObserver.observe(document.documentElement, { childList: true, subtree: true });
+  }
+
+  function stopDeleteObserver() {
+    if (deleteObserver) {
+      try { deleteObserver.disconnect(); } catch {}
+      deleteObserver = null;
+    }
+    deleteObserverScheduled = false;
+  }
+
+  function hydratePersistedDeletesOnLoad() {
+    const syncEntries = readPersistedDeletesSync();
+    if (syncEntries.length > 0) {
+      applyPersistedDeletesPass();
+      ensureDeleteObserver();
+    }
+
+    // Also check chrome.storage.local in case the page cleared localStorage
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        const key = getPageDeleteKey();
+        chrome.storage.local.get([PERSIST_CHROME_KEY], res => {
+          if (chrome.runtime && chrome.runtime.lastError) return;
+          const map = res && res[PERSIST_CHROME_KEY];
+          const remoteEntries = map && Array.isArray(map[key]) ? map[key] : [];
+          if (!remoteEntries.length) return;
+
+          const current = readPersistedDeletesSync();
+          const seenIds = new Set(current.map(e => e && e.id));
+          let merged = false;
+          for (const item of remoteEntries) {
+            if (item && item.id && !seenIds.has(item.id)) {
+              current.push(item);
+              seenIds.add(item.id);
+              merged = true;
+            }
+          }
+          if (merged) {
+            try { localStorage.setItem(key, JSON.stringify(current)); } catch {}
+          }
+          if (current.length > 0) {
+            applyPersistedDeletesPass();
+            ensureDeleteObserver();
+          }
+        });
+      }
+    } catch {}
+  }
+
+  function clearPersistedDeletesForPage() {
+    writePersistedDeletes([]);
+    stopDeleteObserver();
+  }
+
   function deleteElementNode(target) {
     const el = target || state.selectedEl;
     if (!el || (window.isOwn && window.isOwn(el))) return;
@@ -291,13 +560,35 @@
       if (window.showToast) window.showToast("Cannot delete page root container");
       return;
     }
+
+    // Capture durable selectors BEFORE removing from DOM so nth-of-type indices are exact
+    const { selector, fallbackSelector } = buildDurableSelectors(el);
+    const persistedId = `spdel_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const entry = {
+      id: persistedId,
+      selector,
+      fallbackSelector,
+      tag: (el.tagName || "").toLowerCase(),
+      textHint: (el.textContent || "").trim().slice(0, 60),
+      deletedAt: Date.now()
+    };
+
+    const parent = el.parentNode;
+    const next = el.nextSibling;
+
     state.undoStack.push({
       type: "delete",
       node: el,
-      parent: el.parentNode,
-      next: el.nextSibling
+      parent,
+      next,
+      persistedId,
+      selector,
+      fallbackSelector
     });
+
     el.remove();
+    persistDeleteEntry(entry);
+
     if (el === state.selectedEl) {
       state.selectedEl = null;
       const selectBox = document.getElementById("sp-select-box");
@@ -305,7 +596,7 @@
       if (typeof window.closeAllPopups === "function") window.closeAllPopups();
     }
     if (window.spPlayKeyClick) window.spPlayKeyClick(140);
-    if (window.showToast) window.showToast("Element deleted (Ctrl+Z to undo)");
+    if (window.showToast) window.showToast("Element deleted & persisted (Ctrl+Z to undo, even after refresh)");
   }
 
   function copySelectedElement() {
@@ -438,13 +729,32 @@
   function performUndo() {
     if (window.spPlayKeyClick) window.spPlayKeyClick(150);
     if (!state.undoStack.length) {
+      // Fallback: if user refreshed and a persisted deletion hasn't mounted yet, remove its rule so it can come back
+      const persisted = readPersistedDeletesSync();
+      if (persisted.length > 0) {
+        const last = persisted.pop();
+        writePersistedDeletes(persisted);
+        if (persisted.length === 0) stopDeleteObserver();
+        if (window.showToast) window.showToast(`Removed persisted delete for <${last.tag || "element"}> (refresh if not yet mounted)`);
+        return;
+      }
       if (window.showToast) window.showToast("Nothing to undo");
       return;
     }
     const action = state.undoStack.pop();
 
-    if (action.type === "delete" && action.parent) {
-      action.parent.insertBefore(action.node, action.next || null);
+    if (action.type === "delete") {
+      // Remove from persistent storage FIRST so MutationObserver does not re-delete it
+      if (action.persistedId) {
+        removePersistedDeleteById(action.persistedId);
+      }
+      if (action.node) {
+        const parent = (action.parent && action.parent.isConnected) ? action.parent : document.body;
+        if (parent) {
+          const refNode = (action.next && action.next.parentNode === parent) ? action.next : null;
+          parent.insertBefore(action.node, refNode);
+        }
+      }
       if (window.showToast) window.showToast("Restored deleted element");
     } else if ((action.type === "html" || action.type === "transform") && action.parent) {
       if (action.nextSibling && action.nextSibling.parentElement === action.parent) {
@@ -596,6 +906,11 @@
   function initTransform() {
     ensureTransformAttached();
     initTransformEvents();
+    hydratePersistedDeletesOnLoad();
+
+    // Re-apply persisted deletions if SPA route changes
+    window.addEventListener("popstate", () => setTimeout(hydratePersistedDeletesOnLoad, 50));
+    window.addEventListener("hashchange", () => setTimeout(hydratePersistedDeletesOnLoad, 50));
   }
 
   /* ── Export ── */
@@ -617,7 +932,10 @@
     bringElementToFrontArray,
     sendElementToBack,
     bringElementToFront,
-    performUndo
+    performUndo,
+    hasPersistedDeletes,
+    clearPersistedDeletesForPage,
+    hydratePersistedDeletesOnLoad
   };
 
   window.insertNewTextAt = insertNewTextAt;
@@ -636,5 +954,8 @@
   window.sendElementToBack = sendElementToBack;
   window.bringElementToFront = bringElementToFront;
   window.performUndo = performUndo;
+  window.hasPersistedDeletes = hasPersistedDeletes;
+  window.clearPersistedDeletesForPage = clearPersistedDeletesForPage;
+  window.hydratePersistedDeletesOnLoad = hydratePersistedDeletesOnLoad;
   window.initTransform = initTransform;
 })();

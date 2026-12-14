@@ -599,9 +599,22 @@
 
   /* ── Global Keyboard Shortcuts ── */
   window.addEventListener("keydown", e => {
-    if (!state.isEnabled) return;
-    const tag = (e.target.tagName || "").toLowerCase();
-    const isTyping = tag === "input" || tag === "textarea" || e.target.isContentEditable;
+    const tag = (e.target && e.target.tagName ? e.target.tagName : "").toLowerCase();
+    const isTyping = tag === "input" || tag === "textarea" || Boolean(e.target && e.target.isContentEditable);
+
+    // Allow Ctrl+Z / Cmd+Z to restore persisted StylePeek deletions even after page refresh (when StylePeek dock is closed)
+    if (!state.isEnabled) {
+      if (!isTyping && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "z") {
+        const hasUndoable = (state.undoStack && state.undoStack.length > 0) ||
+          (typeof window.hasPersistedDeletes === "function" && window.hasPersistedDeletes());
+        if (hasUndoable && typeof window.performUndo === "function") {
+          e.preventDefault();
+          ensureRootAttached();
+          window.performUndo();
+        }
+      }
+      return;
+    }
 
     if (e.key === "Escape") {
       if (codeModal && codeModal.style.display !== "none") {

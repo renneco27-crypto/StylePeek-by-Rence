@@ -291,10 +291,73 @@
       if (hoverBox) hoverBox.style.display = "none";
       if (hoverLbl) hoverLbl.style.display = "none";
 
+      // 2a. Auto-dismiss or revert any blocking popup covering >10% of the viewport (<90% visible)
+      if (SP.occlusionGuard && typeof SP.occlusionGuard.recoverFromViewportOcclusion === "function") {
+        try {
+          const cpMgr = new SP.occlusionGuard.CheckpointManager();
+          cpMgr.captureCheckpoint();
+          await SP.occlusionGuard.recoverFromViewportOcclusion(cpMgr, SP.occlusionGuard.normalizeUrl(window.location.href));
+        } catch {}
+      }
+
+      // 2b. Trigger synchronous rAF WebGL/2D canvas snapshot in MAIN world (where preserveDrawingBuffer: true was forced)
+      await new Promise((resolve) => {
+        const timer = setTimeout(resolve, 420);
+        window.addEventListener("__stylepeek_canvases_ready", () => {
+          clearTimeout(timer);
+          resolve();
+        }, { once: true });
+        window.dispatchEvent(new CustomEvent("__stylepeek_snapshot_canvases"));
+      });
+
+      const liveCanvases = Array.from(document.querySelectorAll("canvas"));
+      const canvasSnapshots = liveCanvases.map((cv) => {
+        try {
+          const mainSnap = cv.getAttribute("data-stylepeek-canvas-snapshot");
+          cv.removeAttribute("data-stylepeek-canvas-snapshot");
+          if (mainSnap && mainSnap.length > 200) return mainSnap;
+          if (cv.width > 0 && cv.height > 0) {
+            const url = cv.toDataURL("image/png");
+            if (url && url.length > 200) return url;
+          }
+        } catch {}
+        return null;
+      });
+      const liveShadowHosts = Array.from(document.querySelectorAll("*")).filter((el) => el.shadowRoot || el.__stylepeekShadowRoot);
+      const shadowMarkAttr = "data-sp-shadow-idx";
+      liveShadowHosts.forEach((el, i) => {
+        try { el.setAttribute(shadowMarkAttr, String(i)); } catch {}
+      });
+
       // 3. Detach root before cloning
       const root = document.getElementById("sp-root");
       if (root && root.parentNode) root.remove();
       const docClone = document.documentElement.cloneNode(true);
+      liveShadowHosts.forEach((el) => {
+        try { el.removeAttribute(shadowMarkAttr); } catch {}
+      });
+
+      // Embed open & closed Shadow DOM (<spline-viewer>, <model-viewer>, Web Components) as Declarative Shadow DOM
+      liveShadowHosts.forEach((origHost, i) => {
+        try {
+          const cloneHost = docClone.querySelector(`[${shadowMarkAttr}="${i}"]`);
+          const shadow = origHost.shadowRoot || origHost.__stylepeekShadowRoot;
+          if (cloneHost && shadow) {
+            cloneHost.removeAttribute(shadowMarkAttr);
+            const tpl = document.createElement("template");
+            tpl.setAttribute("shadowrootmode", "open");
+            let adoptedCss = "";
+            if (shadow.adoptedStyleSheets && shadow.adoptedStyleSheets.length > 0) {
+              adoptedCss = Array.from(shadow.adoptedStyleSheets).map(sheet => {
+                try { return Array.from(sheet.cssRules).map(r => r.cssText).join("\n"); }
+                catch { return ""; }
+              }).join("\n");
+            }
+            tpl.innerHTML = (adoptedCss ? `<style>${adoptedCss}</style>` : "") + shadow.innerHTML;
+            cloneHost.insertBefore(tpl, cloneHost.firstChild);
+          }
+        } catch {}
+      });
 
       // Reattach root and restore original scroll position
       if (root) {
@@ -307,9 +370,9 @@
         try { window.scrollTo({ left: origScrollX, top: origScrollY, behavior: "instant" }); } catch {}
       }
 
-      // 4. Purge ONLY StylePeek UI overlays and ad/tracker frames — KEEP all frontend scripts & 3D/animations!
+      // 4. Purge ONLY StylePeek UI overlays, suppressed popup overlays, and ad/tracker frames — KEEP all frontend scripts & 3D/animations!
       docClone.querySelectorAll(
-        "#sp-root, #sp-panel, #sp-toast, #sp-select-box, #sp-hover-box, #sp-hover-label, #sp-dock, #sp-sidebar-dock, #sp-drawer, #sp-context-menu, #sp-code-modal, #sp-palette-modal, #sp-h2d-interactive-modal, #sp-snap-guide-h, #sp-snap-guide-v, #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, figma-html-to-design-toolbar, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], amp-ad"
+        "[data-stylepeek-suppressed-overlay='true'], #sp-root, #sp-panel, #sp-toast, #sp-select-box, #sp-hover-box, #sp-hover-label, #sp-dock, #sp-sidebar-dock, #sp-drawer, #sp-context-menu, #sp-code-modal, #sp-palette-modal, #sp-h2d-interactive-modal, #sp-snap-guide-h, #sp-snap-guide-v, #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, figma-html-to-design-toolbar, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], amp-ad"
       ).forEach(e => e.remove());
 
       docClone.querySelectorAll("iframe").forEach(f => {
@@ -318,90 +381,7 @@
       });
 
       // Handle <script> tags: preserve all real frontend JS (Three.js, GSAP, animations, app logic)
-      const clonedScripts = Array.from(docClone.querySelectorAll("script"));
-      for (const s of clonedScripts) {
-        if (isStylePeekOrAdScript(s)) {
-          s.remove();
-          continue;
-        }
-        if (!keepScripts) {
-          const stype = (s.getAttribute("type") || "").toLowerCase();
-          if (stype !== "application/json" && stype !== "application/ld+json" && stype !== "importmap") {
-            s.remove();
-          }
-          continue;
-        }
-        // Inline external classic scripts (e.g. three.min.js, gsap.min.js) so offline/standalone HTML works 100%
-        const rawSrc = (s.getAttribute("src") || "").trim();
-        const stype = (s.getAttribute("type") || "").toLowerCase();
-        if (rawSrc && !rawSrc.startsWith("data:") && !rawSrc.startsWith("blob:")) {
-          try {
-            const absUrl = new URL(rawSrc, window.location.href).href;
-            s.setAttribute("src", absUrl);
-            if (stype !== "module" && (absUrl.startsWith("http://") || absUrl.startsWith("https://"))) {
-              const resp = await fetch(absUrl);
-              if (resp.ok) {
-                const jsText = await resp.text();
-                if (jsText && jsText.length < 4 * 1024 * 1024) {
-                  s.removeAttribute("src");
-                  s.removeAttribute("integrity");
-                  s.removeAttribute("crossorigin");
-                  s.setAttribute("data-sp-inlined-src", absUrl);
-                  s.textContent = jsText.replace(/<\/script/gi, "<\\/script");
-                }
-              }
-            }
-          } catch {}
-        }
-      }
-
-      // Remove stale runtime-generated 3D WebGL canvases (e.g. Three.js data-engine) when scripts are kept
-      // so the live script creates a fresh, active WebGL canvas on load without duplicates
-      if (keepScripts) {
-        docClone.querySelectorAll("canvas[data-engine]").forEach(c => c.remove());
-      }
-
-      // 5. Clean residual attributes
-      const allClonedNodes = Array.from(docClone.querySelectorAll("*"));
-      for (const node of allClonedNodes) {
-        if (!node.parentNode) continue;
-        Array.from(node.attributes || []).forEach(attr => {
-          if (attr.name.startsWith("data-sp-")) node.removeAttribute(attr.name);
-        });
-        if (node.classList) {
-          node.classList.remove("sp-free-dragging", "sp-inline-editing", "sp-custom-element", "sp-layer-isolated", "sp-multi-selected");
-          if (node.className === "") node.removeAttribute("class");
-        }
-      }
-
-      // 6. Inline images
-      const cloneBody = docClone.querySelector("body") || docClone;
-      const origImages = Array.from(document.querySelectorAll("img"));
-      const cloneImages = Array.from(cloneBody.querySelectorAll("img"));
-
-      for (let i = 0; i < cloneImages.length; i++) {
-        const cImg = cloneImages[i];
-        const srcAttr = cImg.getAttribute("src") || "";
-        const oImg = origImages.find(img => img.getAttribute("src") === srcAttr || img.src === cImg.src) || origImages[i];
-        if (oImg) {
-          try {
-            if (oImg.naturalWidth && oImg.complete) {
-              const canvas = document.createElement("canvas");
-              canvas.width = oImg.naturalWidth;
-              canvas.height = oImg.naturalHeight;
-              const ctx = canvas.getContext("2d");
-              ctx.drawImage(oImg, 0, 0);
-              cImg.src = canvas.toDataURL("image/png");
-            } else if (srcAttr) {
-              cImg.src = new URL(srcAttr, window.location.href).href;
-            }
-          } catch (err) {
-            try { if (srcAttr) cImg.src = new URL(srcAttr, window.location.href).href; } catch(e){}
-          }
-        }
-      }
-
-      // 7. Inline stylesheets (including cross-origin S3/CDN CSS via background.js CORS-free fetch)
+      // CORS-free text & binary fetch helpers via background.js service worker
       const fetchCrossOriginText = async (absUrl) => {
         try {
           const res = await fetch(absUrl);
@@ -421,13 +401,263 @@
         return null;
       };
 
+      const fetchCrossOriginBinaryDataUrl = async (absUrl, maxBytes = 10 * 1024 * 1024) => {
+        if (!absUrl || absUrl.startsWith("data:") || absUrl.startsWith("blob:")) return null;
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+          const bgRes = await new Promise((resolve) => {
+            try {
+              chrome.runtime.sendMessage({ action: "fetchBinaryBase64", url: absUrl, maxBytes }, (resp) => {
+                if (chrome.runtime.lastError || !resp || !resp.ok || !resp.base64) resolve(null);
+                else resolve(resp);
+              });
+              setTimeout(() => resolve(null), 10500);
+            } catch { resolve(null); }
+          });
+          if (bgRes && bgRes.base64) {
+            return { dataUrl: `data:${bgRes.mime || "application/octet-stream"};base64,${bgRes.base64}`, size: bgRes.size || bgRes.base64.length };
+          }
+        }
+        try {
+          const r = await fetch(absUrl);
+          if (!r.ok) return null;
+          const blob = await r.blob();
+          if (blob.size > maxBytes) return null;
+          const dataUrl = await new Promise((res) => {
+            const fr = new FileReader();
+            fr.onloadend = () => res(fr.result || null);
+            fr.onerror = () => res(null);
+            fr.readAsDataURL(blob);
+          });
+          return dataUrl ? { dataUrl, size: blob.size } : null;
+        } catch {
+          return null;
+        }
+      };
+
+      // Handle <script> tags: preserve ALL real frontend JS (React/CRACO/Webpack, Three.js, Spline, GSAP, camera rigs, app logic)
+      const cloneBodyForScripts = docClone.querySelector("body") || docClone;
+      const deferredInlinedScripts = [];
+      const clonedScripts = Array.from(docClone.querySelectorAll("script"));
+      for (const s of clonedScripts) {
+        if (isStylePeekOrAdScript(s)) {
+          s.remove();
+          continue;
+        }
+        if (!keepScripts) {
+          const stype = (s.getAttribute("type") || "").toLowerCase();
+          if (stype !== "application/json" && stype !== "application/ld+json" && stype !== "importmap") {
+            s.remove();
+          }
+          continue;
+        }
+        // Inline external classic scripts CORS-free (e.g. CRA/CRACO main.js / bundle.js, three.min.js, gsap.min.js)
+        const rawSrc = (s.getAttribute("src") || "").trim();
+        const stype = (s.getAttribute("type") || "").toLowerCase();
+        const wasDeferred = s.hasAttribute("defer") || s.hasAttribute("async");
+        const inHead = Boolean(s.closest && s.closest("head"));
+        if (rawSrc && !rawSrc.startsWith("data:") && !rawSrc.startsWith("blob:")) {
+          try {
+            const absUrl = new URL(rawSrc, window.location.href).href;
+            s.setAttribute("src", absUrl);
+            if (stype !== "module" && (absUrl.startsWith("http://") || absUrl.startsWith("https://"))) {
+              const jsText = await fetchCrossOriginText(absUrl);
+              if (jsText && jsText.length < 18 * 1024 * 1024) {
+                s.removeAttribute("src");
+                s.removeAttribute("defer");
+                s.removeAttribute("async");
+                s.removeAttribute("integrity");
+                s.removeAttribute("crossorigin");
+                s.setAttribute("data-sp-inlined-src", absUrl);
+                s.textContent = jsText.replace(/<\/script/gi, "<\\/script");
+                // CRITICAL: HTML ignores `defer` on inline <script>! Move deferred/head bundles to end of <body>
+                // so React/CRACO/Webpack createRoot(document.getElementById('root')) runs AFTER <body> exists!
+                if (wasDeferred || inHead) {
+                  deferredInlinedScripts.push(s);
+                }
+              }
+            }
+          } catch {}
+        }
+      }
+      for (const ds of deferredInlinedScripts) {
+        try { cloneBodyForScripts.appendChild(ds); } catch {}
+      }
+
+      // Preserve live <canvas> snapshots as fallback posters so 3D WebGL/Spline/Three.js scenes are NEVER blank!
+      // Mark cloned canvases with data-sp-cloned-canvas="true" so Patch #6 auto-evicts dead clones when live WebGL boots.
+      const clonedCanvases = Array.from(docClone.querySelectorAll("canvas"));
+      clonedCanvases.forEach((cv, idx) => {
+        const snap = canvasSnapshots[idx];
+        const isEngine = cv.hasAttribute("data-engine");
+        if (keepScripts && isEngine) {
+          if (snap && cv.parentNode) {
+            const fallbackImg = document.createElement("img");
+            fallbackImg.src = snap;
+            fallbackImg.setAttribute("data-sp-webgl-poster", "1");
+            fallbackImg.style.cssText = (cv.getAttribute("style") || "") + ";position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;z-index:0;";
+            cv.parentNode.insertBefore(fallbackImg, cv);
+          }
+          cv.remove();
+        } else {
+          cv.setAttribute("data-sp-cloned-canvas", "true");
+          if (snap) {
+            cv.setAttribute("data-sp-canvas-poster", snap);
+            cv.style.backgroundImage = `url("${snap}")`;
+            cv.style.backgroundSize = "100% 100%";
+            cv.style.backgroundRepeat = "no-repeat";
+          }
+        }
+      });
+
+      // 5. Clean residual attributes (preserve data-sp-canvas-poster / data-sp-webgl-poster / data-sp-inlined-src / data-sp-cloned-canvas)
+      const allClonedNodes = Array.from(docClone.querySelectorAll("*"));
+      for (const node of allClonedNodes) {
+        if (!node.parentNode) continue;
+        Array.from(node.attributes || []).forEach(attr => {
+          if (
+            attr.name.startsWith("data-sp-") &&
+            attr.name !== "data-sp-canvas-poster" &&
+            attr.name !== "data-sp-webgl-poster" &&
+            attr.name !== "data-sp-inlined-src" &&
+            attr.name !== "data-sp-cloned-canvas"
+          ) {
+            node.removeAttribute(attr.name);
+          }
+        });
+        if (node.classList) {
+          node.classList.remove("sp-free-dragging", "sp-inline-editing", "sp-custom-element", "sp-layer-isolated", "sp-multi-selected");
+          if (node.className === "") node.removeAttribute("class");
+        }
+      }
+
+      // 6. Inline ALL visible images (with CORS-free background.js fallback for tainted cross-origin images!)
+      const cloneBody = docClone.querySelector("body") || docClone;
+      const origImages = Array.from(document.querySelectorAll("img"));
+      const cloneImages = Array.from(cloneBody.querySelectorAll("img")).filter(im => !im.hasAttribute("data-sp-webgl-poster"));
+
+      for (let i = 0; i < cloneImages.length; i++) {
+        const cImg = cloneImages[i];
+        const srcAttr = cImg.getAttribute("src") || "";
+        if (srcAttr.startsWith("data:")) continue;
+        const oImg = origImages.find(img => img.getAttribute("src") === srcAttr || img.src === cImg.src) || origImages[i];
+        let inlinedImg = false;
+        if (oImg && oImg.naturalWidth && oImg.complete) {
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = oImg.naturalWidth;
+            canvas.height = oImg.naturalHeight;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(oImg, 0, 0);
+            cImg.src = canvas.toDataURL("image/png");
+            cImg.removeAttribute("srcset");
+            inlinedImg = true;
+          } catch {}
+        }
+        if (!inlinedImg && (srcAttr || oImg?.currentSrc)) {
+          try {
+            const absUrl = new URL(oImg?.currentSrc || srcAttr, window.location.href).href;
+            const bin = await fetchCrossOriginBinaryDataUrl(absUrl, 6 * 1024 * 1024);
+            if (bin && bin.dataUrl) {
+              cImg.src = bin.dataUrl;
+              cImg.removeAttribute("srcset");
+            } else {
+              cImg.src = absUrl;
+            }
+          } catch {}
+        }
+      }
+
+      // 6b. Record ALL network resources (3D .glb/.gltf/.hdr/.exr/.ktx2/.wasm/.splinecode, ES modules .js/.mjs, JSON, textures, fonts, media)
+      //     into window.__SP_NET_CACHE so Three.js/Spline/GSAP/camera rigs replay 100% offline with zero CORS failures!
+      const NET_ASSET_RE = /\.(glb|gltf|bin|hdr|exr|ktx2|dds|wasm|splinecode|draco|obj|mtl|fbx|usdz|json|glsl|vert|frag|png|jpe?g|webp|avif|gif|svg|woff2?|ttf|otf|m?js)(\?|#|$)/i;
+      const netUrls = new Set();
+      try {
+        const perfEntries = performance.getEntriesByType ? performance.getEntriesByType("resource") : [];
+        for (const pe of perfEntries) {
+          const u = pe && pe.name ? String(pe.name) : "";
+          if (!u || !u.startsWith("http") || AD_SCRIPT_OR_FRAME_RE.test(u)) continue;
+          const isImportantInit = pe.initiatorType === "fetch" || pe.initiatorType === "xmlhttprequest" || pe.initiatorType === "other" || pe.initiatorType === "script" || pe.initiatorType === "img";
+          if (NET_ASSET_RE.test(u) || isImportantInit) {
+            netUrls.add(u);
+          }
+        }
+      } catch {}
+      // Scan <script type="module"> tags for remote ES module imports (e.g. Three.js CDN) so importmap can serve them offline!
+      document.querySelectorAll('script[type="module"]').forEach((sc) => {
+        const src = (sc.getAttribute("src") || "").trim();
+        if (src && !src.startsWith("data:") && !src.startsWith("blob:")) {
+          try {
+            const abs = new URL(src, window.location.href).href;
+            if (abs.startsWith("http") && !AD_SCRIPT_OR_FRAME_RE.test(abs)) netUrls.add(abs);
+          } catch {}
+        }
+        const txt = sc.textContent || "";
+        const importRe = /(?:import\s+[^'"]*?from\s*|import\s*\(\s*)(['"])(https?:\/\/[^'"]+)\1/g;
+        let m;
+        while ((m = importRe.exec(txt)) !== null) {
+          if (m[2] && !AD_SCRIPT_OR_FRAME_RE.test(m[2])) netUrls.add(m[2]);
+        }
+      });
+      // Also collect explicit <model-viewer src>, <spline-viewer url>, <video src>, <source src>
+      document.querySelectorAll("model-viewer[src], spline-viewer[url], video[src], source[src], audio[src]").forEach((el) => {
+        const ref = el.getAttribute("src") || el.getAttribute("url") || "";
+        if (ref && !ref.startsWith("data:") && !ref.startsWith("blob:")) {
+          try { netUrls.add(new URL(ref, window.location.href).href); } catch {}
+        }
+      });
+
+      const netCache = {};
+      let netBudgetBytes = 0;
+      const MAX_NET_BUDGET = 40 * 1024 * 1024;
+
+      // 6b-i. First import all live 3D/media/JSON payloads already captured at document_start by sp_main_hooks.js!
+      if (SP.liveNetworkAssets && SP.liveNetworkAssets.size > 0) {
+        for (const [u, item] of SP.liveNetworkAssets.entries()) {
+          if (!item || !item.dataUrl) continue;
+          const sz = item.size || Math.floor(item.dataUrl.length * 0.75);
+          if (netBudgetBytes + sz > MAX_NET_BUDGET) continue;
+          netBudgetBytes += sz;
+          netCache[u] = item.dataUrl;
+          try {
+            const parsed = new URL(u);
+            const relKey = parsed.pathname + parsed.search;
+            if (relKey && !netCache[relKey]) netCache[relKey] = item.dataUrl;
+          } catch {}
+        }
+      }
+
+      const netUrlList = Array.from(netUrls).filter(u => !netCache[u]).slice(0, 120);
+      if (window.showToast && (netUrlList.length > 0 || Object.keys(netCache).length > 0)) {
+        window.showToast(`Recording ${netUrlList.length + Object.keys(netCache).length} network/3D assets into HTML...`);
+      }
+      const CONCURRENCY = 6;
+      for (let i = 0; i < netUrlList.length && netBudgetBytes < MAX_NET_BUDGET; i += CONCURRENCY) {
+        const batch = netUrlList.slice(i, i + CONCURRENCY);
+        await Promise.all(batch.map(async (u) => {
+          if (netBudgetBytes >= MAX_NET_BUDGET) return;
+          const res = await fetchCrossOriginBinaryDataUrl(u, 10 * 1024 * 1024);
+          if (res && res.dataUrl && netBudgetBytes + res.size <= MAX_NET_BUDGET) {
+            netBudgetBytes += res.size;
+            netCache[u] = res.dataUrl;
+            try {
+              const parsed = new URL(u);
+              const relKey = parsed.pathname + parsed.search;
+              if (relKey && !netCache[relKey]) netCache[relKey] = res.dataUrl;
+            } catch {}
+          }
+        }));
+      }
+
+      // 7. Inline stylesheets (including cross-origin S3/CDN CSS via background.js CORS-free fetch)
       const absolutizeCssUrls = (cssText, baseCssUrl) => {
         if (!cssText) return "";
         return cssText.replace(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, (m, q, rawRef) => {
           const ref = (rawRef || "").trim();
           if (!ref || ref.startsWith("data:") || ref.startsWith("#") || ref.startsWith("blob:")) return m;
           try {
-            return `url("${new URL(ref, baseCssUrl).href}")`;
+            const abs = new URL(ref, baseCssUrl).href;
+            if (netCache[abs]) return `url("${netCache[abs]}")`;
+            return `url("${abs}")`;
           } catch {
             return m;
           }
@@ -475,6 +705,14 @@
         if (st.closest && st.closest("#sp-root")) continue;
         fullCSS += "\n" + (st.textContent || "") + "\n";
       }
+      if (document.adoptedStyleSheets && document.adoptedStyleSheets.length > 0) {
+        for (const sheet of document.adoptedStyleSheets) {
+          try {
+            const rulesText = Array.from(sheet.cssRules).map(r => r.cssText).join("\n");
+            if (rulesText) fullCSS += "\n/* adoptedStyleSheet */\n" + absolutizeCssUrls(rulesText, window.location.href) + "\n";
+          } catch {}
+        }
+      }
 
       let cloneHead = docClone.querySelector("head");
       if (!cloneHead) {
@@ -508,6 +746,262 @@
       const styleEl = document.createElement("style");
       styleEl.textContent = fullCSS.replace(/<\/style/gi, "<\\/style");
       cloneHead.appendChild(styleEl);
+
+      // Inject Offline Virtual Network Replay & 3D Canvas Poster Fallback at the VERY TOP of <head>
+      // so Three.js / Spline / GLTFLoader / RGBELoader / GSAP / camera rigs replay every recorded network asset offline!
+      const replayScript = document.createElement("script");
+      replayScript.id = "sp-network-replay";
+      const safeCacheJson = JSON.stringify(netCache).replace(/<\/script/gi, "<\\/script");
+      const origOriginStr = JSON.stringify(window.location.origin || "");
+      replayScript.textContent = `(function(){
+  var C=${safeCacheJson};
+  var ORIG=${origOriginStr};
+  window.__SP_NET_CACHE=C;
+  function lookup(u){
+    if(!u)return null;
+    var s=String(u);
+    if(C[s])return C[s];
+    try{
+      var a=new URL(s,ORIG||location.href);
+      if(C[a.href])return C[a.href];
+      var rel=a.pathname+a.search;
+      if(C[rel])return C[rel];
+    }catch(e){}
+    return null;
+  }
+  function dataUrlToParts(du){
+    var idx=du.indexOf(",");
+    var hdr=du.slice(5,idx);
+    var mime=hdr.split(";")[0]||"application/octet-stream";
+    var bin=atob(du.slice(idx+1));
+    var buf=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++)buf[i]=bin.charCodeAt(i);
+    return {mime:mime,buf:buf};
+  }
+  var origFetch=window.fetch;
+  if(origFetch){
+    window.fetch=function(input,init){
+      var url=(typeof input==="string")?input:(input&&input.url?input.url:"");
+      var hit=lookup(url);
+      if(hit){
+        try{
+          var p=dataUrlToParts(hit);
+          return Promise.resolve(new Response(p.buf,{status:200,headers:{"Content-Type":p.mime}}));
+        }catch(e){}
+      }
+      return origFetch.apply(this,arguments);
+    };
+  }
+  var OrigXHR=window.XMLHttpRequest;
+  if(OrigXHR){
+    var origOpen=OrigXHR.prototype.open;
+    var origSend=OrigXHR.prototype.send;
+    OrigXHR.prototype.open=function(m,u){
+      this.__spUrl=u;
+      return origOpen.apply(this,arguments);
+    };
+    OrigXHR.prototype.send=function(){
+      var hit=lookup(this.__spUrl);
+      if(hit){
+        var self=this;
+        try{
+          var p=dataUrlToParts(hit);
+          setTimeout(function(){
+            Object.defineProperty(self,"status",{configurable:true,get:function(){return 200;}});
+            Object.defineProperty(self,"readyState",{configurable:true,get:function(){return 4;}});
+            var resp=p.buf.buffer;
+            if(self.responseType==="blob")resp=new Blob([p.buf],{type:p.mime});
+            else if(!self.responseType||self.responseType==="text"){
+              resp=new TextDecoder().decode(p.buf);
+              Object.defineProperty(self,"responseText",{configurable:true,get:function(){return resp;}});
+            }else if(self.responseType==="json"){
+              try{resp=JSON.parse(new TextDecoder().decode(p.buf));}catch(e){}
+            }
+            Object.defineProperty(self,"response",{configurable:true,get:function(){return resp;}});
+            if(typeof self.onreadystatechange==="function")self.onreadystatechange();
+            if(typeof self.onload==="function")self.onload();
+            self.dispatchEvent(new Event("load"));
+          },0);
+          return;
+        }catch(e){}
+      }
+      return origSend.apply(this,arguments);
+    };
+  }
+  try{
+    var imgDesc=Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,"src");
+    if(imgDesc&&imgDesc.set){
+      Object.defineProperty(HTMLImageElement.prototype,"src",{
+        configurable:true,
+        get:imgDesc.get,
+        set:function(v){
+          var hit=lookup(v);
+          if(hit){
+            try{this.removeAttribute("crossorigin");}catch(e){}
+            return imgDesc.set.call(this,hit);
+          }
+          return imgDesc.set.call(this,v);
+        }
+      });
+    }
+  }catch(e){}
+  if(window.WebAssembly&&typeof WebAssembly.instantiateStreaming==="function"){
+    var origInstStream=WebAssembly.instantiateStreaming;
+    WebAssembly.instantiateStreaming=function(respPromise,imports){
+      return Promise.resolve(respPromise).then(function(resp){
+        if(resp&&typeof resp.arrayBuffer==="function"){
+          return resp.clone().arrayBuffer().then(function(buf){
+            return WebAssembly.instantiate(buf,imports);
+          });
+        }
+        return origInstStream.call(WebAssembly,Promise.resolve(resp),imports);
+      }).catch(function(){
+        return origInstStream.call(WebAssembly,respPromise,imports);
+      });
+    };
+  }
+  // Patch #1: Synchronous <script type="importmap"> from cached ES modules so Three.js/R3F/Spline import() works offline & on file://
+  try{
+    var imImports={};
+    var imCount=0;
+    Object.keys(C).forEach(function(k){
+      var du=C[k];
+      if(!du||typeof du!=="string")return;
+      var isJs=/\\.(m?js)(\\?|#|$)/i.test(k)||/^data:[^;]*(javascript|ecmascript)/i.test(du);
+      if(isJs){
+        try{
+          var p=dataUrlToParts(du);
+          var bu=URL.createObjectURL(new Blob([p.buf],{type:"text/javascript"}));
+          imImports[k]=bu;
+          imCount++;
+          try{var pu=new URL(k);imImports[pu.pathname]=bu;}catch(e){}
+        }catch(e){}
+      }
+    });
+    if(imCount>0&&document.currentScript){
+      var mapEl=document.createElement("script");
+      mapEl.type="importmap";
+      mapEl.textContent=JSON.stringify({imports:imImports});
+      document.currentScript.after(mapEl);
+    }
+  }catch(e){}
+  // Patch #1b: Fix Webpack 5 autoPublicPath (document.currentScript.src) for inlined scripts + replay dynamic JS chunks from cache
+  try{
+    var scDesc=Object.getOwnPropertyDescriptor(HTMLScriptElement.prototype,"src");
+    if(scDesc&&scDesc.get&&scDesc.set){
+      Object.defineProperty(HTMLScriptElement.prototype,"src",{
+        configurable:true,
+        get:function(){
+          var v=scDesc.get.call(this);
+          return v||this.getAttribute("data-sp-inlined-src")||"";
+        },
+        set:function(v){
+          var hit=lookup(v);
+          if(hit){
+            try{
+              var p=dataUrlToParts(hit);
+              var bu=URL.createObjectURL(new Blob([p.buf],{type:"text/javascript"}));
+              this.removeAttribute("crossorigin");
+              this.removeAttribute("integrity");
+              return scDesc.set.call(this,bu);
+            }catch(e){}
+          }
+          return scDesc.set.call(this,v);
+        }
+      });
+    }
+  }catch(e){}
+  // Patch #3: Wrap window.Worker so Draco/KTX2/Basis/Rapier workers replay cached WASM/JS offline & on file://
+  try{
+    var OrigWorker=window.Worker;
+    if(OrigWorker){
+      window.Worker=function(scriptUrl,opts){
+        try{
+          var hit=lookup(scriptUrl);
+          if(hit||location.protocol==="file:"){
+            var code=hit?new TextDecoder().decode(dataUrlToParts(hit).buf):('importScripts('+JSON.stringify(String(scriptUrl))+');');
+            var wCache={};
+            Object.keys(C).forEach(function(k){if(/\\.(wasm|m?js|bin)(\\?|#|$)/i.test(k))wCache[k]=C[k];});
+            var boot='var __C='+JSON.stringify(wCache)+';var __of=self.fetch;self.fetch=function(u,o){var s=typeof u==="string"?u:(u&&u.url||"");var h=__C[s];if(!h){try{h=__C[new URL(s,"https://x.local").pathname];}catch(e){}}if(h){var i=h.indexOf(",");var m=h.slice(5,i).split(";")[0]||"application/wasm";var b=atob(h.slice(i+1));var a=new Uint8Array(b.length);for(var j=0;j<b.length;j++)a[j]=b.charCodeAt(j);return Promise.resolve(new Response(a,{status:200,headers:{"Content-Type":m}}));}return __of.apply(self,arguments);};\\n'+code;
+            return new OrigWorker(URL.createObjectURL(new Blob([boot],{type:"text/javascript"})),opts);
+          }
+        }catch(e){}
+        return new OrigWorker(scriptUrl,opts);
+      };
+      window.Worker.prototype=OrigWorker.prototype;
+    }
+  }catch(e){}
+  // Patch #5: Guard History.pushState / replaceState against file:// SecurityError
+  try{
+    ["pushState","replaceState"].forEach(function(fn){
+      var origH=History.prototype[fn];
+      if(origH){
+        History.prototype[fn]=function(){
+          try{return origH.apply(this,arguments);}catch(e){return undefined;}
+        };
+      }
+    });
+  }catch(e){}
+  // Patch #6: Force preserveDrawingBuffer:true AND auto-evict dead cloned <canvas> when live WebGL boots or mounts
+  try{
+    var origGC=HTMLCanvasElement.prototype.getContext;
+    if(origGC){
+      HTMLCanvasElement.prototype.getContext=function(type,attrs){
+        if(type&&String(type).indexOf("webgl")!==-1){
+          attrs=Object.assign({},attrs||{},{preserveDrawingBuffer:true});
+          this.__spLiveWebGL=true;
+          this.removeAttribute("data-sp-cloned-canvas");
+          this.style.removeProperty("background-image");
+          if(this.parentElement){
+            var selfCv=this;
+            this.parentElement.querySelectorAll("canvas[data-sp-cloned-canvas]").forEach(function(dead){
+              if(dead!==selfCv)dead.remove();
+            });
+          }
+        }
+        return origGC.call(this,type,attrs);
+      };
+    }
+    var origAppend=Node.prototype.appendChild;
+    Node.prototype.appendChild=function(child){
+      if(child&&child.tagName==="CANVAS"&&child.__spLiveWebGL&&this.querySelectorAll){
+        this.querySelectorAll("canvas[data-sp-cloned-canvas]").forEach(function(dead){
+          if(dead!==child)dead.remove();
+        });
+      }
+      return origAppend.call(this,child);
+    };
+    var origInsert=Node.prototype.insertBefore;
+    Node.prototype.insertBefore=function(child,ref){
+      if(child&&child.tagName==="CANVAS"&&child.__spLiveWebGL&&this.querySelectorAll){
+        this.querySelectorAll("canvas[data-sp-cloned-canvas]").forEach(function(dead){
+          if(dead!==child)dead.remove();
+        });
+      }
+      return origInsert.call(this,child,ref);
+    };
+  }catch(e){}
+  document.addEventListener("DOMContentLoaded",function(){
+    document.querySelectorAll("canvas[data-sp-canvas-poster]").forEach(function(cv){
+      var u=cv.getAttribute("data-sp-canvas-poster");
+      if(!u)return;
+      var im=new Image();
+      im.onload=function(){try{var ctx=cv.getContext("2d");if(ctx)ctx.drawImage(im,0,0,cv.width,cv.height);}catch(e){}};
+      im.src=u;
+    });
+    // Auto-hide 3D WebGL fallback poster once a live WebGL canvas boots on top
+    var posters=document.querySelectorAll("img[data-sp-webgl-poster]");
+    if(posters.length){
+      setTimeout(function(){
+        posters.forEach(function(p){
+          var live=p.parentElement&&p.parentElement.querySelector("canvas");
+          if(live&&live.width>0&&live.height>0){p.style.display="none";}
+        });
+      },1800);
+    }
+  });
+})();`;
+      cloneHead.insertBefore(replayScript, cloneHead.firstChild);
 
       const finalHtml = "<!DOCTYPE html>\n" + docClone.outerHTML;
       const rawTitle = (document.title || window.location.hostname || "website").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 35) || "page";

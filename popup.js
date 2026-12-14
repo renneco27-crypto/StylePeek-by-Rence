@@ -524,23 +524,110 @@ async function buildWebsiteZipFromTab(tab, options = {}) {
     })
   );
 
-  // Optional: Scrape linked same-origin pages
-  if (doScrapeLinks && linkedPages.length > 0) {
-    setStatus(`Downloading ${linkedPages.length} linked pages...`);
-    await Promise.all(
-      linkedPages.slice(0, 15).map(async pageUrl => {
+  // Optional: Depth-3 Bounded BFS Same-Origin Crawler + Offline Link Rewriter
+  if (doScrapeLinks && linkedPages.length > 0 && baseOrigin) {
+    const MAX_CRAWL_DEPTH = 3;
+    const MAX_CRAWL_PAGES = 30;
+    const TRACK_RE = /^(utm_[a-z0-9_]+|fbclid|gclid|dclid|msclkid|twclid|mc_cid|mc_eid|_ga|_gl|igshid|ref_src)$/i;
+    const normCrawlUrl = (raw, base) => {
+      try {
+        const u = new URL(raw, base);
+        if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+        u.hash = "";
+        const kept = [];
+        for (const [k, v] of u.searchParams.entries()) {
+          if (!TRACK_RE.test(k)) kept.push([k, v]);
+        }
+        kept.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+        const sp = new URLSearchParams();
+        for (const [k, v] of kept) sp.append(k, v);
+        u.search = sp.toString() ? `?${sp.toString()}` : "";
+        if (u.pathname.length > 1 && u.pathname.endsWith("/")) u.pathname = u.pathname.replace(/\/+$/, "");
+        return u.toString();
+      } catch { return null; }
+    };
+    const toPageSlug = (normUrl) => {
+      const u = new URL(normUrl);
+      const safe = (u.pathname === "/" ? "home" : u.pathname).replace(/^\/+|\/+$/g, "").replace(/[^a-z0-9_-]+/gi, "_").slice(0, 50) || "page";
+      let h = 0x811c9dc5;
+      for (let i = 0; i < normUrl.length; i++) { h ^= normUrl.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+      return `pages/${safe}_${(h >>> 0).toString(16).padStart(8, "0")}.html`;
+    };
+
+    const seedNorm = normCrawlUrl(baseUrl, baseUrl);
+    const siteMap = new Map(); // normUrl -> { filename, html, depth }
+    if (seedNorm) siteMap.set(seedNorm, { filename: "index.html", html: null, depth: 0 });
+
+    const bfsQueue = [];
+    for (const lp of linkedPages) {
+      const n = normCrawlUrl(lp, baseUrl);
+      if (n && !siteMap.has(n) && new URL(n).origin === baseOrigin && siteMap.size < MAX_CRAWL_PAGES) {
+        siteMap.set(n, { filename: toPageSlug(n), html: null, depth: 1 });
+        bfsQueue.push({ url: n, depth: 1 });
+      }
+    }
+
+    let idx = 0;
+    while (idx < bfsQueue.length) {
+      const batch = bfsQueue.slice(idx, idx + 4);
+      idx += batch.length;
+      setStatus(`Depth-3 crawl: fetching ${Math.min(idx, bfsQueue.length)}/${bfsQueue.length} linked pages...`);
+      await Promise.all(batch.map(async (item) => {
         try {
-          const res = await fetch(pageUrl);
-          if (!res.ok && !pageUrl.startsWith("file:")) return;
+          const res = await fetch(item.url);
+          if (!res.ok) return;
+          const ct = res.headers.get("content-type") || "";
+          if (ct && !ct.includes("html")) return;
           const htmlText = await res.text();
-          const u = new URL(pageUrl);
-          let slug = u.pathname.split("/").filter(Boolean).pop() || "page";
-          if (!slug.toLowerCase().endsWith(".html")) slug += ".html";
-          slug = slug.replace(/[^a-z0-9._-]/gi, "-");
-          zip.file(`pages/${slug}`, htmlText);
+          const entry = siteMap.get(item.url);
+          if (entry) entry.html = htmlText;
+
+          if (item.depth < MAX_CRAWL_DEPTH && siteMap.size < MAX_CRAWL_PAGES) {
+            const subDoc = parser.parseFromString(htmlText, "text/html");
+            subDoc.querySelectorAll("a[href]").forEach(a => {
+              const raw = (a.getAttribute("href") || "").trim();
+              if (!raw || raw.startsWith("#") || raw.startsWith("javascript:") || raw.startsWith("mailto:") || raw.startsWith("tel:")) return;
+              const childNorm = normCrawlUrl(raw, item.url);
+              if (childNorm && !siteMap.has(childNorm) && new URL(childNorm).origin === baseOrigin && siteMap.size < MAX_CRAWL_PAGES) {
+                siteMap.set(childNorm, { filename: toPageSlug(childNorm), html: null, depth: item.depth + 1 });
+                bfsQueue.push({ url: childNorm, depth: item.depth + 1 });
+              }
+            });
+          }
         } catch {}
-      })
-    );
+      }));
+    }
+
+    // Rewrite internal links on captured pages & write into ZIP
+    for (const [pageUrl, entry] of siteMap.entries()) {
+      if (entry.depth === 0 || !entry.html) continue;
+      try {
+        const subDoc = parser.parseFromString(entry.html, "text/html");
+        subDoc.querySelectorAll("a[href]").forEach(a => {
+          const raw = (a.getAttribute("href") || "").trim();
+          if (!raw || raw.startsWith("#") || raw.startsWith("javascript:")) return;
+          const targetNorm = normCrawlUrl(raw, pageUrl);
+          const targetEntry = targetNorm && siteMap.get(targetNorm);
+          if (targetEntry && (targetEntry.depth === 0 || targetEntry.html)) {
+            a.setAttribute("href", "../" + targetEntry.filename);
+          }
+        });
+        zip.file(entry.filename, "<!DOCTYPE html>\n" + subDoc.documentElement.outerHTML);
+      } catch {
+        zip.file(entry.filename, entry.html);
+      }
+    }
+
+    // Also rewrite internal links on root index.html so clicking them works offline
+    doc.querySelectorAll("a[href]").forEach(a => {
+      const raw = (a.getAttribute("href") || "").trim();
+      if (!raw || raw.startsWith("#") || raw.startsWith("javascript:")) return;
+      const targetNorm = normCrawlUrl(raw, baseUrl);
+      const targetEntry = targetNorm && siteMap.get(targetNorm);
+      if (targetEntry && targetEntry.depth > 0 && targetEntry.html) {
+        a.setAttribute("href", "./" + targetEntry.filename);
+      }
+    });
   }
 
   // Package with pnpm / npm dev server configuration (Law: zero-friction local run)

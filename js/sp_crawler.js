@@ -243,9 +243,21 @@
   async function crawlTreeStates(maxInteractions = 12) {
     const branches = findTreeInteractiveBranches(maxInteractions);
     const recordedBranches = [];
+    const discoveredSpaUrls = new Set();
+    const og = SP.occlusionGuard;
+    const norm = og ? og.normalizeUrl : (u => u);
+    const startNormUrl = norm(window.location.href, window.location.origin);
+    const cpMgr = og ? new og.CheckpointManager() : null;
+
+    if (cpMgr) {
+      cpMgr.captureCheckpoint();
+      await og.recoverFromViewportOcclusion(cpMgr, startNormUrl);
+      cpMgr.captureCheckpoint();
+    }
 
     let branchId = 0;
     for (const el of branches) {
+      if (!document.body.contains(el)) continue;
       branchId++;
       try {
         // 1. Smoothly scroll into view so intersection observers and chunks align
@@ -255,13 +267,11 @@
         const preDelay = randomDelay(1000, 3000);
         await sleep(preDelay);
 
+        if (cpMgr) cpMgr.captureCheckpoint();
+
         // 3. Mark element with branch identifier
         const bid = "sp-branch-" + branchId;
         el.setAttribute("data-sp-bid", bid);
-
-        // Snapshot DOM before click
-        const prevAriaExp = el.getAttribute("aria-expanded");
-        const prevClass = el.className;
 
         // 4. Smooth human-like click dispatch
         el.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true, cancelable: true, view: window }));
@@ -276,6 +286,24 @@
         // 5. Random 1-3 seconds delay after click (lets React/Next.js/animations render)
         const postDelay = randomDelay(1000, 3000);
         await sleep(postDelay);
+
+        // 5b. Check if click mutated the URL (SPA route transition) -> record child & revert
+        const afterNormUrl = norm(window.location.href, window.location.origin);
+        if (afterNormUrl && startNormUrl && afterNormUrl !== startNormUrl) {
+          try {
+            if (new URL(afterNormUrl).origin === window.location.origin) {
+              discoveredSpaUrls.add(afterNormUrl);
+            }
+          } catch {}
+          if (cpMgr) cpMgr.restoreCheckpoint();
+          continue;
+        }
+
+        // 5c. Check viewport occlusion (>10% covered / <90% visible) -> dismiss or auto-revert!
+        if (og && cpMgr) {
+          const rec = await og.recoverFromViewportOcclusion(cpMgr, startNormUrl);
+          if (rec && rec.reverted) continue;
+        }
 
         // 6. Promote lazy nodes revealed by the newly expanded tree branch
         promoteLazyNodes();
@@ -295,6 +323,7 @@
       }
     }
 
+    SP.lastDiscoveredSpaUrls = Array.from(discoveredSpaUrls);
     return recordedBranches;
   }
 
@@ -337,6 +366,16 @@
   async function extractPageContentWithStyles(options = {}) {
     const doAutoScroll = options.autoScroll !== false;
     const doTreeCrawl = Boolean(options.treeCrawl);
+    const og = SP.occlusionGuard;
+    const norm = og ? og.normalizeUrl : (u => u);
+    const startNormUrl = norm(window.location.href, window.location.origin);
+    const cpMgr = og ? new og.CheckpointManager() : null;
+
+    if (cpMgr) {
+      cpMgr.captureCheckpoint();
+      await og.recoverFromViewportOcclusion(cpMgr, startNormUrl);
+      cpMgr.captureCheckpoint();
+    }
 
     let recordedBranches = [];
     if (doTreeCrawl) {
@@ -347,14 +386,19 @@
       await smoothScrollPage();
     }
 
+    // Post-scroll occlusion check (catches scroll-triggered popups & newsletter walls)
+    if (og && cpMgr) {
+      await og.recoverFromViewportOcclusion(cpMgr, startNormUrl);
+    }
+
     // Mine active in-memory CSS rules (including dynamic Tailwind / Next.js runtime sheets)
     const minedStyles = extractAllDocumentStyleSheets();
 
-    // Clone DOM and strip temporary StylePeek overlays and Google AdSense
+    // Clone DOM and strip temporary StylePeek overlays, suppressed popups, and Google AdSense
     const docClone = document.documentElement.cloneNode(true);
     docClone
       .querySelectorAll(
-        "#sp-root, [id^='sp-'], #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, #sp-h2d-interactive-modal, figma-html-to-design-toolbar, vis-bug, vis-bug-handles, vis-bug-hover, vis-bug-label, vis-bug-offscreen-label, vis-bug-distance, vis-bug-grip, vis-bug-boxmodel, vis-bug-metatip, vis-bug-ally, vis-bug-corners, vis-bug-hotkeys, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], [data-google-query-id], amp-ad, script[src*='pagead'], script[src*='adsbygoogle']"
+        "[data-stylepeek-suppressed-overlay='true'], #sp-root, [id^='sp-'], #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, #sp-h2d-interactive-modal, figma-html-to-design-toolbar, vis-bug, vis-bug-handles, vis-bug-hover, vis-bug-label, vis-bug-offscreen-label, vis-bug-distance, vis-bug-grip, vis-bug-boxmodel, vis-bug-metatip, vis-bug-ally, vis-bug-corners, vis-bug-hotkeys, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], [data-google-query-id], amp-ad, script[src*='pagead'], script[src*='adsbygoogle']"
       )
       .forEach(el => el.remove());
 
@@ -362,25 +406,30 @@
     document.querySelectorAll("[data-sp-bid]").forEach(el => el.removeAttribute("data-sp-bid"));
     document.querySelectorAll("[data-sp-cid]").forEach(el => el.removeAttribute("data-sp-cid"));
 
-    // Collect same-origin links
+    // Collect canonical same-origin links (plus any SPA route URLs discovered during crawl)
     const AD_URL_RE = /(googlesyndication\.com|doubleclick\.net|googleadservices\.com|adservice\.google|google\.com\/aclk|google\.com\/url\?|gclid=|utm_medium=cpc|taboola\.com|outbrain\.com)/i;
     const linkedPages = [];
     const seenLinks = new Set();
-    document.querySelectorAll("a[href]").forEach(a => {
-      const raw = (a.getAttribute("href") || "").trim();
+    if (startNormUrl) seenLinks.add(startNormUrl);
+
+    const pushCandidateLink = (raw) => {
       if (!raw || raw.startsWith("#") || raw.startsWith("javascript:") || raw.startsWith("mailto:") || raw.startsWith("tel:")) return;
       if (AD_URL_RE.test(raw)) return;
+      const cleanHref = norm(raw, window.location.href);
+      if (!cleanHref) return;
       try {
-        const u = new URL(raw, window.location.href);
-        if (u.origin === window.location.origin && u.pathname !== window.location.pathname) {
-          const cleanHref = u.origin + u.pathname;
-          if (!seenLinks.has(cleanHref) && linkedPages.length < 25) {
-            seenLinks.add(cleanHref);
-            linkedPages.push(cleanHref);
-          }
+        const u = new URL(cleanHref);
+        if (u.origin === window.location.origin && !seenLinks.has(cleanHref) && linkedPages.length < 30) {
+          seenLinks.add(cleanHref);
+          linkedPages.push(cleanHref);
         }
       } catch {}
-    });
+    };
+
+    document.querySelectorAll("a[href]").forEach(a => pushCandidateLink((a.getAttribute("href") || "").trim()));
+    if (Array.isArray(SP.lastDiscoveredSpaUrls)) {
+      SP.lastDiscoveredSpaUrls.forEach(u => pushCandidateLink(u));
+    }
 
     return {
       html: "<!DOCTYPE html>\n" + docClone.outerHTML,
