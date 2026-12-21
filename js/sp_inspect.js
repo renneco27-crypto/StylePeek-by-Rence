@@ -622,9 +622,9 @@
       }
     }, true);
 
-    // Context menu opening (Dropdown pops up instantly without heavy sync operations)
+    // Context menu opening (ONLY when Inspect arrow tool is active on the dock)
     document.addEventListener("contextmenu", e => {
-      if (!state.isEnabled || (window.isOwn && window.isOwn(e.target))) return;
+      if (!state.isEnabled || state.activeToolMode !== "inspect" || (window.isOwn && window.isOwn(e.target))) return;
       e.preventDefault();
       e.stopPropagation();
       const target = (window.visbugPickElement ? window.visbugPickElement(e.clientX, e.clientY) : null) || e.target;
