@@ -432,8 +432,12 @@
 
       const pick = visbugPickElement(e.clientX, e.clientY) || e.target;
       if (isPageRootOrFullWrapper(pick)) return;
-      if (pick.getAttribute && pick.getAttribute("data-sp-locked") === "true") {
-        if (window.showToast) window.showToast("Element is locked (Ctrl+` to unlock)");
+      if ((pick.getAttribute && pick.getAttribute("data-sp-locked") === "true") ||
+          (pick.closest && pick.closest('[data-sp-locked="true"]')) ||
+          (state.selectedEl && state.selectedEl.getAttribute?.("data-sp-locked") === "true" && (state.selectedEl === pick || state.selectedEl.contains(pick)))) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (window.showToast) window.showToast("🔒 Element is locked (Ctrl+` to unlock)");
         return;
       }
 

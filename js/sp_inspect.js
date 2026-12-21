@@ -402,8 +402,9 @@
   /* ── 4-Corner Live Resizing / Stretching ── */
   function handleResizeStart(clientX, clientY, dir, e) {
     if (!state.selectedEl) return;
-    if (state.selectedEl.getAttribute("data-sp-locked") === "true") {
-      if (window.showToast) window.showToast("Element is locked (Ctrl+` to unlock)");
+    if (state.selectedEl.getAttribute("data-sp-locked") === "true" ||
+        (state.selectedEl.closest && state.selectedEl.closest('[data-sp-locked="true"]'))) {
+      if (window.showToast) window.showToast("🔒 Element is locked (Ctrl+` to unlock)");
       return;
     }
     isResizing = true;
