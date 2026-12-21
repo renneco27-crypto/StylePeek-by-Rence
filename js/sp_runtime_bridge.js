@@ -137,6 +137,8 @@
             framework: info.framework,
             command: info.command,
             port: info.port,
+            cwd: info.cwd || "",
+            entryFile: info.entryFile || "",
             url: location.href
           })
         });
@@ -159,18 +161,50 @@
     document.body.appendChild(toast);
   }
 
-  function runDetection() {
+  function getLocalFolderAndFile() {
+    if (location.protocol !== "file:") return { cwd: "", entryFile: "" };
+    const decoded = decodeURIComponent(location.href.replace(/^file:\/\/\//i, "")).replace(/\//g, "\\");
+    const lastSlash = decoded.lastIndexOf("\\");
+    if (lastSlash <= 0) return { cwd: "", entryFile: "" };
+    return { cwd: decoded.slice(0, lastSlash), entryFile: decoded.slice(lastSlash + 1) };
+  }
+
+  async function runDetection() {
     // Only auto-show the "Run Dev Server" toast on local files (file:///) — never on live public websites
     if (location.protocol !== "file:") return;
-    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
-      chrome.runtime.sendMessage({ action: "getTabHeaders" }, (resp) => {
-        if (chrome.runtime.lastError) return;
-        const info = detectRuntime(resp?.headers || {});
-        if (info) showRuntimeToast(info);
-      });
-    } else {
-      const info = detectRuntime({});
-      if (info) showRuntimeToast(info);
+    const { cwd, entryFile } = getLocalFolderAndFile();
+
+    // 1. Ask local daemon to inspect the actual folder (and parents) for package.json / Python / PHP / Docker
+    if (cwd) {
+      try {
+        const res = await fetch(`${DAEMON_URL}/detect`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.ok && !data.isStatic) {
+            showRuntimeToast({
+              family: data.command?.startsWith("pnpm") ? "node" : "server",
+              framework: data.framework || "Dev Server",
+              command: data.command,
+              port: data.port || 3000,
+              cwd: data.projectDir || cwd,
+              entryFile
+            });
+            return;
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Fallback: HTML/DOM runtime fingerprint
+    const info = detectRuntime({});
+    if (info) {
+      info.cwd = cwd;
+      info.entryFile = entryFile;
+      showRuntimeToast(info);
     }
   }
 

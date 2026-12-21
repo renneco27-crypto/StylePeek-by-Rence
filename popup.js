@@ -2033,81 +2033,29 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
       }
 
-      setStatus("Connecting to StylePeek Live Server bridge...");
+      setStatus("Booting Live Server...");
       try {
         const res = await fetch("http://127.0.0.1:47821/launch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cwd: localDir, entryFile, url: rawUrl, autoDetect: true })
+          body: JSON.stringify({ cwd: localDir, entryFile, url: rawUrl, autoDetect: true, noBrowserOpen: true })
         });
         if (res.ok) {
           const data = await res.json();
-          setStatus(`Started ${data.framework || "Live Server"} -> ${data.url}`, "ok");
-          return;
+          if (data?.url) {
+            await chrome.tabs.create({ url: data.url });
+            setStatus(`Live Server (${data.framework || "HTTP"}): ${data.url}`, "ok");
+            return;
+          }
         }
       } catch {}
 
-      // Daemon not running: generate a 1-click auto-detecting start_live_server.bat for this folder!
-      const cdLine = localDir ? `cd /d "${localDir}"` : `cd /d "%~dp0"`;
-      const openTarget = entryFile ? `http://127.0.0.1:8080/${encodeURIComponent(entryFile)}` : `http://127.0.0.1:8080/`;
-      const bat = `@echo off
-title StylePeek Auto-Detect Live Server
-${cdLine}
-echo ========================================================
-echo   StylePeek Auto-Detect Live Server
-echo   Folder: %CD%
-echo ========================================================
-
-if exist "package.json" (
-  echo [Detected] Node.js project ^(package.json^) - starting with pnpm...
-  start "" http://127.0.0.1:5173
-  pnpm dev || pnpm start
-  goto :eof
-)
-if exist "manage.py" (
-  echo [Detected] Django project - starting server...
-  start "" http://127.0.0.1:8000
-  python manage.py runserver
-  goto :eof
-)
-if exist "requirements.txt" if exist "main.py" (
-  echo [Detected] FastAPI / Python project - starting uvicorn...
-  start "" http://127.0.0.1:8000
-  uvicorn main:app --reload || python main.py
-  goto :eof
-)
-if exist "app.py" (
-  echo [Detected] Python app ^(app.py^) - starting...
-  start "" http://127.0.0.1:5000
-  python app.py
-  goto :eof
-)
-if exist "index.php" (
-  echo [Detected] PHP project - starting PHP dev server...
-  start "" http://127.0.0.1:8080
-  php -S 127.0.0.1:8080
-  goto :eof
-)
-if exist "docker-compose.yml" (
-  echo [Detected] Docker Compose - starting...
-  docker compose up
-  goto :eof
-)
-if exist "compose.yaml" (
-  echo [Detected] Docker Compose ^(compose.yaml^) - starting...
-  docker compose up
-  goto :eof
-)
-
-echo [Detected] Static HTML site - starting live HTTP server on :8080...
-start "" "${openTarget}"
-python -m http.server 8080 || npx --yes serve -l 8080 .
-pause
-`;
-      const slug = toFolderName(rawUrl || "project");
-      const blob = new Blob([bat], { type: "text/plain;charset=utf-8" });
-      await downloadBlobOrDataUrl(blob, `start_live_server_${slug}.bat`);
-      setStatus(`Downloaded start_live_server_${slug}.bat — double-click to boot!`, "ok");
+      // Daemon offline: NEVER download a .bat file — copy the exact 1-line start command and tell the user how to run it
+      const runCmd = localDir
+        ? `cd /d "${localDir}" && python -m http.server 8080`
+        : `node "C:\\Users\\yuze2\\Desktop\\StylePeek-by-Rence-master\\tools\\sp_local_daemon.mjs"`;
+      try { await navigator.clipboard.writeText(runCmd); } catch {}
+      setStatus("Live Server bridge offline. Start command copied — paste in terminal to run!", "err");
     } catch (e) {
       setStatus(`Live server error: ${e.message || e}`, "err");
     }
