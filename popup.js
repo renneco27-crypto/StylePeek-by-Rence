@@ -1979,9 +1979,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!tab?.id) throw new Error("No active tab");
       setStatus("Scanning page & network for rendered 3D models...");
 
-      // 1. Auto-inject 3D hooks & detector on the fly if not yet loaded (ZERO refresh required!)
+      // 1. Auto-inject 3D hooks, meshopt decoder, GLB normalizer & detector on the fly (ZERO refresh required!)
       await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["js/sp_main_hooks.js"] }).catch(() => {});
-      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["js/sp_3d_detector.js"] }).catch(() => {});
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["dist/meshopt_decoder.js", "js/sp_glb_normalizer.js", "js/sp_3d_detector.js"] }).catch(() => {});
 
       // 2. Run in-page scan (globals, base64 GLB, Worker/Blob/fetch cache, DOM, scripts, performance)
       const [{ result } = {}] = await chrome.scripting.executeScript({

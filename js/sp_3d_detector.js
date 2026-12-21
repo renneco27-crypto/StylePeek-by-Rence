@@ -106,16 +106,76 @@
     }, 450);
   }
 
+  async function getModelArrayBuffer(model) {
+    // 1. Embedded dataUrl
+    if (model.dataUrl && model.dataUrl.startsWith("data:")) {
+      const r = await fetch(model.dataUrl);
+      if (r.ok) return await r.arrayBuffer();
+    }
+    // 2. Cached in SP.liveNetworkAssets
+    const cached = SP.liveNetworkAssets && SP.liveNetworkAssets.get(model.url);
+    if (cached && cached.dataUrl) {
+      const r = await fetch(cached.dataUrl);
+      if (r.ok) return await r.arrayBuffer();
+    }
+    // 3. CORS-free background.js fetchAsset
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage && /^https?:\/\//i.test(model.url)) {
+      const b64 = await new Promise((resolve) => {
+        try {
+          chrome.runtime.sendMessage({ action: "fetchAsset", url: model.url }, (resp) => {
+            if (!chrome.runtime.lastError && resp && resp.ok && resp.base64) resolve(resp.base64);
+            else resolve("");
+          });
+          setTimeout(() => resolve(""), 8000);
+        } catch { resolve(""); }
+      });
+      if (b64) {
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        return bytes.buffer;
+      }
+    }
+    // 4. Direct fetch fallback
+    const r = await fetch(model.url);
+    if (r.ok) return await r.arrayBuffer();
+    return null;
+  }
+
   async function download3DModel(model) {
     if (!model || !model.url) return;
     const btn = toastEl && toastEl.querySelector("#sp-3d-dl-btn");
     const origText = btn ? btn.textContent : "Download";
     if (btn) {
       btn.disabled = true;
-      btn.textContent = "Saving...";
+      btn.textContent = "Converting...";
     }
 
     try {
+      // For .glb files, auto-decompress EXT_meshopt_compression, KHR_mesh_quantization & EXT_texture_webp -> standard PNG/FLOAT GLB!
+      if ((model.format || "").toLowerCase() === "glb" && typeof window.spNormalizeGlbArrayBuffer === "function") {
+        try {
+          const rawBuf = await getModelArrayBuffer(model);
+          if (rawBuf && rawBuf.byteLength >= 20) {
+            const cleanBuf = await window.spNormalizeGlbArrayBuffer(rawBuf);
+            const blob = new Blob([cleanBuf], { type: "model/gltf-binary" });
+            const bu = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = bu;
+            a.download = model.filename;
+            a.style.display = "none";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(bu), 12000);
+            if (window.showToast) window.showToast(`Downloaded standard GLB: ${model.filename}`);
+            return;
+          }
+        } catch (normErr) {
+          console.warn("[StylePeek] GLB normalize fallback to raw download:", normErr);
+        }
+      }
+
       // 0. Prefer embedded dataUrl captured directly from base64/blob/data: 3D payload
       if (model.dataUrl) {
         const a = document.createElement("a");

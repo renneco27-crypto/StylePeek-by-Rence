@@ -48,7 +48,7 @@
     },
     {
       "matches": ["<all_urls>", "file:///*"],
-      "js": ["js/sp_occlusion_guard.js", "js/sp_3d_detector.js"],
+      "js": ["dist/meshopt_decoder.js", "js/sp_glb_normalizer.js", "js/sp_occlusion_guard.js", "js/sp_3d_detector.js"],
       "run_at": "document_start",
       "world": "ISOLATED"
     },

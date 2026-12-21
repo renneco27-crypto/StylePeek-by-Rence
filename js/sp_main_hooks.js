@@ -367,13 +367,52 @@
     };
   } catch {}
 
-  // 4e. Universal Live WebGL Geometry -> Binary .GLB (glTF 2.0) Fallback
-  // Captures rendered WebGL vertex/index buffers on any 3D canvas so even procedural or
-  // pre-loaded 3D scenes without a raw .glb URL can still be exported as a real .glb!
+  // 4e. Universal Live WebGL Geometry + UVs + texImage2D Textures -> Binary .GLB (glTF 2.0) Fallback
   try {
-    const glBufferDataMap = new WeakMap(); // WebGLBuffer -> Float32Array | Uint16Array | Uint32Array
+    const glBufferDataMap = new WeakMap(); // WebGLBuffer -> TypedArray
+    const glTextureCanvasMap = new WeakMap(); // WebGLTexture -> HTMLCanvasElement (PNG-ready)
     const capturedMeshes = [];
     const seenMeshHashes = new Set();
+
+    const captureTextureSourceToCanvas = (src, wHint, hHint) => {
+      try {
+        if (!src) return null;
+        let w = 0, h = 0;
+        if (src instanceof HTMLImageElement) { w = src.naturalWidth || src.width; h = src.naturalHeight || src.height; }
+        else if (src instanceof HTMLCanvasElement) { w = src.width; h = src.height; }
+        else if (typeof ImageBitmap !== "undefined" && src instanceof ImageBitmap) { w = src.width; h = src.height; }
+        else if (src instanceof ImageData) { w = src.width; h = src.height; }
+        else if (src instanceof Uint8Array && wHint >= 32 && hHint >= 32 && src.length >= wHint * hHint * 4) {
+          w = wHint; h = hHint;
+        }
+        if (w < 32 || h < 32) return null;
+        const maxDim = 1024;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const cw = Math.max(1, Math.round(w * scale));
+        const ch = Math.max(1, Math.round(h * scale));
+        const c = document.createElement("canvas");
+        c.width = cw;
+        c.height = ch;
+        const ctx = c.getContext("2d");
+        if (src instanceof ImageData) {
+          const tmp = document.createElement("canvas");
+          tmp.width = w; tmp.height = h;
+          tmp.getContext("2d").putImageData(src, 0, 0);
+          ctx.drawImage(tmp, 0, 0, cw, ch);
+        } else if (src instanceof Uint8Array) {
+          const tmp = document.createElement("canvas");
+          tmp.width = w; tmp.height = h;
+          const id = new ImageData(new Uint8ClampedArray(src.buffer, src.byteOffset, w * h * 4), w, h);
+          tmp.getContext("2d").putImageData(id, 0, 0);
+          ctx.drawImage(tmp, 0, 0, cw, ch);
+        } else {
+          ctx.drawImage(src, 0, 0, cw, ch);
+        }
+        return c;
+      } catch {
+        return null;
+      }
+    };
 
     const patchGlProto = (Proto) => {
       if (!Proto || Proto.__spGlHooked) return;
@@ -382,6 +421,9 @@
       const origBindBuffer = Proto.bindBuffer;
       const origBufferData = Proto.bufferData;
       const origVertexAttribPointer = Proto.vertexAttribPointer;
+      const origActiveTexture = Proto.activeTexture;
+      const origBindTexture = Proto.bindTexture;
+      const origTexImage2D = Proto.texImage2D;
       const origDrawElements = Proto.drawElements;
       const origDrawArrays = Proto.drawArrays;
 
@@ -389,6 +431,40 @@
         if (target === 0x8892) this.__spArrayBuf = buffer; // ARRAY_BUFFER
         else if (target === 0x8893) this.__spElemBuf = buffer; // ELEMENT_ARRAY_BUFFER
         return origBindBuffer.call(this, target, buffer);
+      };
+
+      Proto.activeTexture = function (unit) {
+        this.__spActiveTexUnit = unit - 0x84C0;
+        return origActiveTexture.call(this, unit);
+      };
+
+      Proto.bindTexture = function (target, tex) {
+        if (target === 0x0DE1) { // TEXTURE_2D
+          if (!this.__spBoundTex) this.__spBoundTex = new Map();
+          this.__spBoundTex.set(this.__spActiveTexUnit || 0, tex);
+        }
+        return origBindTexture.call(this, target, tex);
+      };
+
+      Proto.texImage2D = function (...args) {
+        try {
+          if (args[0] === 0x0DE1 && this.__spBoundTex) {
+            const tex = this.__spBoundTex.get(this.__spActiveTexUnit || 0);
+            if (tex) {
+              let src = null, w = 0, h = 0;
+              if (args.length === 6) {
+                src = args[5];
+              } else if (args.length >= 9) {
+                w = Number(args[3]) || 0;
+                h = Number(args[4]) || 0;
+                src = args[8];
+              }
+              const c = captureTextureSourceToCanvas(src, w, h);
+              if (c) glTextureCanvasMap.set(tex, c);
+            }
+          }
+        } catch {}
+        return origTexImage2D.apply(this, args);
       };
 
       Proto.bufferData = function (target, data, usage, ...rest) {
@@ -417,7 +493,6 @@
           if (mode !== 4 || count < 12 || capturedMeshes.length >= 48) return; // 4 = TRIANGLES
           const attribs = gl.__spAttribs;
           if (!attribs || attribs.size === 0) return;
-          // Prefer attrib 0 (standard position attribute) with 3 floats
           let posAttr = attribs.get(0);
           if (!posAttr || posAttr.size !== 3 || posAttr.type !== 0x1406) {
             for (const a of attribs.values()) {
@@ -433,6 +508,28 @@
           const offFloats = posAttr.offset ? Math.floor(posAttr.offset / 4) : 0;
           const vertCount = Math.floor((f32.length - offFloats) / strideFloats);
           if (vertCount < 4 || vertCount > 250000) return;
+
+          // Also capture TEXCOORD_0 (VEC2 float attribute)
+          let uvs = null;
+          for (const a of attribs.values()) {
+            if (a !== posAttr && a.size === 2 && a.type === 0x1406 && a.buffer) {
+              const rawUv = glBufferDataMap.get(a.buffer);
+              if (rawUv) {
+                const uf32 = rawUv instanceof Float32Array ? rawUv : new Float32Array(rawUv.buffer, rawUv.byteOffset, Math.floor(rawUv.byteLength / 4));
+                const uStride = a.stride ? Math.floor(a.stride / 4) : 2;
+                const uOff = a.offset ? Math.floor(a.offset / 4) : 0;
+                if (Math.floor((uf32.length - uOff) / uStride) >= vertCount) {
+                  uvs = new Float32Array(vertCount * 2);
+                  for (let i = 0; i < vertCount; i++) {
+                    const b = uOff + i * uStride;
+                    uvs[i * 2] = uf32[b] || 0;
+                    uvs[i * 2 + 1] = uf32[b + 1] || 0;
+                  }
+                  break;
+                }
+              }
+            }
+          }
 
           let indices = null;
           if (indexType && gl.__spElemBuf) {
@@ -457,7 +554,21 @@
             positions[i * 3 + 1] = f32[base + 1] || 0;
             positions[i * 3 + 2] = f32[base + 2] || 0;
           }
-          capturedMeshes.push({ positions, indices });
+
+          // Grab currently bound texture canvas (unit 0 or first bound unit with a captured canvas)
+          let textureCanvas = null;
+          if (gl.__spBoundTex) {
+            const t0 = gl.__spBoundTex.get(0);
+            if (t0 && glTextureCanvasMap.has(t0)) {
+              textureCanvas = glTextureCanvasMap.get(t0);
+            } else {
+              for (const t of gl.__spBoundTex.values()) {
+                if (t && glTextureCanvasMap.has(t)) { textureCanvas = glTextureCanvasMap.get(t); break; }
+              }
+            }
+          }
+
+          capturedMeshes.push({ positions, uvs, indices, textureCanvas });
         } catch {}
       };
 
@@ -474,7 +585,7 @@
     if (typeof WebGLRenderingContext !== "undefined") patchGlProto(WebGLRenderingContext.prototype);
     if (typeof WebGL2RenderingContext !== "undefined") patchGlProto(WebGL2RenderingContext.prototype);
 
-    function packMeshesToGlb(meshes) {
+    async function packMeshesToGlb(meshes) {
       if (!meshes || meshes.length === 0) return null;
       const binChunks = [];
       let byteOffset = 0;
@@ -482,20 +593,28 @@
       const accessors = [];
       const gltfMeshes = [];
       const nodes = [];
+      const images = [];
+      const textures = [];
+      const materials = [];
+      const texCanvasToMatIdx = new Map();
 
-      const pushTypedArray = (arr, target) => {
-        const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+      const pushBytes = (bytes, target) => {
         const pad = (4 - (bytes.byteLength % 4)) % 4;
         const padded = new Uint8Array(bytes.byteLength + pad);
         padded.set(bytes);
         const bvIdx = bufferViews.length;
-        bufferViews.push({ buffer: 0, byteOffset, byteLength: bytes.byteLength, target });
+        const bv = { buffer: 0, byteOffset, byteLength: bytes.byteLength };
+        if (target) bv.target = target;
+        bufferViews.push(bv);
         binChunks.push(padded);
         byteOffset += padded.byteLength;
         return bvIdx;
       };
 
-      meshes.forEach((m, idx) => {
+      const pushTypedArray = (arr, target) => pushBytes(new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength), target);
+
+      for (let idx = 0; idx < meshes.length; idx++) {
+        const m = meshes[idx];
         const pos = m.positions;
         let minX = Infinity, minY = Infinity, minZ = Infinity;
         let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
@@ -506,7 +625,7 @@
           if (y < minY) minY = y; if (y > maxY) maxY = y;
           if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
         }
-        if (!Number.isFinite(minX)) return;
+        if (!Number.isFinite(minX)) continue;
 
         const posBv = pushTypedArray(pos, 34962);
         const posAcc = accessors.length;
@@ -520,6 +639,17 @@
         });
 
         const prim = { attributes: { POSITION: posAcc }, mode: 4 };
+        if (m.uvs && m.uvs.length === (pos.length / 3) * 2) {
+          const uvBv = pushTypedArray(m.uvs, 34962);
+          const uvAcc = accessors.length;
+          accessors.push({
+            bufferView: uvBv,
+            componentType: 5126,
+            count: m.uvs.length / 2,
+            type: "VEC2"
+          });
+          prim.attributes.TEXCOORD_0 = uvAcc;
+        }
         if (m.indices && m.indices.length >= 3) {
           const idxBv = pushTypedArray(m.indices, 34963);
           const idxAcc = accessors.length;
@@ -532,10 +662,38 @@
           prim.indices = idxAcc;
         }
 
+        if (m.textureCanvas && prim.attributes.TEXCOORD_0 !== undefined) {
+          let matIdx = texCanvasToMatIdx.get(m.textureCanvas);
+          if (matIdx === undefined) {
+            try {
+              const pngBlob = await new Promise((resolve) => m.textureCanvas.toBlob(resolve, "image/png"));
+              if (pngBlob) {
+                const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+                const imgBv = pushBytes(pngBytes, 0);
+                const imgIdx = images.length;
+                images.push({ bufferView: imgBv, mimeType: "image/png" });
+                const texIdx = textures.length;
+                textures.push({ source: imgIdx });
+                matIdx = materials.length;
+                materials.push({
+                  name: `mat_${matIdx}`,
+                  pbrMetallicRoughness: {
+                    baseColorTexture: { index: texIdx },
+                    metallicFactor: 0.1,
+                    roughnessFactor: 0.7
+                  }
+                });
+                texCanvasToMatIdx.set(m.textureCanvas, matIdx);
+              }
+            } catch {}
+          }
+          if (matIdx !== undefined) prim.material = matIdx;
+        }
+
         const meshIdx = gltfMeshes.length;
         gltfMeshes.push({ name: `mesh_${idx}`, primitives: [prim] });
         nodes.push({ name: `node_${idx}`, mesh: meshIdx });
-      });
+      }
 
       if (gltfMeshes.length === 0) return null;
 
@@ -549,6 +707,9 @@
         bufferViews,
         buffers: [{ byteLength: byteOffset }]
       };
+      if (images.length) jsonObj.images = images;
+      if (textures.length) jsonObj.textures = textures;
+      if (materials.length) jsonObj.materials = materials;
 
       const jsonRaw = new TextEncoder().encode(JSON.stringify(jsonObj));
       const jsonPad = (4 - (jsonRaw.length % 4)) % 4;
@@ -558,18 +719,18 @@
       const out = new ArrayBuffer(totalLen);
       const dv = new DataView(out);
       const u8 = new Uint8Array(out);
-      dv.setUint32(0, 0x46546C67, true); // glTF
-      dv.setUint32(4, 2, true);          // version 2
+      dv.setUint32(0, 0x46546C67, true);
+      dv.setUint32(4, 2, true);
       dv.setUint32(8, totalLen, true);
 
       dv.setUint32(12, jsonChunkLen, true);
-      dv.setUint32(16, 0x4E4F534A, true); // JSON
+      dv.setUint32(16, 0x4E4F534A, true);
       u8.set(jsonRaw, 20);
       for (let i = 0; i < jsonPad; i++) u8[20 + jsonRaw.length + i] = 0x20;
 
       const binHeaderOff = 20 + jsonChunkLen;
       dv.setUint32(binHeaderOff, byteOffset, true);
-      dv.setUint32(binHeaderOff + 4, 0x004E4942, true); // BIN
+      dv.setUint32(binHeaderOff + 4, 0x004E4942, true);
       let writePos = binHeaderOff + 8;
       for (const ch of binChunks) {
         u8.set(ch, writePos);
@@ -578,9 +739,9 @@
       return out;
     }
 
-    window.addEventListener("__stylepeek_export_webgl_glb", () => {
+    window.addEventListener("__stylepeek_export_webgl_glb", async () => {
       try {
-        const glbBuf = packMeshesToGlb(capturedMeshes);
+        const glbBuf = await packMeshesToGlb(capturedMeshes);
         if (!glbBuf) return;
         const base64Body = arrayBufferToBase64(glbBuf);
         const titleSlug = (document.title || "webgl_scene").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32) || "webgl_scene";
