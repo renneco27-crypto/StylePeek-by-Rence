@@ -361,12 +361,25 @@
     el.style.setProperty("overflow-wrap", "break-word", "important");
     el.style.setProperty("word-break", "break-word", "important");
 
+    const curW = Math.max(8, snap.width * scaleX);
+    const curH = Math.max(8, snap.height * scaleY);
+    const isTallVerticalText = snap.hasOwnText && !isUniform && (curH > curW * 1.5) && (scaleY > scaleX * 1.25);
+
     if (snap.hasOwnText && snap.fontSize > 0) {
-      let fs = Math.max(6, snap.fontSize * ratio);
+      if (isTallVerticalText) {
+        // Tall vertical rectangle -> orient text vertically to fill the height naturally
+        el.style.setProperty("writing-mode", "vertical-rl", "important");
+        el.style.setProperty("text-orientation", "mixed", "important");
+      } else {
+        el.style.removeProperty("writing-mode");
+        el.style.removeProperty("text-orientation");
+      }
+      const baseScale = isTallVerticalText ? Math.min(scaleY, Math.max(scaleX * 1.6, 0.85)) : ratio;
+      let fs = Math.max(6, snap.fontSize * baseScale);
       el.style.setProperty("font-size", `${round2(fs)}px`, "important");
       el.style.setProperty("line-height", "1.15", "important");
       // Auto-fit pass: if text still overflows width or height, shrink font smoothly to fit inside box
-      for (let pass = 0; pass < 3; pass++) {
+      for (let pass = 0; pass < 4; pass++) {
         const ow = el.scrollWidth > el.clientWidth + 1 ? el.clientWidth / Math.max(1, el.scrollWidth) : 1;
         const oh = el.scrollHeight > el.clientHeight + 1 ? el.clientHeight / Math.max(1, el.scrollHeight) : 1;
         const fit = Math.min(ow, oh);
@@ -376,18 +389,29 @@
       }
     }
 
+    const maxInnerW = Math.max(4, el.clientWidth || (snap.width * scaleX));
+    const maxInnerH = Math.max(4, el.clientHeight || (snap.height * scaleY));
+
     for (const item of snap.items) {
       if (item.isMedia) {
-        if (item.width > 0) {
-          item.node.style.setProperty("width", `${round2(Math.max(4, item.width * scaleX))}px`, "important");
+        // Keep exact original proportion to the div and NEVER exceed the div's bounds
+        if (item.width > 0 && item.height > 0) {
+          let targetW = Math.max(4, item.width * ratio);
+          let targetH = Math.max(4, item.height * ratio);
+          if (targetW > maxInnerW || targetH > maxInnerH) {
+            const clamp = Math.min(maxInnerW / targetW, maxInnerH / targetH);
+            targetW = Math.max(4, targetW * clamp);
+            targetH = Math.max(4, targetH * clamp);
+          }
+          item.node.style.setProperty("width", `${round2(targetW)}px`, "important");
+          item.node.style.setProperty("height", `${round2(targetH)}px`, "important");
           item.node.style.setProperty("max-width", "100%", "important");
-        }
-        if (item.height > 0) {
-          const hScale = isUniform ? scaleX : scaleY;
-          item.node.style.setProperty("height", `${round2(Math.max(4, item.height * hScale))}px`, "important");
+          item.node.style.setProperty("max-height", "100%", "important");
+          item.node.style.setProperty("object-fit", "contain", "important");
         }
       } else if (item.fontSize > 0) {
         item.node.style.setProperty("max-width", "100%", "important");
+        item.node.style.setProperty("max-height", "100%", "important");
         item.node.style.setProperty("white-space", "normal", "important");
         item.node.style.setProperty("overflow-wrap", "break-word", "important");
         item.node.style.setProperty("font-size", `${round2(Math.max(6, item.fontSize * ratio))}px`, "important");

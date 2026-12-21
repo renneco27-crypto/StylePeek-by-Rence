@@ -151,8 +151,20 @@
     const rx = Math.round(x * 10) / 10;
     const ry = Math.round(y * 10) / 10;
     el._spTranslate = { x: rx, y: ry };
+    const useResp = Boolean(state.useResponsiveUnits || state.isDevToolsExternal || window.innerWidth <= 768);
     if (rx !== 0 || ry !== 0) {
-      el.style.setProperty("translate", `${rx}px ${ry}px`, "important");
+      if (useResp) {
+        const vw = Math.max(1, window.innerWidth || 390);
+        const vh = Math.max(1, window.innerHeight || 844);
+        const vx = ((rx / vw) * 100).toFixed(2);
+        const vy = ((ry / vh) * 100).toFixed(2);
+        el.dataset.spVx = vx;
+        el.dataset.spVy = vy;
+        el.style.setProperty("translate", `${vx}vw ${vy}dvh`, "important");
+      } else {
+        el.style.setProperty("translate", `${rx}px ${ry}px`, "important");
+      }
+      el.setAttribute("data-sp-responsive-edited", "true");
     } else {
       el.style.removeProperty("translate");
     }
@@ -415,7 +427,7 @@
       if (!state.activeToolMode || state.activeToolMode === "off") return;
       if (e.button !== 0) return;
 
-      if (state.activeToolMode === "delete") return;
+      if (state.activeToolMode === "delete" || state.activeToolMode === "resize") return;
 
       const pick = visbugPickElement(e.clientX, e.clientY) || e.target;
       if (isPageRootOrFullWrapper(pick)) return;

@@ -148,14 +148,20 @@
       el.closest("#sp-root") ||
       el.closest("#sp-panel") ||
       el.closest("#sp-toast") ||
+      el.closest("#sp-palette-modal") ||
       el.closest("#sp-scroll-pinpoint") ||
       el.closest("#sp-record-btn") ||
       el.closest("#sp-3d-toast") ||
+      el.closest("#sp-runtime-toast") ||
+      el.closest("#sp-ai-prompt-modal") ||
+      el.closest("#sp-svg-snap-box") ||
+      el.closest("#sp-responsive-stamp-layer") ||
+      el.closest("[data-sp-ui='true']") ||
       el.closest("#__figma_h2d_chrome_extension_toolbar__")
     )) return true;
     const rootNode = el.getRootNode ? el.getRootNode() : null;
     if (rootNode && rootNode.host && rootNode.host.id === "__figma_h2d_chrome_extension_toolbar__") return true;
-    if (el.id && (el.id.startsWith("visbug-") || el.id.startsWith("__figma_") || el.id === "sp-root" || el.id === "sp-panel" || el.id.startsWith("sp-hover-") || el.id.startsWith("sp-select-"))) return true;
+    if (el.id && (el.id.startsWith("visbug-") || el.id.startsWith("__figma_") || el.id.startsWith("sp-"))) return true;
     return false;
   }
 
@@ -440,15 +446,23 @@
       }
     }
 
-    if (childSvgs.length > 0) {
-      childSvgs.forEach(svg => {
-        svg.style.setProperty("width", w + "px", "important");
-        svg.style.setProperty("height", h + "px", "important");
-        svg.style.setProperty("min-width", w + "px", "important");
-        svg.style.setProperty("min-height", h + "px", "important");
-        svg.setAttribute("width", w);
-        svg.setAttribute("height", h);
-      });
+    if (tagLower === "img") {
+      el.style.setProperty("object-fit", "contain", "important");
+    }
+
+    // Only auto-stretch a child SVG if this element is a pure single-SVG icon wrapper
+    const isSingleSvgWrapper = childSvgs.length === 1 &&
+      el.children.length === 1 &&
+      el.firstElementChild === childSvgs[0] &&
+      !(el.textContent && el.textContent.trim());
+    if (isSingleSvgWrapper) {
+      const svg = childSvgs[0];
+      svg.style.setProperty("width", w + "px", "important");
+      svg.style.setProperty("height", h + "px", "important");
+      svg.style.setProperty("min-width", w + "px", "important");
+      svg.style.setProperty("min-height", h + "px", "important");
+      svg.setAttribute("width", w);
+      svg.setAttribute("height", h);
     }
 
     // If font-based icon glyph

@@ -437,10 +437,9 @@
     <div id="statusPill" class="state-indicator">Ready</div>
   </div>
 
-  <!-- 4 Clean Modes (Tactile Control) -->
+  <!-- 3 Clean Modes (Tactile Control) -->
   <div class="segmented-control">
     <button class="segment-tab active" data-tab="edit">Edit</button>
-    <button class="segment-tab" data-tab="capture">Capture</button>
     <button class="segment-tab" data-tab="palette">Palette</button>
     <button class="segment-tab" data-tab="export">Export</button>
   </div>
@@ -454,37 +453,7 @@
     </button>
   </div>
 
-  <!-- TAB 2: CAPTURE (Components & Code) -->
-  <div id="view-capture" class="view-panel">
-    <!-- One Obvious Primary CTA -->
-    <button id="btnCaptureElement" class="btn-primary">
-      <svg class="ico" viewBox="0 0 24 24"><path d="M4 4l7.07 17 2.51-7.39L21 11.07z"/><path d="M14 14l6 6"/></svg>
-      Select Element to Copy
-    </button>
-
-    <div class="secondary-actions">
-      <!-- Open Component Preview commented out
-      <button id="btnOpenPreview" class="action-link">
-        <span>Open Component Preview</span>
-        <span class="arrow">&rarr;</span>
-      </button>
-      -->
-      <button id="btnCopyLastCode" class="action-link">
-        <span>Copy Last Code to Clipboard</span>
-        <span class="arrow">&rarr;</span>
-      </button>
-      <button id="btnToggleFigmaBar" class="action-link">
-        <span>Toggle Floating Capture Bar</span>
-        <span class="arrow">&rarr;</span>
-      </button>
-      <button id="btnCapturePalette" class="action-link">
-        <span>Website Color Palette</span>
-        <span class="arrow">&rarr;</span>
-      </button>
-    </div>
-  </div>
-
-  <!-- TAB 3: PALETTE (Website Color Picker & Tokens) -->
+  <!-- TAB 2: PALETTE (Website Color Picker & Tokens) -->
   <div id="view-palette" class="view-panel">
     <!-- Primary CTA: Eyedropper / Pick Color from page -->
     <button id="btnPopupEyedropper" class="btn-primary">
@@ -575,12 +544,8 @@
     <details>
       <summary><span>More Export Tools</span></summary>
       <div class="secondary-actions" style="margin-top:8px;">
-        <button id="btnImportPptxToHtml" class="action-link">
-          <span>PPTX to Enhanced .HTML</span>
-          <span class="arrow">&rarr;</span>
-        </button>
-        <button id="btnSendLivePptx" class="action-link">
-          <span>Open Live in PowerPoint Studio</span>
+        <button id="btnOpenFigmaFreeForm" class="action-link" title="Copies & downloads independent free-form layers for Figma (Ctrl+V in Figma — zero Auto-Layout snapping)">
+          <span>Open Live in Figma (No Auto-Layout)</span>
           <span class="arrow">&rarr;</span>
         </button>
         <button id="btnExportZip" class="action-link">
@@ -598,6 +563,33 @@
       </div>
     </details>
 
+    <!-- Progressive Disclosure: Designer & Dev Toolkit (Merged 1-Click Spec + Micro-Tools) -->
+    <details>
+      <summary><span>Designer &amp; Dev Toolkit</span></summary>
+      <div class="secondary-actions" style="margin-top:8px;">
+        <button id="btnExportFullSpecMd" class="action-link" title="Exports ONE combined .md with React+Tailwind JSX, CSS/GSAP Animations, and Designer Craft Audit">
+          <span>Export Full Page Spec (.md)</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+        <button id="btnToggleAnimPause" class="action-link" title="Pause or resume all CSS, WAAPI & GSAP animations on the page">
+          <span>Pause / Resume Animations</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+        <button id="btnOptimizeSvg" class="action-link" title="Auto-snap picker: hover & click any SVG (even behind text) to optimize & download">
+          <span>Optimize SVG Icon</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+        <button id="btnDownloadLottie" class="action-link" title="Detect & download Lottie (.json/.lottie) or Rive (.riv) animations">
+          <span>Download Lottie / Rive</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+        <div style="padding-top:6px;border-top:1px solid var(--color-rule,#DCD9CE);">
+          <label for="geminiApiKeyInput" style="display:block;font-size:10.5px;font-weight:700;color:var(--color-ink-2,#78716C);margin-bottom:4px;">Gemini API Key (Right-Click Image &rarr; Prompt)</label>
+          <input id="geminiApiKeyInput" type="password" placeholder="AIza..." style="width:100%;padding:6px 8px;border:1px solid var(--color-rule,#DCD9CE);border-radius:6px;font-size:11px;background:#FAF9F6;color:#1C1C1E;">
+        </div>
+      </div>
+    </details>
+
     <!-- Progressive Disclosure for Advanced Export Options (Law 6 & Part 2 Rule 3) -->
     <details>
       <summary><span>Options</span></summary>
@@ -609,6 +601,12 @@
         <label><input type="checkbox" id="keepScriptsToggle" checked> Keep Site Scripts (Round-Trip)</label>
       </div>
     </details>
+  </div>
+
+  <!-- Local file:// Access Notice (auto-hidden unless needed) -->
+  <div id="fileAccessBanner" style="display:none;margin-top:10px;padding:8px 10px;border-radius:8px;background:#FEF3C7;border:1px solid #F59E0B;color:#78350F;font-size:11px;line-height:1.4;">
+    <strong>Local file:// blocked by browser.</strong> Enable <em>Allow access to file URLs</em> for StylePeek, then refresh this tab.
+    <button id="btnOpenFileAccess" type="button" style="display:block;width:100%;margin-top:6px;padding:6px 8px;border:none;border-radius:6px;background:#B45309;color:#FFF;font-size:11px;font-weight:700;cursor:pointer;">Open Extension Settings &rarr;</button>
   </div>
 
   <!-- Minimal status output (Law 2: Earned copy only) -->

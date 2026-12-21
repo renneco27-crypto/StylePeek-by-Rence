@@ -827,3 +827,88 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   return false;
 });
+
+/* ──────────────────────────────────────────────────────────
+   StylePeek Right-Click "Image -> AI Prompt" (Gemini API)
+   ────────────────────────────────────────────────────────── */
+function ensureImagePromptContextMenu() {
+  try {
+    chrome.contextMenus.removeAll(() => {
+      chrome.contextMenus.create({
+        id: "sp-image-to-prompt",
+        title: "StylePeek: Image -> AI Prompt (Gemini)",
+        contexts: ["image"]
+      });
+    });
+  } catch {}
+}
+
+chrome.runtime.onInstalled.addListener(ensureImagePromptContextMenu);
+chrome.runtime.onStartup?.addListener(ensureImagePromptContextMenu);
+
+chrome.contextMenus?.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === "sp-image-to-prompt" && tab?.id && info.srcUrl) {
+    chrome.tabs.sendMessage(tab.id, {
+      action: "triggerImageToPrompt",
+      imageUrl: info.srcUrl
+    }).catch(() => {});
+  }
+});
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.action !== "geminiImageToPrompt") return false;
+  (async () => {
+    const apiKey = (msg.apiKey || "").trim();
+    const imageUrl = (msg.imageUrl || "").trim();
+    if (!apiKey) throw new Error("Missing Gemini API key.");
+    if (!imageUrl) throw new Error("Missing image URL.");
+
+    let base64 = "";
+    let mimeType = "image/png";
+    if (imageUrl.startsWith("data:")) {
+      const m = imageUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (!m) throw new Error("Unsupported data URL format.");
+      mimeType = m[1];
+      base64 = m[2];
+    } else {
+      const imgRes = await fetch(imageUrl);
+      if (!imgRes.ok) throw new Error(`Failed to fetch image (${imgRes.status})`);
+      mimeType = (imgRes.headers.get("content-type") || "image/png").split(";")[0];
+      const buf = new Uint8Array(await imgRes.arrayBuffer());
+      base64 = encodeBytesToBase64(buf);
+    }
+
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const body = {
+      contents: [{
+        parts: [
+          {
+            text: "Write a single, high-craft visual generation prompt (for Midjourney / Flux / Imagen) describing this image's subject, composition, lighting, lens/camera, color palette, typography/UI style (if UI), and art direction. Return ONLY the prompt text with no preamble."
+          },
+          {
+            inline_data: {
+              mime_type: mimeType,
+              data: base64
+            }
+          }
+        ]
+      }]
+    };
+
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(json?.error?.message || `Gemini API error (${res.status})`);
+    }
+    const prompt = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    if (!prompt) throw new Error("Gemini returned an empty response.");
+    return { ok: true, prompt };
+  })()
+    .then((data) => sendResponse(data))
+    .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+  return true;
+});

@@ -349,6 +349,7 @@
     window.__spScrollPinpointInit = true;
 
     const onScrollbarDown = (e) => {
+      if (!SP.state || !SP.state.isEnabled) return;
       if (e.button !== undefined && e.button !== 0) return;
       if (hudEl && (e.target === hudEl || hudEl.contains(e.target))) return;
 

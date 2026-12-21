@@ -1076,6 +1076,25 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   await syncToolStates();
 
+  // Detect local file:// pages where browser blocks extensions unless "Allow access to file URLs" is ON
+  try {
+    const [activeTab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    if (activeTab?.url?.startsWith("file://") && chrome.extension?.isAllowedFileSchemeAccess) {
+      chrome.extension.isAllowedFileSchemeAccess((allowed) => {
+        if (!allowed) {
+          const banner = document.getElementById("fileAccessBanner");
+          if (banner) banner.style.display = "block";
+          setStatus("Enable 'Allow access to file URLs'", "err");
+        }
+      });
+    }
+    document.getElementById("btnOpenFileAccess")?.addEventListener("click", () => {
+      const isEdge = /Edg\//.test(navigator.userAgent);
+      const base = isEdge ? "edge://extensions/?id=" : "chrome://extensions/?id=";
+      chrome.tabs.create({ url: base + chrome.runtime.id });
+    });
+  } catch {}
+
   // Mode 1: Edit Page & Layers
   btnLaunchStudio?.addEventListener("click", async () => {
     try {
@@ -1630,17 +1649,137 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab) throw new Error("No active tab");
-      setStatus("Building Android project...");
-      const appName = toFolderName(tab.url);
-      const { zip: webZip } = await buildWebsiteZipFromTab(tab, { autoScroll: false, treeCrawl: false, scrapeLinks: true });
-      const { outZip, cleanAppName } = await generateOfflineAndroidAppZip(webZip, appName);
-      const blob = await outZip.generateAsync({ type: "blob" });
-      await downloadBlobOrDataUrl(blob, `${cleanAppName}-Offline-Android-App.zip`);
-      setStatus(`Saved ${cleanAppName}-Android.zip`, "ok");
+      const studioUrl = chrome.runtime.getURL("android-studio.html") +
+        `?url=${encodeURIComponent(tab.url || "")}` +
+        `&title=${encodeURIComponent(tab.title || "")}` +
+        `&favicon=${encodeURIComponent(tab.favIconUrl || "")}` +
+        `&tabId=${encodeURIComponent(String(tab.id || ""))}`;
+      await chrome.tabs.create({ url: studioUrl });
+      setStatus("Opened Local Android App Studio", "ok");
     } catch (e) {
-      setStatus(`Android error: ${e.message || e}`, "err");
+      setStatus(`Android Studio error: ${e.message || e}`, "err");
     } finally {
       btnBuildAndroid.disabled = false;
     }
   });
+
+  /* ── Designer & Dev Toolkit (React/Tailwind, GSAP .md, Craft Audit, Assets, Gemini Key) ── */
+  const geminiKeyInput = document.getElementById("geminiApiKeyInput");
+  if (geminiKeyInput && chrome?.storage?.local) {
+    chrome.storage.local.get(["sp_gemini_api_key"], (res) => {
+      if (res?.sp_gemini_api_key) geminiKeyInput.value = res.sp_gemini_api_key;
+    });
+    geminiKeyInput.addEventListener("change", () => {
+      chrome.storage.local.set({ sp_gemini_api_key: geminiKeyInput.value.trim() });
+      setStatus("Saved Gemini API key", "ok");
+    });
+  }
+
+  async function runPageToolkitFn(fnName, okMsg, closePopup = false) {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error("No active tab");
+      const [{ result } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: (name) => {
+          if (typeof window[name] === "function") return { ok: true, value: window[name]() };
+          return { ok: false };
+        },
+        args: [fnName]
+      });
+      if (!result || !result.ok) {
+        setStatus("Refresh this page once after reloading StylePeek", "err");
+        return null;
+      }
+      setStatus(okMsg, "ok");
+      if (closePopup) window.close();
+      return result.value;
+    } catch (e) {
+      setStatus(`Toolkit error: ${e.message || e}`, "err");
+      return null;
+    }
+  }
+
+  async function downloadFullSpecMarkdown() {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error("No active tab");
+      const [{ result } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          const sp = window.StylePeek;
+          if (!sp) return { ok: false };
+          const parts = [
+            `# Full Page Spec (React + Animations + Craft Audit)`,
+            `> Exported from \`${location.href}\` on ${new Date().toISOString().slice(0, 10)}`,
+            ""
+          ];
+          if (sp.reactExtractor) {
+            const { md, jsx } = sp.reactExtractor.extractComponentMarkdown();
+            try { navigator.clipboard.writeText(jsx); } catch {}
+            parts.push("---\n", md, "");
+          }
+          if (sp.animInspector) {
+            parts.push("---\n", sp.animInspector.buildAnimationsMarkdown(), "");
+          }
+          if (sp.craftAudit) {
+            parts.push("---\n", sp.craftAudit.runCraftAudit().md, "");
+          }
+          return { ok: true, md: parts.join("\n") };
+        }
+      });
+      if (!result || !result.ok || !result.md) {
+        setStatus("Refresh this page once after reloading StylePeek", "err");
+        return;
+      }
+      const slug = toFolderName(tab.url || "page");
+      const blob = new Blob([result.md], { type: "text/markdown;charset=utf-8" });
+      await downloadBlobOrDataUrl(blob, `${slug}-FULL-SPEC.md`);
+      setStatus(`Downloaded ${slug}-FULL-SPEC.md`, "ok");
+    } catch (e) {
+      setStatus(`Export error: ${e.message || e}`, "err");
+    }
+  }
+
+  document.getElementById("btnExportFullSpecMd")?.addEventListener("click", downloadFullSpecMarkdown);
+
+  // Open Live in Figma (Free-Form, Zero Auto-Layout — every element is an independent movable layer)
+  document.getElementById("btnOpenFigmaFreeForm")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error("No active tab");
+      setStatus("Flattening free-form Figma layers...");
+      const [{ result } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          if (typeof window.spBuildFreeFormFigmaSvg !== "function") return { ok: false };
+          return { ok: true, ...window.spBuildFreeFormFigmaSvg() };
+        }
+      });
+      if (!result || !result.ok || !result.svg) {
+        setStatus("Refresh this page once after reloading StylePeek", "err");
+        return;
+      }
+      // Copy directly to clipboard (paste straight into Figma with Ctrl+V!) + download .svg backup
+      try { await navigator.clipboard.writeText(result.svg); } catch {}
+      const slug = toFolderName(tab.url || "page");
+      const blob = new Blob([result.svg], { type: "image/svg+xml;charset=utf-8" });
+      await downloadBlobOrDataUrl(blob, `${slug}-figma-freeform.svg`);
+      setStatus(`Copied ${result.layerCount} free-form layers! Paste (Ctrl+V) in Figma`, "ok");
+    } catch (e) {
+      setStatus(`Figma export error: ${e.message || e}`, "err");
+    }
+  });
+  document.getElementById("btnToggleAnimPause")?.addEventListener("click", () =>
+    runPageToolkitFn("spTogglePauseAnimations", "Toggled animation playback")
+  );
+  document.getElementById("btnOptimizeSvg")?.addEventListener("click", () =>
+    runPageToolkitFn("spStartSvgSnapPicker", "Hover & click any SVG on page", true)
+  );
+  document.getElementById("btnConvertWebp")?.addEventListener("click", () =>
+    runPageToolkitFn("spConvertImageToWebP", "Saved converted-image.webp")
+  );
+  document.getElementById("btnDownloadLottie")?.addEventListener("click", () =>
+    runPageToolkitFn("spDownloadLottieRive", "Checked Lottie / Rive assets")
+  );
 });

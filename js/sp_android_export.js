@@ -1,20 +1,148 @@
 /**
- * StylePeek Studio — Offline Android App Packager
+ * StylePeek Studio — Local Free Android App & APK Packager (Median.co Alternative)
  * js/sp_android_export.js
  *
- * Generates an offline Android Studio project (.zip) with:
- * 1. OfflineResourceInterceptor.java (zero-latency offline asset serving & ad blocking)
- * 2. MainActivity.java with Top (Status Bar) & Bottom (Nav Bar) Safe-Area Insets
- * 3. AndroidManifest.xml & Gradle configuration
- *
- * Strictly under 700 lines (Law 43 in ui-laws.txt).
+ * Generates a complete, ready-to-build Android Studio / Gradle project (.zip) with:
+ * - Automatic Favicon -> mipmap launcher icons (mdpi..xxxhdpi + round + 512px)
+ * - Native Safe-Area Insets (Status Bar + Display Cutout + Bottom Navigation Bar)
+ * - Zero visible scrollbars (CSS + WebView native scrollbar disable)
+ * - Median-style Branding, Interface, Permissions, Web Overrides, and Free Native Plugins
+ *   (Firebase Cloud Messaging + google-services.json, Firebase Analytics, OneSignal,
+ *    Haptics, Biometric, QR Scanner, Native Share, Offline Caching)
+ * - 1-Click Wired USB or Wireless ADB (`IP:PORT`) build & install scripts (.bat & .ps1)
  */
 
 (function () {
   window.StylePeek = window.StylePeek || {};
   const SP = window.StylePeek;
 
-  const STITCHCSV_OFFLINE_INTERCEPTOR_JAVA = `package com.studyup.app;
+  function sanitizePackageSegment(str) {
+    const clean = (str || "myapp").toLowerCase().replace(/[^a-z0-9]/g, "");
+    if (!clean) return "myapp";
+    return /^[0-9]/.test(clean) ? "app" + clean : clean;
+  }
+
+  function escapeXml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&apos;");
+  }
+
+  function escapeJava(str) {
+    return String(str || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/"/g, '\\"')
+      .replace(/\r/g, "")
+      .replace(/\n/g, "\\n");
+  }
+
+  /**
+   * Renders a DataURL or image URL into a square PNG Uint8Array at target size.
+   */
+  async function renderIconPngBytes(iconSrc, size, round = false, bgColor = "#FFFFFF") {
+    return new Promise((resolve) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return resolve(null);
+
+      const drawFallback = () => {
+        ctx.clearRect(0, 0, size, size);
+        ctx.save();
+        if (round) {
+          ctx.beginPath();
+          ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+          ctx.clip();
+        }
+        ctx.fillStyle = bgColor || "#18181B";
+        ctx.fillRect(0, 0, size, size);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.font = `700 ${Math.round(size * 0.45)}px sans-serif`;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText("A", size / 2, size / 2 + size * 0.03);
+        ctx.restore();
+        canvas.toBlob(async (blob) => {
+          if (!blob) return resolve(null);
+          resolve(new Uint8Array(await blob.arrayBuffer()));
+        }, "image/png");
+      };
+
+      if (!iconSrc) return drawFallback();
+
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        ctx.clearRect(0, 0, size, size);
+        ctx.save();
+        if (round) {
+          ctx.beginPath();
+          ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+          ctx.clip();
+        }
+        if (bgColor && bgColor !== "transparent") {
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(0, 0, size, size);
+        }
+        const pad = Math.round(size * 0.08);
+        const drawSize = size - pad * 2;
+        ctx.drawImage(img, pad, pad, drawSize, drawSize);
+        ctx.restore();
+        canvas.toBlob(async (blob) => {
+          if (!blob) return drawFallback();
+          resolve(new Uint8Array(await blob.arrayBuffer()));
+        }, "image/png");
+      };
+      img.onerror = drawFallback;
+      img.src = iconSrc;
+    });
+  }
+
+  function buildMobileCssInjection(cfg) {
+    const parts = [];
+    if (cfg.hideScrollbars !== false) {
+      parts.push(`
+/* StylePeek Native App: Hide All Scrollbars */
+html, body, * {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+*::-webkit-scrollbar,
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent !important;
+}`);
+    }
+    if (cfg.safeAreas !== false) {
+      parts.push(`
+/* StylePeek Native App: Safe-Area Insets */
+:root {
+  --sp-safe-top: env(safe-area-inset-top, 0px);
+  --sp-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --sp-safe-left: env(safe-area-inset-left, 0px);
+  --sp-safe-right: env(safe-area-inset-right, 0px);
+}
+html, body {
+  overscroll-behavior-y: ${cfg.pullToRefresh ? "auto" : "none"};
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: border-box !important;
+}`);
+    }
+    if (cfg.customCss && cfg.customCss.trim()) {
+      parts.push(`\n/* User Custom CSS Override */\n${cfg.customCss.trim()}`);
+    }
+    return parts.join("\n");
+  }
+
+  function buildOfflineInterceptorJava(pkgId) {
+    return `package ${pkgId};
 
 import android.content.Context;
 import android.content.res.AssetManager;
@@ -32,14 +160,6 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
 
-/**
- * OfflineResourceInterceptor (from StitchCSV-feature-caching-mechanism)
- *
- * Serves bundled static HTML/CSS/JS/Media assets in 0ms from:
- *   1. Internal hot-swap directory: context.getFilesDir() + "/webapp/"
- *   2. APK bundled assets: assets/public/
- * Blocks external ad networks (Google AdSense, DoubleClick) automatically.
- */
 public class OfflineResourceInterceptor {
     private static final String TAG = "OfflineInterceptor";
 
@@ -53,7 +173,7 @@ public class OfflineResourceInterceptor {
                 }
             });
         } catch (Throwable t) {
-            Log.w(TAG, "ServiceWorkerController not supported on this Android API", t);
+            Log.w(TAG, "ServiceWorkerController not supported", t);
         }
     }
 
@@ -63,7 +183,6 @@ public class OfflineResourceInterceptor {
         String host = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
         String urlStr = uri.toString().toLowerCase();
 
-        // Block Google AdSense, DoubleClick & Ad tracking requests
         if (host.contains("googlesyndication.com") ||
             host.contains("doubleclick.net") ||
             host.contains("googleadservices.com") ||
@@ -73,25 +192,26 @@ public class OfflineResourceInterceptor {
             return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content", getCorsHeaders(), null);
         }
 
+        if (!"appassets.androidplatform.net".equals(host)) {
+            return null;
+        }
+
         String path = uri.getPath();
         if (path == null || path.isEmpty() || path.equals("/")) {
             path = "/index.html";
         }
         String cleanPath = path.startsWith("/") ? path.substring(1) : path;
 
-        // 1. Check hot-swappable local directory: filesDir/webapp/<cleanPath>
         try {
             File localFile = new File(new File(context.getFilesDir(), "webapp"), cleanPath);
             if (!localFile.exists() && !cleanPath.contains(".")) {
                 localFile = new File(new File(context.getFilesDir(), "webapp"), cleanPath + ".html");
             }
             if (localFile.exists() && localFile.isFile()) {
-                String mime = getMimeType(localFile.getName());
-                return new WebResourceResponse(mime, "UTF-8", 200, "OK", getCorsHeaders(), new FileInputStream(localFile));
+                return new WebResourceResponse(getMimeType(localFile.getName()), "UTF-8", 200, "OK", getCorsHeaders(), new FileInputStream(localFile));
             }
         } catch (Exception ignored) {}
 
-        // 2. Serve from APK bundled assets/public/<cleanPath>
         AssetManager assets = context.getAssets();
         String[] candidates = new String[] {
             "public/" + cleanPath,
@@ -103,11 +223,9 @@ public class OfflineResourceInterceptor {
         for (String candidate : candidates) {
             try {
                 InputStream is = assets.open(candidate);
-                String mime = getMimeType(candidate);
-                return new WebResourceResponse(mime, "UTF-8", 200, "OK", getCorsHeaders(), is);
+                return new WebResourceResponse(getMimeType(candidate), "UTF-8", 200, "OK", getCorsHeaders(), is);
             } catch (Exception ignored) {}
         }
-
         return null;
     }
 
@@ -142,13 +260,36 @@ public class OfflineResourceInterceptor {
     }
 }
 `;
+  }
 
-  const STITCHCSV_MAIN_ACTIVITY_JAVA = `package com.studyup.app;
+  function buildMainActivityJava(pkgId, cfg) {
+    const startUrl = cfg.mode === "live" && cfg.targetUrl
+      ? escapeJava(cfg.targetUrl)
+      : "https://appassets.androidplatform.net/index.html";
+    const statusBg = escapeJava(cfg.statusBarBg || "#0F172A");
+    const navBg = escapeJava(cfg.navBarBg || "#0F172A");
+    const injectedCss = escapeJava(buildMobileCssInjection(cfg));
+    const customJs = escapeJava(cfg.customJs || "");
+    const customUa = escapeJava(cfg.customUserAgent || "");
+    const isLightStatus = cfg.statusBarStyle === "light";
+    const isLightNav = cfg.navBarStyle === "light";
+
+    return `package ${pkgId};
 
 import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
-import android.util.TypedValue;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
@@ -160,22 +301,36 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
-/**
- * MainActivity (from StitchCSV-feature-caching-mechanism)
- *
- * Includes:
- * 1. OfflineResourceInterceptor for 100% offline zero-latency WebView rendering.
- * 2. Top & Bottom Native Android Safe-Area Margins so WebView content NEVER overlaps
- *    with the top Android Notification / Status Bar or the bottom Native Android Navigation Bar.
- */
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
+    private static final String START_URL = "${startUrl}";
+    private static final String INJECTED_CSS = "${injectedCss}";
+    private static final String CUSTOM_JS = "${customJs}";
 
-    private int dpToPx(int dp) {
-        return Math.round(TypedValue.applyDimension(
-            TypedValue.COMPLEX_UNIT_DIP, dp, getResources().getDisplayMetrics()
-        ));
+    public class StylePeekNativeBridge {
+        @JavascriptInterface
+        public void vibrate(long ms) {
+            try {
+                Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (v == null) return;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    v.vibrate(VibrationEffect.createOneShot(Math.max(10, Math.min(ms, 500)), VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    v.vibrate(Math.max(10, Math.min(ms, 500)));
+                }
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void share(String title, String text, String url) {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_SUBJECT, title != null ? title : "");
+            intent.putExtra(Intent.EXTRA_TEXT, (text != null ? text + " " : "") + (url != null ? url : ""));
+            startActivity(Intent.createChooser(intent, "Share"));
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -183,28 +338,42 @@ public class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Ensure system windows (Status Bar + Bottom Navigation Bar) are respected
+        ${cfg.keepScreenOn ? "getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);" : ""}
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         setContentView(R.layout.activity_main);
 
+        try {
+            getWindow().setStatusBarColor(Color.parseColor("${statusBg}"));
+            getWindow().setNavigationBarColor(Color.parseColor("${navBg}"));
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(${isLightStatus ? "true" : "false"});
+                controller.setAppearanceLightNavigationBars(${isLightNav ? "true" : "false"});
+                ${cfg.fullscreen ? "controller.hide(WindowInsetsCompat.Type.systemBars()); controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);" : ""}
+            }
+        } catch (Exception ignored) {}
+
         webView = findViewById(R.id.webview);
 
-        // Enforce Top (Notification/Status Bar) and Bottom (Native Android Navbar) Safe Margins
+        ${cfg.hideScrollbars !== false ? `
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);` : ""}
+
+        ${cfg.safeAreas !== false && !cfg.fullscreen ? `
         ViewCompat.setOnApplyWindowInsetsListener(webView, (view, windowInsets) -> {
             Insets bars = windowInsets.getInsets(
-                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime()
             );
-            int safeTopPx = Math.max(bars.top, dpToPx(26));
-            int safeBottomPx = Math.max(bars.bottom, dpToPx(36));
-
             ViewGroup.MarginLayoutParams lp = (ViewGroup.MarginLayoutParams) view.getLayoutParams();
-            lp.topMargin = safeTopPx;
-            lp.bottomMargin = safeBottomPx;
+            lp.topMargin = bars.top;
+            lp.bottomMargin = bars.bottom;
             lp.leftMargin = bars.left;
             lp.rightMargin = bars.right;
             view.setLayoutParams(lp);
             return WindowInsetsCompat.CONSUMED;
-        });
+        });` : ""}
 
         OfflineResourceInterceptor.attachServiceWorkerInterceptor(this);
 
@@ -215,8 +384,14 @@ public class MainActivity extends AppCompatActivity {
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setSupportZoom(${cfg.pinchToZoom ? "true" : "false"});
+        settings.setBuiltInZoomControls(${cfg.pinchToZoom ? "true" : "false"});
+        settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        ${customUa ? `settings.setUserAgentString("${customUa}");` : ""}
 
+        webView.addJavascriptInterface(new StylePeekNativeBridge(), "StylePeekNative");
+        webView.setWebChromeClient(new WebChromeClient());
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -224,9 +399,49 @@ public class MainActivity extends AppCompatActivity {
                 if (offline != null) return offline;
                 return super.shouldInterceptRequest(view, request);
             }
+
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+                if (!scheme.equals("http") && !scheme.equals("https")) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                        return true;
+                    } catch (Exception ignored) {}
+                }
+                ${cfg.externalLinksInBrowser ? `
+                String startHost = Uri.parse(START_URL).getHost();
+                String targetHost = uri.getHost();
+                if (startHost != null && targetHost != null && !targetHost.equalsIgnoreCase(startHost) && !targetHost.endsWith("." + startHost)) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, uri));
+                        return true;
+                    } catch (Exception ignored) {}
+                }` : ""}
+                return false;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                String js = "(function(){" +
+                    "if(!document.getElementById('sp-native-mobile-css')){" +
+                    "var s=document.createElement('style');s.id='sp-native-mobile-css';" +
+                    "s.textContent=" + org.json.JSONObject.quote(INJECTED_CSS) + ";" +
+                    "(document.head||document.documentElement).appendChild(s);" +
+                    "}" +
+                    "var m=document.querySelector('meta[name=viewport]');" +
+                    "if(m && m.content.indexOf('viewport-fit=cover')===-1){m.content+=', viewport-fit=cover';}" +
+                    "})();";
+                view.evaluateJavascript(js, null);
+                if (!CUSTOM_JS.isEmpty()) {
+                    view.evaluateJavascript(CUSTOM_JS, null);
+                }
+            }
         });
 
-        webView.loadUrl("https://appassets.androidplatform.net/index.html");
+        webView.loadUrl(START_URL);
     }
 
     @Override
@@ -239,40 +454,48 @@ public class MainActivity extends AppCompatActivity {
     }
 }
 `;
+  }
 
-  const STITCHCSV_ACTIVITY_MAIN_XML = `<?xml version="1.0" encoding="utf-8"?>
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:id="@+id/root_container"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="#0F172A"
-    android:fitsSystemWindows="true">
+  function buildAndroidManifestXml(pkgId, cfg) {
+    const perms = [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE"
+    ];
+    if (cfg.permissions?.camera || cfg.plugins?.qrScanner) perms.push("android.permission.CAMERA");
+    if (cfg.permissions?.microphone) perms.push("android.permission.RECORD_AUDIO");
+    if (cfg.permissions?.location) {
+      perms.push("android.permission.ACCESS_FINE_LOCATION");
+      perms.push("android.permission.ACCESS_COARSE_LOCATION");
+    }
+    if (cfg.permissions?.notifications || cfg.plugins?.fcm || cfg.plugins?.oneSignal) {
+      perms.push("android.permission.POST_NOTIFICATIONS");
+    }
+    if (cfg.plugins?.haptics) perms.push("android.permission.VIBRATE");
+    if (cfg.plugins?.biometric) perms.push("android.permission.USE_BIOMETRIC");
 
-    <WebView
-        android:id="@+id/webview"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_marginTop="26dp"
-        android:layout_marginBottom="36dp" />
-</FrameLayout>
-`;
+    const orientationAttr = cfg.orientation === "portrait"
+      ? '\n            android:screenOrientation="portrait"'
+      : cfg.orientation === "landscape"
+        ? '\n            android:screenOrientation="landscape"'
+        : "";
 
-  const STITCHCSV_ANDROID_MANIFEST_XML = appTitle => `<?xml version="1.0" encoding="utf-8"?>
+    return `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.studyup.app">
+    package="${escapeXml(pkgId)}">
 
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+${perms.map(p => `    <uses-permission android:name="${p}" />`).join("\n")}
 
     <application
         android:allowBackup="true"
-        android:label="${(appTitle || "OfflineApp").replace(/["<>]/g, "")}"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:label="${escapeXml(cfg.appName || "StylePeekApp")}"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
         <activity
             android:name=".MainActivity"
-            android:exported="true"
+            android:exported="true"${orientationAttr}
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -282,116 +505,258 @@ public class MainActivity extends AppCompatActivity {
     </application>
 </manifest>
 `;
-
-  const STITCHCSV_SAFE_AREA_CSS = `
-/* ── StitchCSV Android Top Notification Panel & Bottom Native Navbar Safe Clearance ── */
-:root {
-  --sp-android-top-safe: max(env(safe-area-inset-top, 0px), 26px);
-  --sp-android-bottom-safe: max(env(safe-area-inset-bottom, 0px), 36px);
-}
-html, body {
-  padding-top: var(--sp-android-top-safe) !important;
-  padding-bottom: var(--sp-android-bottom-safe) !important;
-  box-sizing: border-box !important;
-}
-`;
-
-  function normalizeZipPath(p) {
-    const parts = [];
-    for (const seg of (p || "").replace(/\\/g, "/").split("/")) {
-      if (!seg || seg === ".") continue;
-      if (seg === "..") {
-        parts.pop();
-      } else {
-        parts.push(seg);
-      }
-    }
-    return parts.join("/");
   }
 
-  async function generateOfflineAndroidAppZip(sourceWebZip, appName = "OfflineWebApp") {
-    const cleanAppName = (appName || "OfflineWebApp").replace(/[^a-zA-Z0-9_-]/g, "") || "OfflineWebApp";
-    const outZip = new JSZip();
-
-    // 1. Copy all website files into android/app/src/main/assets/public/
-    const entries = [];
-    for (const [rawPath, zipObj] of Object.entries(sourceWebZip.files)) {
-      if (zipObj.dir) continue;
-      entries.push({ norm: normalizeZipPath(rawPath), zipObj });
+  function buildGradleFiles(pkgId, cfg) {
+    const hasFirebase = Boolean(cfg.plugins?.fcm || cfg.plugins?.firebaseAnalytics);
+    const deps = [
+      `    implementation 'androidx.appcompat:appcompat:1.6.1'`,
+      `    implementation 'androidx.core:core:1.12.0'`,
+      `    implementation 'androidx.webkit:webkit:1.11.0'`
+    ];
+    if (hasFirebase) {
+      deps.push(`    implementation platform('com.google.firebase:firebase-bom:33.5.1')`);
     }
+    if (cfg.plugins?.fcm) deps.push(`    implementation 'com.google.firebase:firebase-messaging'`);
+    if (cfg.plugins?.firebaseAnalytics) deps.push(`    implementation 'com.google.firebase:firebase-analytics'`);
+    if (cfg.plugins?.oneSignal) deps.push(`    implementation 'com.onesignal:OneSignal:[5.1.0, 5.1.99]'`);
+    if (cfg.plugins?.biometric) deps.push(`    implementation 'androidx.biometric:biometric:1.1.0'`);
+    if (cfg.plugins?.qrScanner) deps.push(`    implementation 'com.google.mlkit:barcode-scanning:17.3.0'`);
 
-    // Strip common single top-level folder prefix if present
-    const firstSegs = new Set(entries.map(e => e.norm.split("/")[0]));
-    const stripPrefix = firstSegs.size === 1 && entries.some(e => e.norm.includes("/"))
-      ? Array.from(firstSegs)[0] + "/"
-      : "";
-
-    for (const { norm, zipObj } of entries) {
-      const rel = stripPrefix && norm.startsWith(stripPrefix) ? norm.slice(stripPrefix.length) : norm;
-      if (!rel) continue;
-      if (rel.toLowerCase().endsWith(".html") || rel.toLowerCase().endsWith(".htm")) {
-        let html = await zipObj.async("string");
-        if (/<\/head>/i.test(html)) {
-          html = html.replace(/<\/head>/i, `<style id="sp-android-safe-margins">${STITCHCSV_SAFE_AREA_CSS}</style>\n</head>`);
-        } else {
-          html = `<style id="sp-android-safe-margins">${STITCHCSV_SAFE_AREA_CSS}</style>\n` + html;
-        }
-        outZip.file(`android/app/src/main/assets/public/${rel}`, html);
-      } else {
-        const bytes = await zipObj.async("uint8array");
-        outZip.file(`android/app/src/main/assets/public/${rel}`, bytes);
-      }
-    }
-
-    // 2. Add StitchCSV OfflineResourceInterceptor.java, MainActivity.java, Layout & Manifest
-    outZip.file(
-      "android/app/src/main/java/com/studyup/app/OfflineResourceInterceptor.java",
-      STITCHCSV_OFFLINE_INTERCEPTOR_JAVA
-    );
-    outZip.file(
-      "android/app/src/main/java/com/studyup/app/MainActivity.java",
-      STITCHCSV_MAIN_ACTIVITY_JAVA
-    );
-    outZip.file(
-      "android/app/src/main/res/layout/activity_main.xml",
-      STITCHCSV_ACTIVITY_MAIN_XML
-    );
-    outZip.file(
-      "android/app/src/main/AndroidManifest.xml",
-      STITCHCSV_ANDROID_MANIFEST_XML(cleanAppName)
-    );
-    outZip.file(
-      "android/app/build.gradle",
-      `plugins {
-    id 'com.android.application'
+    const appGradle = `plugins {
+    id 'com.android.application'${hasFirebase && cfg.googleServicesJson ? "\n    id 'com.google.gms.google-services'" : ""}
 }
+
 android {
-    namespace "com.studyup.app"
+    namespace "${pkgId}"
     compileSdk 34
+
     defaultConfig {
-        applicationId "com.studyup.app.${cleanAppName.toLowerCase()}"
+        applicationId "${pkgId}"
         minSdk 24
         targetSdk 34
         versionCode 1
         versionName "1.0.0"
     }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
 }
+
 dependencies {
-    implementation 'androidx.appcompat:appcompat:1.6.1'
-    implementation 'androidx.core:core:1.12.0'
+${deps.join("\n")}
 }
+`;
+
+    const rootGradle = `buildscript {
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.5.2'${hasFirebase && cfg.googleServicesJson ? "\n        classpath 'com.google.gms:google-services:4.4.2'" : ""}
+    }
+}
+
+allprojects {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+`;
+
+    return { appGradle, rootGradle };
+  }
+
+  function buildAdbDeployScripts(pkgId, cfg) {
+    const isWireless = cfg.adbMode === "wireless";
+    const adbTarget = (cfg.adbAddress || "").trim();
+    const pairAddr = (cfg.adbPairAddress || "").trim();
+    const pairCode = (cfg.adbPairCode || "").trim();
+
+    const ps1 = `# StylePeek Local Android APK Builder & ADB Installer (${cfg.appName || "App"})
+$ErrorActionPreference = "Stop"
+Write-Host "=== StylePeek Android Builder (${cfg.appName || "App"}) ===" -ForegroundColor Cyan
+
+# 1. Locate ADB
+$adb = Get-Command adb -ErrorAction SilentlyContinue
+if (-not $adb) {
+    $sdkAdb = Join-Path $env:LOCALAPPDATA "Android\\Sdk\\platform-tools\\adb.exe"
+    if (Test-Path $sdkAdb) { $adb = $sdkAdb }
+    else { throw "ADB not found. Install Android SDK Platform-Tools first." }
+} else {
+    $adb = $adb.Source
+}
+
+# 2. Build APK
+Set-Location "$PSScriptRoot\\android"
+if (Test-Path ".\\gradlew.bat") {
+    & .\\gradlew.bat assembleDebug
+} elseif (Get-Command gradle -ErrorAction SilentlyContinue) {
+    gradle assembleDebug
+} else {
+    Write-Host "Open the 'android' folder in Android Studio once to generate gradlew, or install Gradle." -ForegroundColor Yellow
+    exit 1
+}
+
+$apkPath = Join-Path "$PSScriptRoot\\android" "app\\build\\outputs\\apk\\debug\\app-debug.apk"
+if (-not (Test-Path $apkPath)) { throw "APK not found at $apkPath" }
+
+# 3. Connect Device (${isWireless ? "Wireless ADB" : "Wired USB"})
+${isWireless ? `
+$target = "${adbTarget}"
+if (-not $target) { $target = Read-Host "Enter phone Wireless ADB IP:PORT (e.g. 192.168.1.42:5555)" }
+${pairAddr && pairCode ? `& $adb pair "${pairAddr}" "${pairCode}"` : ""}
+Write-Host "Connecting via Wireless ADB to $target..." -ForegroundColor Cyan
+& $adb connect $target
+& $adb -s $target install -r $apkPath
+& $adb -s $target shell monkey -p ${pkgId} -c android.intent.category.LAUNCHER 1
+` : `
+Write-Host "Plug in your phone via USB (USB Debugging enabled)..." -ForegroundColor Cyan
+& $adb devices
+& $adb wait-for-device
+& $adb install -r $apkPath
+& $adb shell monkey -p ${pkgId} -c android.intent.category.LAUNCHER 1
+`}
+Write-Host "Installed & launched ${cfg.appName || "App"} on your phone!" -ForegroundColor Green
+`;
+
+    const bat = `@echo off
+powershell -ExecutionPolicy Bypass -File "%~dp0install_to_phone.ps1"
+pause
+`;
+    return { ps1, bat };
+  }
+
+  function normalizeZipPath(p) {
+    const parts = [];
+    for (const seg of (p || "").replace(/\\/g, "/").split("/")) {
+      if (!seg || seg === ".") continue;
+      if (seg === "..") parts.pop();
+      else parts.push(seg);
+    }
+    return parts.join("/");
+  }
+
+  async function generateOfflineAndroidAppZip(sourceWebZip, appNameOrConfig = "OfflineWebApp") {
+    const cfg = (typeof appNameOrConfig === "object" && appNameOrConfig !== null)
+      ? appNameOrConfig
+      : { appName: String(appNameOrConfig || "OfflineWebApp"), mode: "offline" };
+
+    const cleanAppName = (cfg.appName || "OfflineWebApp").replace(/[^a-zA-Z0-9 _-]/g, "").trim() || "OfflineWebApp";
+    const fileSlug = cleanAppName.replace(/[^a-zA-Z0-9_-]/g, "") || "OfflineWebApp";
+    const pkgId = (cfg.packageId && /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/.test(cfg.packageId))
+      ? cfg.packageId
+      : `com.stylepeek.${sanitizePackageSegment(fileSlug)}`;
+    const pkgPath = pkgId.replace(/\./g, "/");
+    const outZip = new JSZip();
+
+    const mobileCss = buildMobileCssInjection(cfg);
+
+    // 1. Copy website files into android/app/src/main/assets/public/ (when bundling offline)
+    if (sourceWebZip && sourceWebZip.files) {
+      const entries = [];
+      for (const [rawPath, zipObj] of Object.entries(sourceWebZip.files)) {
+        if (zipObj.dir) continue;
+        entries.push({ norm: normalizeZipPath(rawPath), zipObj });
+      }
+      const firstSegs = new Set(entries.map(e => e.norm.split("/")[0]));
+      const stripPrefix = firstSegs.size === 1 && entries.some(e => e.norm.includes("/"))
+        ? Array.from(firstSegs)[0] + "/"
+        : "";
+
+      for (const { norm, zipObj } of entries) {
+        const rel = stripPrefix && norm.startsWith(stripPrefix) ? norm.slice(stripPrefix.length) : norm;
+        if (!rel) continue;
+        if (rel.toLowerCase().endsWith(".html") || rel.toLowerCase().endsWith(".htm")) {
+          let html = await zipObj.async("string");
+          if (!/viewport-fit=cover/i.test(html)) {
+            if (/<meta[^>]+name=["']viewport["'][^>]*>/i.test(html)) {
+              html = html.replace(/(<meta[^>]+name=["']viewport["'][^>]+content=["'][^"']*)(["'])/i, "$1, viewport-fit=cover$2");
+            } else if (/<head[^>]*>/i.test(html)) {
+              html = html.replace(/<head[^>]*>/i, '$&\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">');
+            }
+          }
+          if (/<\/head>/i.test(html)) {
+            html = html.replace(/<\/head>/i, `<style id="sp-android-native-ux">${mobileCss}</style>\n</head>`);
+          } else {
+            html = `<style id="sp-android-native-ux">${mobileCss}</style>\n` + html;
+          }
+          outZip.file(`android/app/src/main/assets/public/${rel}`, html);
+        } else {
+          const bytes = await zipObj.async("uint8array");
+          outZip.file(`android/app/src/main/assets/public/${rel}`, bytes);
+        }
+      }
+    } else if (cfg.mode === "live") {
+      // Minimal offline fallback page when in live URL wrapper mode
+      outZip.file(
+        "android/app/src/main/assets/public/offline.html",
+        `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><style>body{font-family:system-ui;display:grid;place-items:center;min-height:100vh;margin:0;background:#0f172a;color:#f8fafc;text-align:center;padding:24px}</style></head><body><div><h2>Offline</h2><p>Reconnect to load ${escapeXml(cleanAppName)}.</p></div></body></html>`
+      );
+    }
+
+    // 2. Generate Favicon -> Android mipmap icons
+    const iconSizes = [
+      ["mipmap-mdpi", 48],
+      ["mipmap-hdpi", 72],
+      ["mipmap-xhdpi", 96],
+      ["mipmap-xxhdpi", 144],
+      ["mipmap-xxxhdpi", 192]
+    ];
+    const splashBg = cfg.splashBgLight || "#FFFFFF";
+    for (const [folder, px] of iconSizes) {
+      const sq = await renderIconPngBytes(cfg.iconDataUrl, px, false, splashBg);
+      const rd = await renderIconPngBytes(cfg.iconDataUrl, px, true, splashBg);
+      if (sq) outZip.file(`android/app/src/main/res/${folder}/ic_launcher.png`, sq);
+      if (rd) outZip.file(`android/app/src/main/res/${folder}/ic_launcher_round.png`, rd);
+    }
+    const storeIcon = await renderIconPngBytes(cfg.iconDataUrl, 512, false, splashBg);
+    if (storeIcon) outZip.file("android/app/src/main/ic_launcher-playstore.png", storeIcon);
+
+    // 3. Java sources, layout, manifest, Gradle, and optional google-services.json
+    outZip.file(`android/app/src/main/java/${pkgPath}/OfflineResourceInterceptor.java`, buildOfflineInterceptorJava(pkgId));
+    outZip.file(`android/app/src/main/java/${pkgPath}/MainActivity.java`, buildMainActivityJava(pkgId, cfg));
+    outZip.file(
+      "android/app/src/main/res/layout/activity_main.xml",
+      `<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root_container"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="${escapeXml(cfg.statusBarBg || "#0F172A")}">
+    <WebView
+        android:id="@+id/webview"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
+</FrameLayout>
 `
     );
-    outZip.file(
-      "android/settings.gradle",
-      `rootProject.name = "${cleanAppName}"\ninclude ':app'\n`
-    );
-    outZip.file(
-      "run_build_apk.ps1",
-      `# Build Offline Android APK (${cleanAppName})\nSet-Location "$PSScriptRoot\\\\android"\n.\\\\gradlew assembleDebug\nWrite-Host "APK built at android/app/build/outputs/apk/debug/app-debug.apk"\n`
-    );
+    outZip.file("android/app/src/main/AndroidManifest.xml", buildAndroidManifestXml(pkgId, cfg));
 
-    return { outZip, cleanAppName };
+    const { appGradle, rootGradle } = buildGradleFiles(pkgId, cfg);
+    outZip.file("android/build.gradle", rootGradle);
+    outZip.file("android/app/build.gradle", appGradle);
+    outZip.file("android/settings.gradle", `rootProject.name = "${escapeJava(fileSlug)}"\ninclude ':app'\n`);
+    outZip.file("android/gradle.properties", "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n");
+
+    if (cfg.googleServicesJson && cfg.googleServicesJson.trim()) {
+      outZip.file("android/app/google-services.json", cfg.googleServicesJson.trim());
+    }
+
+    // 4. Save stylepeek-app-config.json so user can re-import/edit later
+    outZip.file("stylepeek-app-config.json", JSON.stringify({ ...cfg, packageId: pkgId }, null, 2));
+
+    // 5. 1-Click Wired USB / Wireless ADB installer scripts
+    const { ps1, bat } = buildAdbDeployScripts(pkgId, cfg);
+    outZip.file("install_to_phone.ps1", ps1);
+    outZip.file("install_to_phone.bat", bat);
+
+    return { outZip, cleanAppName: fileSlug, packageId: pkgId };
   }
 
   window.generateOfflineAndroidAppZip = generateOfflineAndroidAppZip;

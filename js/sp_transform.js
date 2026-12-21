@@ -63,7 +63,7 @@
     } catch (e) {}
 
     if (typeof window.selectElement === "function") window.selectElement(newEl);
-    state.undoStack.push({ type: "delete", node: newEl, parent: newEl.parentElement });
+    state.undoStack.push({ type: "insert", node: newEl, parent: newEl.parentElement });
     if (toastMsg && window.showToast) window.showToast(toastMsg);
   }
 
@@ -86,7 +86,7 @@
 
     document.body.appendChild(img);
     if (window.ensurePositioned) window.ensurePositioned(img);
-    state.undoStack.push({ type: "delete", node: img, parent: document.body });
+    state.undoStack.push({ type: "insert", node: img, parent: document.body });
     if (typeof window.selectElement === "function") window.selectElement(img);
     if (window.spPlayKeyClick) window.spPlayKeyClick(240);
     if (window.showToast) window.showToast("Image placed on page — drag anywhere or stretch corners");
@@ -113,7 +113,7 @@
     targetParent.appendChild(p);
 
     if (window.ensurePositioned) window.ensurePositioned(p);
-    state.undoStack.push({ type: "delete", node: p, parent: targetParent });
+    state.undoStack.push({ type: "insert", node: p, parent: targetParent });
     if (typeof window.selectElement === "function") window.selectElement(p);
     if (window.spPlayKeyClick) window.spPlayKeyClick(200);
     if (window.showToast) window.showToast("Text inserted — double-click to edit");
@@ -290,6 +290,7 @@
   let deleteObserver = null;
   let deleteObserverScheduled = false;
   let isApplyingPersistedDeletes = false;
+  let persistedDeletesMemory = null;
 
   function getPageDeleteKey() {
     try {
@@ -367,17 +368,21 @@
   function readPersistedDeletesSync() {
     try {
       const raw = localStorage.getItem(getPageDeleteKey());
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          persistedDeletesMemory = parsed;
+          return parsed;
+        }
+      }
+    } catch {}
+    return Array.isArray(persistedDeletesMemory) ? persistedDeletesMemory.slice() : [];
   }
 
   function writePersistedDeletes(entries) {
     const key = getPageDeleteKey();
     const list = Array.isArray(entries) ? entries.slice(-150) : [];
+    persistedDeletesMemory = list.slice();
     try {
       if (list.length === 0) {
         localStorage.removeItem(key);
@@ -537,6 +542,7 @@
             }
           }
           if (merged) {
+            persistedDeletesMemory = current.slice();
             try { localStorage.setItem(key, JSON.stringify(current)); } catch {}
           }
           if (current.length > 0) {
@@ -563,18 +569,26 @@
 
     // Capture durable selectors BEFORE removing from DOM so nth-of-type indices are exact
     const { selector, fallbackSelector } = buildDurableSelectors(el);
+    const parent = el.parentNode;
+    const next = el.nextSibling;
+    const parentSel = (parent && parent.nodeType === 1) ? buildStructuralPath(parent) : "";
+    const childIdx = (parent && parent.children) ? Array.from(parent.children).indexOf(el) : -1;
+    let outerHtmlSnap = "";
+    try {
+      outerHtmlSnap = (el.outerHTML || "").slice(0, 65536);
+    } catch {}
     const persistedId = `spdel_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     const entry = {
       id: persistedId,
       selector,
       fallbackSelector,
+      parentSelector: parentSel,
+      childIndex: childIdx,
+      html: outerHtmlSnap,
       tag: (el.tagName || "").toLowerCase(),
       textHint: (el.textContent || "").trim().slice(0, 60),
       deletedAt: Date.now()
     };
-
-    const parent = el.parentNode;
-    const next = el.nextSibling;
 
     state.undoStack.push({
       type: "delete",
@@ -583,7 +597,10 @@
       next,
       persistedId,
       selector,
-      fallbackSelector
+      fallbackSelector,
+      parentSelector: parentSel,
+      childIndex: childIdx,
+      html: outerHtmlSnap
     });
 
     el.remove();
@@ -729,13 +746,30 @@
   function performUndo() {
     if (window.spPlayKeyClick) window.spPlayKeyClick(150);
     if (!state.undoStack.length) {
-      // Fallback: if user refreshed and a persisted deletion hasn't mounted yet, remove its rule so it can come back
+      // Fallback: if user refreshed and a persisted deletion hasn't mounted yet, remove its rule & re-insert saved HTML if available
       const persisted = readPersistedDeletesSync();
       if (persisted.length > 0) {
         const last = persisted.pop();
         writePersistedDeletes(persisted);
         if (persisted.length === 0) stopDeleteObserver();
-        if (window.showToast) window.showToast(`Removed persisted delete for <${last.tag || "element"}> (refresh if not yet mounted)`);
+        if (last && last.html) {
+          try {
+            const tpl = document.createElement("template");
+            tpl.innerHTML = last.html;
+            const restored = tpl.content.firstElementChild;
+            const parent = (last.parentSelector ? document.querySelector(last.parentSelector) : null) || document.body;
+            if (restored && parent) {
+              const ref = (typeof last.childIndex === "number" && last.childIndex >= 0 && last.childIndex < parent.children.length)
+                ? parent.children[last.childIndex]
+                : null;
+              parent.insertBefore(restored, ref);
+              if (state.isEnabled && typeof window.selectElement === "function") window.selectElement(restored, false, false);
+              if (window.showToast) window.showToast(`Restored deleted <${last.tag || "element"}>`);
+              return;
+            }
+          } catch {}
+        }
+        if (window.showToast) window.showToast(`Removed persisted delete for <${last.tag || "element"}> (refresh to reload)`);
         return;
       }
       if (window.showToast) window.showToast("Nothing to undo");
@@ -743,19 +777,57 @@
     }
     const action = state.undoStack.pop();
 
-    if (action.type === "delete") {
+    if (action.type === "insert") {
+      if (action.node && action.node.parentNode) {
+        if (state.selectedEl === action.node && typeof window.clearSelection === "function") {
+          window.clearSelection();
+        }
+        action.node.remove();
+      }
+      if (window.showToast) window.showToast("Undid inserted element");
+    } else if (action.type === "delete") {
       // Remove from persistent storage FIRST so MutationObserver does not re-delete it
       if (action.persistedId) {
         removePersistedDeleteById(action.persistedId);
       }
       if (action.node) {
-        const parent = (action.parent && action.parent.isConnected) ? action.parent : document.body;
+        const parent = (action.parent && action.parent.isConnected)
+          ? action.parent
+          : ((action.parentSelector ? document.querySelector(action.parentSelector) : null) || document.body);
         if (parent) {
           const refNode = (action.next && action.next.parentNode === parent) ? action.next : null;
           parent.insertBefore(action.node, refNode);
+          if (state.isEnabled && typeof window.selectElement === "function") {
+            window.selectElement(action.node, false, false);
+          }
         }
       }
       if (window.showToast) window.showToast("Restored deleted element");
+    } else if (action.type === "smart-cut") {
+      if (action.cloneEl && action.cloneEl.parentNode) action.cloneEl.remove();
+      if (action.maskEl && action.maskEl.parentNode) action.maskEl.remove();
+      if (action.originalEl) {
+        if (action.oldMask) action.originalEl.style.setProperty("mask", action.oldMask);
+        else action.originalEl.style.removeProperty("mask");
+        if (action.oldWebkitMask) action.originalEl.style.setProperty("-webkit-mask", action.oldWebkitMask);
+        else action.originalEl.style.removeProperty("-webkit-mask");
+        if (state.isEnabled && typeof window.selectElement === "function") {
+          window.selectElement(action.originalEl, false, false);
+        }
+      }
+      if (window.showToast) window.showToast("Undid Smart Cut");
+    } else if (action.type === "align" && action.node) {
+      action.node.style.display = action.oldDisplay || "";
+      action.node.style.justifyContent = action.oldJustify || "";
+      action.node.style.alignItems = action.oldAlign || "";
+      action.node.style.textAlign = action.oldTextAlign || "";
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
+      if (window.showToast) window.showToast("Restored previous alignment");
+    } else if (action.type === "attr" && action.node) {
+      if (action.oldVal === null || action.oldVal === undefined) action.node.removeAttribute(action.attr);
+      else action.node.setAttribute(action.attr, action.oldVal);
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
+      if (window.showToast) window.showToast("Restored previous attribute");
     } else if ((action.type === "html" || action.type === "transform") && action.parent) {
       if (action.nextSibling && action.nextSibling.parentElement === action.parent) {
         action.parent.insertBefore(action.oldEl, action.nextSibling);
@@ -832,6 +904,12 @@
       const url = (codeModalImgUrl?.value || "").trim();
       if (!url) return;
       if (state.selectedEl.tagName === "IMG") {
+        state.undoStack.push({
+          type: "attr",
+          node: state.selectedEl,
+          attr: "src",
+          oldVal: state.selectedEl.getAttribute("src")
+        });
         state.selectedEl.src = url;
         if (codeModalTextarea) codeModalTextarea.value = state.selectedEl.outerHTML;
         if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);

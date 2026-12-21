@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>StylePeek — Local Android App Studio (Free)</title>
+  <style>
+    :root {
+      --bg-sidebar: #0B0B0D;
+      --bg-main: #F6F5F0;
+      --bg-card: #FFFFFF;
+      --border: #E2DFD5;
+      --ink: #18181B;
+      --ink-muted: #71717A;
+      --accent: #C84B44;
+      --accent-dark: #9F3530;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; font-family: var(--font-sans); background: var(--bg-main); color: var(--ink); overflow: hidden; }
+
+    .studio-shell {
+      display: grid;
+      grid-template-columns: 236px minmax(360px, 1fr) minmax(420px, 540px);
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* ── Left Dark Sidebar (Median-inspired, zero paywalls) ── */
+    .sidebar {
+      background: var(--bg-sidebar);
+      color: #F4F4F5;
+      display: flex;
+      flex-direction: column;
+      padding: 18px 14px;
+      border-right: 1px solid #222226;
+      overflow-y: auto;
+    }
+    .app-identity {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 8px 8px 16px;
+      border-bottom: 1px solid #222226;
+      margin-bottom: 14px;
+    }
+    .app-identity img {
+      width: 36px;
+      height: 36px;
+      border-radius: 9px;
+      object-fit: contain;
+      background: #1E1E24;
+      padding: 4px;
+      border: 1px solid #2E2E36;
+    }
+    .app-identity-meta { min-width: 0; }
+    .app-identity-name { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .app-identity-sub { font-size: 11px; color: #A1A1AA; }
+
+    .nav-list { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+    .nav-item {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 8px;
+      border: none;
+      background: transparent;
+      color: #A1A1AA;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.12s, color 0.12s;
+    }
+    .nav-item:hover { background: #18181D; color: #FFFFFF; }
+    .nav-item.active { background: #FFFFFF; color: #0B0B0D; }
+    .nav-item svg { width: 15px; height: 15px; flex-shrink: 0; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+    .sidebar-footer {
+      margin-top: 16px;
+      padding-top: 12px;
+      border-top: 1px solid #222226;
+      font-size: 11px;
+      color: #71717A;
+      line-height: 1.45;
+    }
+
+    /* ── Center Config Panel ── */
+    .config-pane {
+      padding: 26px 28px 40px;
+      overflow-y: auto;
+      border-right: 1px solid var(--border);
+    }
+    .section-panel { display: none; }
+    .section-panel.active { display: block; }
+    .section-title { font-size: 20px; font-weight: 800; letter-spacing: -0.02em; margin-bottom: 4px; }
+    .section-desc { font-size: 13px; color: var(--ink-muted); margin-bottom: 20px; line-height: 1.5; }
+
+    .field-group {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px;
+      margin-bottom: 14px;
+    }
+    .field-group h3 { font-size: 13px; font-weight: 700; margin-bottom: 12px; }
+    .field { margin-bottom: 12px; }
+    .field:last-child { margin-bottom: 0; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: #3F3F46; margin-bottom: 5px; }
+    .field input[type="text"],
+    .field input[type="url"],
+    .field input[type="number"],
+    .field select,
+    .field textarea {
+      width: 100%;
+      padding: 8px 10px;
+      border: 1px solid #D4D1C7;
+      border-radius: 8px;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      background: #FAF9F6;
+      color: var(--ink);
+    }
+    .field textarea { font-family: var(--font-mono); font-size: 12px; min-height: 84px; resize: vertical; }
+    .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .color-row { display: flex; align-items: center; gap: 8px; }
+    .color-row input[type="color"] { width: 34px; height: 34px; border: 1px solid #D4D1C7; border-radius: 7px; padding: 2px; background: #FFF; cursor: pointer; }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 0;
+      border-bottom: 1px solid #F0EEE7;
+    }
+    .toggle-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .toggle-row:first-child { padding-top: 0; }
+    .toggle-title { font-size: 13px; font-weight: 600; }
+    .toggle-sub { font-size: 11.5px; color: var(--ink-muted); margin-top: 2px; }
+    .toggle-row input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0; }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      padding: 12px 16px;
+      border-radius: 10px;
+      border: 1px solid var(--accent-dark);
+      background: var(--accent);
+      color: #FFFFFF;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      box-shadow: 0 3px 0 #7E2622;
+      transition: transform 0.08s, box-shadow 0.08s;
+    }
+    .btn-primary:active { transform: translateY(2px); box-shadow: 0 1px 0 #7E2622; }
+    .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 12px;
+      border-radius: 8px;
+      border: 1px solid #D4D1C7;
+      background: #FFFFFF;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-secondary:hover { background: #F0EEE7; }
+
+    .status-pill {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: #EAE8E0;
+      color: #3F3F46;
+      display: none;
+    }
+    .status-pill.show { display: block; }
+    .status-pill.ok { background: #DCFCE7; color: #166534; }
+    .status-pill.err { background: #FEE2E2; color: #991B1B; }
+
+    .plugin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .plugin-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 11px 12px;
+      background: #FAF9F6;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px;
+      cursor: pointer;
+    }
+    .plugin-card strong { display: block; font-size: 12.5px; }
+    .plugin-card span { font-size: 11px; color: var(--ink-muted); }
+
+    .code-output {
+      width: 100%;
+      min-height: 150px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      background: #141418;
+      color: #E4E4E7;
+      border-radius: 9px;
+      padding: 12px;
+      border: 1px solid #27272A;
+      resize: vertical;
+    }
+
+    /* ── Right Live Phone Simulator Pane ── */
+    .simulator-pane {
+      background: #ECEAE3;
+      display: flex;
+      flex-direction: column;
+      padding: 16px 20px;
+      overflow: hidden;
+    }
+    .sim-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+      background: #FFFFFF;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .sim-toolbar select,
+    .sim-toolbar input[type="number"] {
+      padding: 5px 7px;
+      border: 1px solid #D4D1C7;
+      border-radius: 6px;
+      font-size: 12px;
+      background: #FAF9F6;
+      color: var(--ink);
+    }
+    .sim-toolbar input[type="number"] { width: 64px; font-family: var(--font-mono); }
+    .sim-btn {
+      padding: 5px 9px;
+      border-radius: 6px;
+      border: 1px solid #D4D1C7;
+      background: #FAF9F6;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .sim-btn.active { background: #18181B; color: #FFFFFF; border-color: #18181B; }
+
+    .sim-stage {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: auto;
+      position: relative;
+    }
+    .phone-bezel {
+      background: #121216;
+      border-radius: 44px;
+      padding: 13px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28), inset 0 0 0 2px #32323A;
+      transition: width 0.2s ease, height 0.2s ease;
+      transform-origin: center center;
+    }
+    .phone-screen {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 33px;
+      overflow: hidden;
+      background: #FFFFFF;
+      display: flex;
+      flex-direction: column;
+    }
+    .phone-screen.dark-mode { background: #0B0B0F; }
+    .phone-status-bar {
+      height: 36px;
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+      position: relative;
+      z-index: 5;
+      transition: height 0.15s, background 0.15s;
+    }
+    .phone-notch {
+      width: 96px;
+      height: 22px;
+      background: #0B0B0D;
+      border-radius: 999px;
+      position: absolute;
+      left: 50%;
+      top: 7px;
+      transform: translateX(-50%);
+    }
+    .phone-iframe-wrap {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+    .phone-iframe-wrap iframe {
+      width: 100%;
+      height: 100%;
+      border: none;
+      background: #FFFFFF;
+    }
+    .phone-nav-bar {
+      height: 24px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      z-index: 5;
+      transition: height 0.15s, background 0.15s;
+    }
+    .phone-home-pill {
+      width: 110px;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(120, 120, 130, 0.65);
+    }
+    .sim-caption {
+      text-align: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--ink-muted);
+      margin-top: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="studio-shell">
+    <!-- Left Sidebar -->
+    <aside class="sidebar">
+      <div class="app-identity">
+        <img id="sidebarAppIcon" alt="App Icon">
+        <div class="app-identity-meta">
+          <div id="sidebarAppName" class="app-identity-name">My Mobile App</div>
+          <div class="app-identity-sub">100% Free Local Builder</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-sec="overview">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+          Overview
+        </button>
+        <button class="nav-item" data-sec="branding">
+          <svg viewBox="0 0 24 24"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/></svg>
+          Branding &amp; Icon
+        </button>
+        <button class="nav-item" data-sec="interface">
+          <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>
+          App Interface
+        </button>
+        <button class="nav-item" data-sec="permissions">
+          <svg viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          Links &amp; Permissions
+        </button>
+        <button class="nav-item" data-sec="overrides">
+          <svg viewBox="0 0 24 24"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          Web Overrides
+        </button>
+        <button class="nav-item" data-sec="plugins">
+          <svg viewBox="0 0 24 24"><path d="M12 2v6"/><path d="M12 16v6"/><path d="M4.93 4.93l4.24 4.24"/><path d="M14.83 14.83l4.24 4.24"/><path d="M2 12h6"/><path d="M16 12h6"/></svg>
+          Native Plugins (Free)
+        </button>
+        <button class="nav-item" data-sec="deploy">
+          <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          Build &amp; ADB Deploy
+        </button>
+        <button class="nav-item" data-sec="devtools">
+          <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          SQL &amp; .env Security
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        Zero paywalls. Runs 100% locally with safe-area insets, hidden scrollbars, favicon icon, and 1-click USB/Wireless ADB deploy.
+      </div>
+    </aside>
+
+    <!-- Center Config Pane -->
+    <main class="config-pane">
+      <!-- 1. OVERVIEW -->
+      <section id="sec-overview" class="section-panel active">
+        <h1 class="section-title">App Overview</h1>
+        <p class="section-desc">Configure your website as a native Android APK with automatic safe areas, zero scrollbars, and your site's favicon as the launcher icon.</p>
+
+        <div class="field-group">
+          <div class="field">
+            <label for="cfgAppName">App Name</label>
+            <input type="text" id="cfgAppName" placeholder="StudyUp">
+          </div>
+          <div class="field">
+            <label for="cfgPackageId">Android Package ID</label>
+            <input type="text" id="cfgPackageId" placeholder="com.stylepeek.studyup">
+          </div>
+          <div class="field">
+            <label for="cfgTargetUrl">Website URL</label>
+            <input type="url" id="cfgTargetUrl" placeholder="https://example.com">
+          </div>
+          <div class="field">
+            <label for="cfgMode">App Packaging Mode</label>
+            <select id="cfgMode">
+              <option value="live">Live URL Wrapper (Fastest, always up-to-date, Median.co style)</option>
+              <option value="offline">Offline Bundled Snapshot (Captures active tab into APK assets)</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. BRANDING -->
+      <section id="sec-branding" class="section-panel">
+        <h1 class="section-title">Branding &amp; App Icon</h1>
+        <p class="section-desc">Your website's favicon is automatically used as the Android launcher icon (mdpi to xxxhdpi + 512px store icon). Upload a custom PNG/JPG anytime.</p>
+
+        <div class="field-group">
+          <h3>Launcher Icon</h3>
+          <div style="display:flex;align-items:center;gap:14px;">
+            <img id="brandingIconPreview" style="width:64px;height:64px;border-radius:14px;border:1px solid #D4D1C7;object-fit:contain;background:#FFF;padding:6px;" alt="Icon Preview">
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <button type="button" id="btnUploadIcon" class="btn-secondary">Upload Custom Icon (PNG/JPG)</button>
+              <input type="file" id="iconFileInput" accept="image/*" style="display:none;">
+              <span style="font-size:11px;color:#71717A;">Auto-generated into mipmap-mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <h3>Status Bar &amp; System Navigation Bar</h3>
+          <div class="field-row">
+            <div class="field">
+              <label for="cfgStatusBg">Status Bar Background</label>
+              <div class="color-row">
+                <input type="color" id="cfgStatusBg" value="#0F172A">
+                <input type="text" id="cfgStatusBgHex" value="#0F172A">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgStatusStyle">Status Bar Icons</label>
+              <select id="cfgStatusStyle">
+                <option value="dark">White Icons (Dark Bar)</option>
+                <option value="light">Black Icons (Light Bar)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field-row" style="margin-top:10px;">
+            <div class="field">
+              <label for="cfgNavBg">Android Nav Bar Background</label>
+              <div class="color-row">
+                <input type="color" id="cfgNavBg" value="#0F172A">
+                <input type="text" id="cfgNavBgHex" value="#0F172A">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgSplashLight">Icon / Splash Background</label>
+              <div class="color-row">
+                <input type="color" id="cfgSplashLight" value="#FFFFFF">
+                <input type="text" id="cfgSplashLightHex" value="#FFFFFF">
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 3. INTERFACE -->
+      <section id="sec-interface" class="section-panel">
+        <h1 class="section-title">App Interface</h1>
+        <p class="section-desc">Make your web app feel like a native mobile app — safe spaces around notches/navbars and zero browser scrollbars.</p>
+
+        <div class="field-group">
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">Safe Area Insets (Notch + Status Bar + Nav Bar)</div>
+              <div class="toggle-sub">Enforces Android WindowInsets &amp; CSS env(safe-area-inset-*) automatically.</div>
+            </div>
+            <input type="checkbox" id="cfgSafeAreas" checked>
+          </label>
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">Hide All Scrollbars (Native App Feel)</div>
+              <div class="toggle-sub">Disables WebView scrollbars &amp; injects scrollbar-width: none + ::-webkit-scrollbar hidden.</div>
+            </div>
+            <input type="checkbox" id="cfgHideScrollbars" checked>
+          </label>
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">Fullscreen Immersive Mode</div>
+              <div class="toggle-sub">Hides system status &amp; navigation bars until edge swipe.</div>
+            </div>
+            <input type="checkbox" id="cfgFullscreen">
+          </label>
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">Keep Screen Always On</div>
+              <div class="toggle-sub">Prevents display sleep while app is open.</div>
+            </div>
+            <input type="checkbox" id="cfgKeepScreenOn">
+          </label>
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">Pinch-to-Zoom</div>
+              <div class="toggle-sub">Disabled by default for native app feel.</div>
+            </div>
+            <input type="checkbox" id="cfgPinchZoom">
+          </label>
+        </div>
+
+        <div class="field-group">
+          <div class="field">
+            <label for="cfgOrientation">Screen Orientation</label>
+            <select id="cfgOrientation">
+              <option value="auto">Auto-Rotate</option>
+              <option value="portrait">Fixed Portrait</option>
+              <option value="landscape">Fixed Landscape</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. LINKS & PERMISSIONS -->
+      <section id="sec-permissions" class="section-panel">
+        <h1 class="section-title">Link Handling &amp; Permissions</h1>
+        <p class="section-desc">Control how external links open and which Android manifest permissions are requested.</p>
+
+        <div class="field-group">
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">Open External Domains in System Browser</div>
+              <div class="toggle-sub">Keeps your domain inside the app; opens external URLs in Chrome/Edge.</div>
+            </div>
+            <input type="checkbox" id="cfgExternalBrowser" checked>
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Camera Permission</div><div class="toggle-sub">Required for camera capture &amp; QR scanning.</div></div>
+            <input type="checkbox" id="permCamera">
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Microphone Permission</div><div class="toggle-sub">For voice input or WebRTC audio.</div></div>
+            <input type="checkbox" id="permMic">
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">GPS Location Permission</div><div class="toggle-sub">Fine &amp; coarse geolocation access.</div></div>
+            <input type="checkbox" id="permLocation">
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Push Notifications (Android 13+)</div><div class="toggle-sub">Adds POST_NOTIFICATIONS permission.</div></div>
+            <input type="checkbox" id="permNotifications" checked>
+          </label>
+        </div>
+      </section>
+
+      <!-- 5. WEB OVERRIDES -->
+      <section id="sec-overrides" class="section-panel">
+        <h1 class="section-title">Web Overrides</h1>
+        <p class="section-desc">Inject custom CSS, JavaScript, or User-Agent into the Android WebView.</p>
+
+        <div class="field-group">
+          <div class="field">
+            <label for="cfgUserAgent">Custom User-Agent (Optional)</label>
+            <input type="text" id="cfgUserAgent" placeholder="Leave blank for default Android WebView UA">
+          </div>
+          <div class="field">
+            <label for="cfgCustomCss">Custom CSS Override</label>
+            <textarea id="cfgCustomCss" placeholder="/* e.g. .desktop-only-banner { display: none !important; } */"></textarea>
+          </div>
+          <div class="field">
+            <label for="cfgCustomJs">Custom JS Override (Runs on Page Load)</label>
+            <textarea id="cfgCustomJs" placeholder="// e.g. console.log('Running in StylePeek Native App');"></textarea>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. NATIVE PLUGINS -->
+      <section id="sec-plugins" class="section-panel">
+        <h1 class="section-title">Free Native Plugins</h1>
+        <p class="section-desc">Enable open-source native Android SDKs &amp; JS bridges (<code>window.StylePeekNative</code>) with zero subscription fees.</p>
+
+        <div class="plugin-grid" style="margin-bottom:14px;">
+          <label class="plugin-card">
+            <div><strong>Firebase Cloud Messaging</strong><span>Push notifications (FCM)</span></div>
+            <input type="checkbox" id="plugFcm">
+          </label>
+          <label class="plugin-card">
+            <div><strong>Firebase Analytics</strong><span>App usage &amp; events</span></div>
+            <input type="checkbox" id="plugAnalytics">
+          </label>
+          <label class="plugin-card">
+            <div><strong>OneSignal Push</strong><span>Free cross-platform push</span></div>
+            <input type="checkbox" id="plugOneSignal">
+          </label>
+          <label class="plugin-card">
+            <div><strong>Haptics / Vibration</strong><span>StylePeekNative.vibrate(ms)</span></div>
+            <input type="checkbox" id="plugHaptics" checked>
+          </label>
+          <label class="plugin-card">
+            <div><strong>Biometric Auth</strong><span>Fingerprint / Face unlock</span></div>
+            <input type="checkbox" id="plugBiometric">
+          </label>
+          <label class="plugin-card">
+            <div><strong>QR / Barcode Scanner</strong><span>ML Kit barcode SDK</span></div>
+            <input type="checkbox" id="plugQr">
+          </label>
+          <label class="plugin-card">
+            <div><strong>Native Share Sheet</strong><span>StylePeekNative.share(...)</span></div>
+            <input type="checkbox" id="plugShare" checked>
+          </label>
+          <label class="plugin-card">
+            <div><strong>Offline Cache + AdBlock</strong><span>0ms local asset interceptor</span></div>
+            <input type="checkbox" id="plugOffline" checked>
+          </label>
+        </div>
+
+        <div class="field-group">
+          <h3>Firebase <code>google-services.json</code> (Optional)</h3>
+          <div class="field">
+            <label for="cfgGoogleServices">Paste JSON or upload file to auto-bundle into <code>android/app/google-services.json</code></label>
+            <textarea id="cfgGoogleServices" placeholder='{"project_info": { ... }}'></textarea>
+          </div>
+          <button type="button" id="btnUploadGoogleServices" class="btn-secondary">Load google-services.json</button>
+          <input type="file" id="googleServicesInput" accept=".json,application/json" style="display:none;">
+        </div>
+      </section>
+
+      <!-- 7. BUILD & ADB DEPLOY -->
+      <section id="sec-deploy" class="section-panel">
+        <h1 class="section-title">Build &amp; Install to Phone (ADB)</h1>
+        <p class="section-desc">Choose Wired USB or Wireless ADB. StylePeek packages your full Android project + a 1-click <code>install_to_phone.bat</code> that compiles the APK and installs it straight onto your phone.</p>
+
+        <div class="field-group">
+          <h3>Phone Connection Method</h3>
+          <div class="field">
+            <label for="cfgAdbMode">ADB Connection</label>
+            <select id="cfgAdbMode">
+              <option value="wired">Wired USB (Plug in phone with USB Debugging ON)</option>
+              <option value="wireless">Wireless ADB (Wi-Fi IP:PORT — no cable needed)</option>
+            </select>
+          </div>
+          <div id="wirelessAdbFields" style="display:none;">
+            <div class="field">
+              <label for="cfgAdbAddress">Wireless ADB IP:PORT (from Developer Options &rarr; Wireless Debugging)</label>
+              <input type="text" id="cfgAdbAddress" placeholder="192.168.1.42:5555">
+            </div>
+            <div class="field-row">
+              <div class="field">
+                <label for="cfgAdbPairAddr">Pairing IP:PORT (First-time only)</label>
+                <input type="text" id="cfgAdbPairAddr" placeholder="192.168.1.42:37123">
+              </div>
+              <div class="field">
+                <label for="cfgAdbPairCode">6-Digit Pairing Code</label>
+                <input type="text" id="cfgAdbPairCode" placeholder="123456">
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <button type="button" id="btnDownloadAndroidZip" class="btn-primary">
+          Build &amp; Download Android Project + 1-Click Phone Installer (.ZIP)
+        </button>
+        <div id="buildStatus" class="status-pill"></div>
+      </section>
+
+      <!-- 8. SQL & .ENV SECURITY DEV TOOLS -->
+      <section id="sec-devtools" class="section-panel">
+        <h1 class="section-title">SQL Schema &amp; .env Security Tools</h1>
+        <p class="section-desc">Auto-generate commented SQL boolean/admin &amp; notification queries from any schema, and audit `.env` / `env.js` leaks before publishing.</p>
+
+        <div class="field-group">
+          <h3>1. Auto SQL Boolean-Logic &amp; Notification Query Generator</h3>
+          <div class="field">
+            <label for="sqlSchemaInput">Paste or load your SQL / Supabase schema (<code>CREATE TABLE ...</code>)</label>
+            <textarea id="sqlSchemaInput" placeholder="CREATE TABLE profiles (id uuid primary key, email text, is_admin boolean default false, is_verified boolean default false);"></textarea>
+          </div>
+          <div style="display:flex;gap:8px;margin-bottom:10px;">
+            <button type="button" id="btnLoadSqlFile" class="btn-secondary">Load .sql File</button>
+            <button type="button" id="btnGenerateSql" class="btn-secondary" style="background:#18181B;color:#FFF;border-color:#18181B;">Generate Boolean &amp; Notify Queries</button>
+            <button type="button" id="btnDownloadSql" class="btn-secondary">Download .sql</button>
+            <input type="file" id="sqlFileInput" accept=".sql,.txt" style="display:none;">
+          </div>
+          <textarea id="sqlGeneratedOut" class="code-output" readonly placeholder="Generated commented SQL queries will appear here..."></textarea>
+        </div>
+
+        <div class="field-group">
+          <h3>2. .env / env.js Vulnerability Scanner &amp; Pre-Publish Cloudflare Check</h3>
+          <div class="field">
+            <label for="envScanInput">Paste code / <code>env.js</code> / <code>.env</code> or select a project folder to check for leaked keys &amp; untracked <code>.env</code> paths for Render.com</label>
+            <textarea id="envScanInput" placeholder="Paste env.js or .env content, or click 'Scan Project Folder' below..."></textarea>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+            <button type="button" id="btnScanFolderEnv" class="btn-secondary">Scan Project Folder (.env &amp; env.js)</button>
+            <button type="button" id="btnRunEnvAudit" class="btn-secondary" style="background:#18181B;color:#FFF;border-color:#18181B;">Run Security &amp; Cloudflare Audit</button>
+            <input type="file" id="envFolderInput" webkitdirectory directory multiple style="display:none;">
+          </div>
+          <textarea id="envAuditOut" class="code-output" readonly placeholder="Audit report, Render.com .env paths, and Cloudflare Turnstile/WAF pre-publish checklist will appear here..."></textarea>
+        </div>
+      </section>
+    </main>
+
+    <!-- Right Live Phone Preview Simulator -->
+    <aside class="simulator-pane">
+      <div class="sim-toolbar">
+        <select id="simDevicePreset" title="Phone Device Preset">
+          <option value="393x852">iPhone 16 Pro (393×852)</option>
+          <option value="412x915">Pixel 9 (412×915)</option>
+          <option value="360x780">Samsung S24 (360×780)</option>
+          <option value="375x667">iPhone SE (375×667)</option>
+          <option value="744x1133">iPad Mini (744×1133)</option>
+          <option value="custom">Custom Size</option>
+        </select>
+        <input type="number" id="simWidth" value="393" min="260" max="1200" title="Custom Width (px)">
+        <span style="font-size:11px;color:#71717A;">×</span>
+        <input type="number" id="simHeight" value="852" min="400" max="1600" title="Custom Height (px)">
+        <button type="button" id="simRotateBtn" class="sim-btn" title="Toggle Portrait / Landscape">Rotate</button>
+        <button type="button" id="simThemeBtn" class="sim-btn" title="Toggle Light / Dark Frame">Dark</button>
+        <button type="button" id="simReloadBtn" class="sim-btn" title="Reload Live Preview">Reload</button>
+      </div>
+
+      <div class="sim-stage" id="simStage">
+        <div class="phone-bezel" id="phoneBezel">
+          <div class="phone-screen" id="phoneScreen">
+            <div class="phone-status-bar" id="phoneStatusBar">
+              <span>9:41</span>
+              <div class="phone-notch"></div>
+              <span>5G 100%</span>
+            </div>
+            <div class="phone-iframe-wrap">
+              <iframe id="simIframe" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+            </div>
+            <div class="phone-nav-bar" id="phoneNavBar">
+              <div class="phone-home-pill"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="sim-caption" id="simCaption">iPhone 16 Pro · 393 × 852 · Safe Areas ON · Scrollbars Hidden</div>
+    </aside>
+  </div>
+
+  <script src="dist/jszip.min.js"></script>
+  <script src="js/sp_android_export.js"></script>
+  <script src="android-studio.js"></script>
+</body>
+</html>

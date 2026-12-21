@@ -35,8 +35,24 @@
   }
 
   /* ── Style Handlers: Text, Fill, Border ── */
+  let lastStyleUndoNode = null;
+  let lastStyleUndoAt = 0;
+  function pushStyleUndoSnapshot(el) {
+    if (!el || !state.undoStack) return;
+    const now = Date.now();
+    if (lastStyleUndoNode === el && (now - lastStyleUndoAt) < 900) return;
+    lastStyleUndoNode = el;
+    lastStyleUndoAt = now;
+    state.undoStack.push({
+      type: "style",
+      node: el,
+      oldStyle: el.getAttribute("style") || ""
+    });
+  }
+
   function applyTextToElement(el, col) {
     if (!el) return;
+    pushStyleUndoSnapshot(el);
     el.style.setProperty("color", col, "important");
 
     const textEls = el.querySelectorAll("span, p, a, h1, h2, h3, h4, h5, h6, strong, b, em, i, small, label, button, div, li, td, th, input, textarea, code");
@@ -56,6 +72,7 @@
 
   function applyBgToElement(el, col) {
     if (!el) return;
+    pushStyleUndoSnapshot(el);
     el.style.setProperty("background-color", col, "important");
     el.style.setProperty("background", col, "important");
     if (el instanceof SVGElement) {
@@ -65,6 +82,7 @@
 
   function applyBorderToElement(el, col, width, style) {
     if (!el) return;
+    pushStyleUndoSnapshot(el);
     ensureStyleAttached();
     const finalW = width || (borderWidthSelect ? borderWidthSelect.value : "1px");
     const finalS = style || (borderStyleSelect ? borderStyleSelect.value : "solid");

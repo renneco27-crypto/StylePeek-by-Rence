@@ -38,15 +38,21 @@
   padding: 0;
 }
 
+#sp-root svg,
+#sp-panel svg,
 #sp-root svg.sp-ico {
-  width: 15px;
-  height: 15px;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  fill: none;
-  flex-shrink: 0;
+  stroke: currentColor !important;
+  stroke-width: 2 !important;
+  stroke-linecap: round !important;
+  stroke-linejoin: round !important;
+  fill: none !important;
+  display: block !important;
+  flex-shrink: 0 !important;
+  pointer-events: none !important;
+}
+#sp-root svg.sp-ico {
+  width: 15px !important;
+  height: 15px !important;
 }
 
 /* ── Pass-Through Deep Layer Lock (Front layers let mouse pass through to deeper layers) ── */
@@ -147,6 +153,10 @@
   left: 0 !important;
   right: auto !important;
   bottom: auto !important;
+  max-width: calc(100vw - 16px) !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+  box-sizing: border-box !important;
   background: #1C1C1E !important;
   color: #F4F3EE !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace !important;
@@ -851,25 +861,56 @@
    Studio Drawer (CTRL+SPC Warm Cream Mechanical Desk)
    ══════════════════════════════════════════════════════════ */
 #sp-drawer {
-  position: fixed;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 760px;
-  max-width: calc(100vw - 32px);
+  position: fixed !important;
+  top: 76px;
+  right: 76px;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  width: 300px;
+  min-width: 248px;
+  max-width: min(560px, calc(100vw - 92px));
+  max-height: calc(100vh - 96px);
   background: #F4F3EE;
   border: 1px solid #DCD9CE;
-  border-radius: 16px;
-  box-shadow: 0 5px 0 0 #C8C4B7, 0 24px 60px rgba(28, 28, 30, 0.22);
+  border-radius: 14px;
+  box-shadow: 0 5px 0 0 #C8C4B7, 0 18px 42px rgba(28, 28, 30, 0.22);
   display: none;
   flex-direction: column;
-  overflow: hidden;
+  resize: both;
+  overflow: auto;
   z-index: 2147483647;
   color: #1C1C1E;
-  transition: width 0.2s cubic-bezier(0.22, 1, 0.36, 1);
 }
 #sp-drawer.sp-open {
-  display: flex;
+  display: flex !important;
+}
+#sp-drawer-close {
+  position: relative !important;
+  z-index: 10 !important;
+  pointer-events: auto !important;
+  cursor: pointer !important;
+  padding: 4px !important;
+  border-radius: 6px !important;
+}
+#sp-drawer-close:hover {
+  background: rgba(200, 75, 68, 0.14) !important;
+}
+.sp-advanced-drawer {
+  margin-top: 8px;
+  border-top: 1px solid #DCD9CE;
+  padding-top: 8px;
+}
+.sp-advanced-drawer > summary {
+  font-size: 11px;
+  font-weight: 700;
+  color: #57534E;
+  cursor: pointer;
+  padding: 4px 2px;
+  user-select: none;
+}
+.sp-advanced-drawer > summary:hover {
+  color: #1C1C1E;
 }
 #sp-drawer.sp-expanded {
   width: 920px;
@@ -1019,8 +1060,8 @@
 /* ── Tab 1: Colors & Borders (Open Layout with Divider Rules — Law 4) ── */
 .sp-color-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 16px;
+  grid-template-columns: 1fr;
+  gap: 10px;
 }
 .sp-color-card {
   background: #FAF9F6;
@@ -2304,13 +2345,16 @@ img:active, svg:active,
   background: var(--color-paper, #F4F3EE) !important;
   border: 1px solid var(--color-rule, #DCD9CE) !important;
   border-radius: 14px !important;
-  width: 580px !important;
+  width: 560px;
+  min-width: 300px !important;
+  min-height: 260px !important;
   max-width: 95vw !important;
-  max-height: 86vh !important;
+  max-height: 88vh !important;
   display: flex !important;
   flex-direction: column !important;
   box-shadow: 0 20px 50px rgba(28, 28, 30, 0.25), 0 0 0 1px var(--color-rule) !important;
-  overflow: hidden !important;
+  resize: both !important;
+  overflow: auto !important;
   font-family: var(--font-body, system-ui) !important;
   color: var(--color-ink, #1C1C1E) !important;
   user-select: none !important;

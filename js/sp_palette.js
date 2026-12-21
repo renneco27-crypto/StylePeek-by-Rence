@@ -592,9 +592,27 @@
     });
 
     // Close Button
-    paletteModal.querySelector("#sp-palette-close")?.addEventListener("click", () => {
+    paletteModal.querySelector("#sp-palette-close")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
       closePaletteModal();
     });
+
+    // Clicking anywhere outside the palette card (backdrop or page) closes it immediately
+    paletteModal.addEventListener("mousedown", (e) => {
+      if (e.target === paletteModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        closePaletteModal();
+      }
+    });
+    document.addEventListener("mousedown", (e) => {
+      if (!paletteModal || paletteModal.style.display === "none") return;
+      if (card && card.contains(e.target)) return;
+      // Don't double-fire if user clicked the dock palette toggle button (handled by dock)
+      if (e.target && e.target.closest && e.target.closest('#sp-sidebar-dock [data-tool="palette"]')) return;
+      closePaletteModal();
+    }, true);
 
     // Eyedropper Button
     paletteModal.querySelector("#sp-palette-btn-eyedropper")?.addEventListener("click", async () => {

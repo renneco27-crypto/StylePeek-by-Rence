@@ -74,12 +74,16 @@
       return;
     }
     const r = el.getBoundingClientRect();
-    selectBox.style.display = "block";
+    selectBox.style.setProperty("display", "block", "important");
+    selectBox.style.setProperty("visibility", "visible", "important");
+    selectBox.style.setProperty("opacity", "1", "important");
     selectBox.style.left = r.left + "px";
     selectBox.style.top = r.top + "px";
     selectBox.style.width = r.width + "px";
     selectBox.style.height = r.height + "px";
     selectBox.classList.toggle("sp-deep-mode", state.isDeepLayerMode);
+    if (hoverBox) hoverBox.style.display = "none";
+    if (hoverLbl) hoverLbl.style.display = "none";
 
     if (selectBadge) {
       // 3-state temporary tag cycle per selected element: "top" -> (click) "bottom" -> (click) "hidden"
@@ -93,22 +97,8 @@
 
       if (stage === "bottom") {
         selectBadge.classList.add("sp-badge-bottom");
-        const spaceBelow = (window.innerHeight || 800) - r.bottom;
-        selectBadge.style.setProperty("top", "auto", "important");
-        selectBadge.style.setProperty("bottom", spaceBelow < 42 ? "4px" : "-34px", "important");
       } else {
         selectBadge.classList.remove("sp-badge-bottom");
-        selectBadge.style.setProperty("bottom", "auto", "important");
-        selectBadge.style.setProperty("top", r.top < 36 ? "4px" : "-34px", "important");
-      }
-      // Keep badge inside horizontal viewport even when selecting right-aligned elements
-      const vw = window.innerWidth || 1280;
-      if (r.left > vw - 420) {
-        selectBadge.style.setProperty("left", "auto", "important");
-        selectBadge.style.setProperty("right", "0px", "important");
-      } else {
-        selectBadge.style.setProperty("left", "0px", "important");
-        selectBadge.style.setProperty("right", "auto", "important");
       }
 
       const tagStr = el.tagName.toLowerCase();
@@ -128,6 +118,33 @@
         : "Click tag to hide temporarily (reappears after selecting another element)";
 
       selectBadge.innerHTML = `<div class="sp-badge-info" id="sp-badge-hide-trigger" title="${clickHint}"><span class="sp-badge-tag">${tagStr}</span>${idStr ? `<span class="sp-badge-id">${idStr}</span>` : ""}${clsStr ? `<span class="sp-badge-class">${clsStr}</span>` : ""}<span class="sp-badge-dim">(${Math.round(r.width)}×${Math.round(r.height)})</span><span class="sp-badge-coords">${coordText}</span>${depthLabel ? `<span class="sp-badge-depth">${depthLabel}</span>` : ""}</div><div class="sp-badge-sep"></div><div class="sp-badge-actions"><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-lock-pct" title="Lock element position (%), width (%), font (cqw) & parent aspect-ratio">${isLocked ? "Locked %" : "Lock %"}</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-smart-cut" title="Smart Free-Cut (snaps to circle/square/semi-square/pixel shape)">Cut</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-panel" title="Open HTML/CSS/JS Preview Panel">Inspect</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-layer-behind" title="Step 1 layer behind front element">↓</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-code" title="Transform Element Code / Overwrite">Code</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-style" title="Open Style & Alignment">Style</button></div>`;
+
+      // Clamp badge strictly inside viewport [8px, vw-8px] x [8px, vh-8px] AFTER content is rendered
+      selectBadge.style.setProperty("left", "0px", "important");
+      selectBadge.style.setProperty("right", "auto", "important");
+      selectBadge.style.setProperty("top", "0px", "important");
+      selectBadge.style.setProperty("bottom", "auto", "important");
+      const vw = window.innerWidth || 1280;
+      const vh = window.innerHeight || 800;
+      const badgeRect = selectBadge.getBoundingClientRect();
+      const bw = Math.min(badgeRect.width || 360, vw - 16);
+      const bh = badgeRect.height || 28;
+      const pad = 8;
+
+      const clampedVpLeft = Math.max(pad, Math.min(vw - bw - pad, r.left));
+      let desiredVpTop;
+      if (stage === "bottom") {
+        desiredVpTop = r.bottom + 6;
+        if (desiredVpTop + bh > vh - pad) desiredVpTop = Math.max(pad, r.top - bh - 6);
+      } else {
+        desiredVpTop = r.top - bh - 6;
+        if (desiredVpTop < pad) {
+          desiredVpTop = (r.bottom + 6 + bh <= vh - pad) ? (r.bottom + 6) : pad;
+        }
+      }
+      const clampedVpTop = Math.max(pad, Math.min(vh - bh - pad, desiredVpTop));
+      selectBadge.style.setProperty("left", `${Math.round(clampedVpLeft - r.left)}px`, "important");
+      selectBadge.style.setProperty("top", `${Math.round(clampedVpTop - r.top)}px`, "important");
 
       // Click 1: top -> bottom; Click 2: bottom -> hidden (resets once another element is selected)
       selectBadge.querySelector("#sp-badge-hide-trigger")?.addEventListener("click", e => {
@@ -426,8 +443,10 @@
       newH = Math.max(8, Math.round(resizeStart.height - deltaY));
     }
 
-    // Hold Shift -> lock exact aspect ratio so shape never distorts, only overall size changes
-    if (isShiftHeld && resizeStart.width > 0 && resizeStart.height > 0) {
+    // Lock exact aspect ratio for images by default (or any element when holding Shift)
+    const isDirectImg = state.selectedEl.tagName === "IMG" || state.selectedEl.tagName === "SVG";
+    const lockAspect = isShiftHeld || isDirectImg;
+    if (lockAspect && resizeStart.width > 0 && resizeStart.height > 0) {
       const sx = newW / resizeStart.width;
       const sy = newH / resizeStart.height;
       const uScale = Math.abs(sx - 1) >= Math.abs(sy - 1) ? sx : sy;

@@ -159,39 +159,6 @@
       <button class="sp-dock-btn power-btn" id="sp-dock-power" title="Close Studio">${SP_ICONS.power}</button>
     </div>
 
-    <!-- Mobile View Console Adjuster Tray (Docked above console taskbar) -->
-    <div id="sp-mobile-adjuster">
-      <div class="sp-mob-info-row">
-        <div class="sp-mob-badge-group">
-          <span class="sp-mob-tag" id="sp-mob-tag">div</span>
-          <span class="sp-mob-name" id="sp-mob-name">.element</span>
-          <span class="sp-mob-dim" id="sp-mob-dim">0×0</span>
-        </div>
-        <button type="button" class="sp-mob-close-btn" id="sp-mob-adjuster-close" title="Close Adjuster">✕</button>
-      </div>
-      <div class="sp-mob-controls-row">
-        <div class="sp-mob-stepper-group">
-          <button type="button" class="sp-mob-step-btn" id="sp-mob-w-minus" title="Shrink Width">-W</button>
-          <button type="button" class="sp-mob-step-btn" id="sp-mob-w-plus" title="Enlarge Width">+W</button>
-          <button type="button" class="sp-mob-step-btn" id="sp-mob-h-minus" title="Shrink Height">-H</button>
-          <button type="button" class="sp-mob-step-btn" id="sp-mob-h-plus" title="Enlarge Height">+H</button>
-        </div>
-        <div class="sp-mob-scale-group">
-          <button type="button" class="sp-mob-scale-btn" data-scale="0.5">0.5x</button>
-          <button type="button" class="sp-mob-scale-btn" data-scale="1">1x</button>
-          <button type="button" class="sp-mob-scale-btn" data-scale="1.5">1.5x</button>
-          <button type="button" class="sp-mob-scale-btn" data-scale="2">2x</button>
-        </div>
-      </div>
-      <div class="sp-mob-actions-row">
-        <button type="button" class="sp-mob-action-pill" id="sp-mob-act-text">Edit Text</button>
-        <button type="button" class="sp-mob-action-pill" id="sp-mob-act-style">Colors & Size</button>
-        <button type="button" class="sp-mob-action-pill" id="sp-mob-act-code">Code</button>
-        <button type="button" class="sp-mob-action-pill" id="sp-mob-act-delete">Delete</button>
-        <button type="button" class="sp-mob-action-pill" id="sp-mob-act-undo">Undo</button>
-      </div>
-    </div>
-
     <!-- Style & Colors Drawer -->
     <div id="sp-drawer">
       <div id="sp-drawer-header">
@@ -301,7 +268,19 @@
                 <button type="button" class="sp-scale-chip" data-scale="2.0">2x</button>
                 <button type="button" class="sp-scale-chip" data-scale="3.0">3x</button>
               </div>
-              <div class="sp-dimension-inputs-row" style="margin-top:8px;padding-top:8px;border-top:1px solid #DCD9CE;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:8px;flex-wrap:wrap;">
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#57534E;cursor:pointer;">
+                  <input type="checkbox" id="sp-toggle-scale-children" checked style="accent-color:#C84B44;" />
+                  <span>Scale child fonts &amp; images on resize</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <details class="sp-advanced-drawer">
+            <summary>Advanced (Align, Responsive %, CSS &amp; HTML)</summary>
+            <div style="display:flex;flex-direction:column;gap:10px;margin-top:8px;">
+              <div class="sp-dimension-inputs-row">
                 <div class="sp-dimension-input-col">
                   <span class="sp-dim-label">Font (cqw)</span>
                   <div class="sp-stepper-wrap">
@@ -319,62 +298,54 @@
                   </div>
                 </div>
               </div>
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-top:8px;flex-wrap:wrap;">
-                <label style="display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#57534E;cursor:pointer;">
-                  <input type="checkbox" id="sp-toggle-scale-children" checked style="accent-color:#C84B44;" />
-                  <span>Scale child fonts &amp; images on resize</span>
-                </label>
-                <button type="button" class="sp-scale-chip" id="sp-btn-lock-container" title="Lock element % coords, cqw font & parent picture aspect-ratio">Lock % + cqw</button>
+              <button type="button" class="sp-scale-chip" id="sp-btn-lock-container" title="Lock element % coords, cqw font & parent picture aspect-ratio">Lock % + cqw</button>
+
+              <div class="sp-website-palette-bar">
+                <div class="sp-website-palette-header">
+                  <span class="sp-color-label">Website Colors</span>
+                  <div class="sp-website-palette-actions">
+                    <button type="button" class="sp-text-arrow-btn" id="sp-btn-drawer-eyedropper" title="Pick color anywhere on screen (Eyedropper)">
+                      Pick &rarr;
+                    </button>
+                    <button type="button" class="sp-text-arrow-btn" id="sp-btn-drawer-open-palette" title="Open full palette picker modal">
+                      All Colors &rarr;
+                    </button>
+                  </div>
+                </div>
+                <div class="sp-website-swatches-strip" id="sp-drawer-website-swatches"></div>
+              </div>
+
+              <div class="sp-visbug-align-bar">
+                <span class="sp-color-label">Alignment</span>
+                <div class="sp-visbug-align-actions">
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="left">Left →</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="center">Center →</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="right">Right →</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="between">Distribute →</button>
+                </div>
+              </div>
+
+              <div class="sp-css-quick-box">
+                <span class="sp-color-label">Element CSS Rules</span>
+                <div class="sp-css-quick-row">
+                  <input type="text" class="sp-input" id="sp-element-css" placeholder="e.g. font-size: 20px; font-weight: bold;">
+                  <button type="button" class="sp-text-arrow-btn" id="sp-btn-apply-css">Apply →</button>
+                </div>
+              </div>
+
+              <div class="sp-transform-code-box">
+                <div class="sp-transform-code-header">
+                  <span class="sp-color-label">Transform Element Code</span>
+                  <button type="button" class="sp-text-arrow-btn" id="sp-btn-apply-transform">Apply Code →</button>
+                </div>
+                <textarea class="sp-transform-textarea" id="sp-transform-code" placeholder="<div>...</div> or text" rows="3"></textarea>
+                <div class="sp-transform-code-footer">
+                  <span class="sp-transform-hint">Edits HTML/text live.</span>
+                  <button type="button" class="sp-text-arrow-btn" id="sp-btn-reset-transform">Reset →</button>
+                </div>
               </div>
             </div>
-          </div>
-
-          <div class="sp-website-palette-bar">
-            <div class="sp-website-palette-header">
-              <span class="sp-color-label">Website Colors</span>
-              <div class="sp-website-palette-actions">
-                <button type="button" class="sp-text-arrow-btn" id="sp-btn-drawer-eyedropper" title="Pick color anywhere on screen (Eyedropper)">
-                  Pick &rarr;
-                </button>
-                <button type="button" class="sp-text-arrow-btn" id="sp-btn-drawer-open-palette" title="Open full palette picker modal">
-                  All Colors &rarr;
-                </button>
-              </div>
-            </div>
-            <div class="sp-website-swatches-strip" id="sp-drawer-website-swatches">
-              <!-- Dynamically populated with top website colors -->
-            </div>
-          </div>
-
-          <div class="sp-visbug-align-bar">
-            <span class="sp-color-label">Alignment</span>
-            <div class="sp-visbug-align-actions">
-              <button type="button" class="sp-text-arrow-btn" data-vb-align="left">Left →</button>
-              <button type="button" class="sp-text-arrow-btn" data-vb-align="center">Center →</button>
-              <button type="button" class="sp-text-arrow-btn" data-vb-align="right">Right →</button>
-              <button type="button" class="sp-text-arrow-btn" data-vb-align="between">Distribute →</button>
-            </div>
-          </div>
-
-          <div class="sp-css-quick-box">
-            <span class="sp-color-label">Element CSS Rules</span>
-            <div class="sp-css-quick-row">
-              <input type="text" class="sp-input" id="sp-element-css" placeholder="e.g. font-size: 20px; font-weight: bold;">
-              <button type="button" class="sp-text-arrow-btn" id="sp-btn-apply-css">Apply →</button>
-            </div>
-          </div>
-
-          <div class="sp-transform-code-box">
-            <div class="sp-transform-code-header">
-              <span class="sp-color-label">Transform Element Code</span>
-              <button type="button" class="sp-text-arrow-btn" id="sp-btn-apply-transform">Apply Code →</button>
-            </div>
-            <textarea class="sp-transform-textarea" id="sp-transform-code" placeholder="<div>...</div> or text" rows="4"></textarea>
-            <div class="sp-transform-code-footer">
-              <span class="sp-transform-hint">Edits HTML/text to transform element live.</span>
-              <button type="button" class="sp-text-arrow-btn" id="sp-btn-reset-transform">Reset →</button>
-            </div>
-          </div>
+          </details>
         </div>
       </div>
     </div>
@@ -447,6 +418,7 @@
     state.isEnabled = true;
     state.activeToolMode = mode;
     syncDockUI(mode);
+    window.dispatchEvent(new CustomEvent("stylepeek:launched", { detail: { mode } }));
 
     document.body.classList.toggle("sp-mode-move", mode === "move");
 
@@ -469,9 +441,11 @@
   }
 
   function turnOffStylePeek() {
+    if (isMobileTaskbarMode) setMobileTaskbarMode(false);
     state.isEnabled = false;
     state.activeToolMode = null;
     syncDockUI(null);
+    window.dispatchEvent(new CustomEvent("stylepeek:closed"));
     document.body.classList.remove("sp-mode-move");
     if (typeof window.clearPassthroughFrontNodes === "function") window.clearPassthroughFrontNodes();
     if (typeof window.clearMultiSelection === "function") window.clearMultiSelection();
@@ -570,11 +544,18 @@
           closeAllPopups();
           showToast("Click blank space to add text, or drop an image file");
         } else if (tool === "style") {
-          closeAllPopups("drawer");
-          drawer.classList.add("sp-open");
+          const isOpen = drawer.classList.contains("sp-open");
+          closeAllPopups();
+          if (!isOpen) drawer.classList.add("sp-open");
         } else if (tool === "palette") {
+          const palEl = document.getElementById("sp-palette-modal");
+          const wasOpen = Boolean(palEl && palEl.style.display !== "none");
           closeAllPopups("paletteModal");
-          if (typeof window.openPaletteModal === "function") window.openPaletteModal();
+          if (wasOpen) {
+            if (typeof window.closePaletteModal === "function") window.closePaletteModal();
+          } else {
+            if (typeof window.openPaletteModal === "function") window.openPaletteModal();
+          }
         } else if (tool === "delete") {
           showToast("Delete mode active — click any element to delete (Ctrl+Z to undo)");
         }
@@ -599,6 +580,13 @@
     dockPowerBtn?.addEventListener("click", () => {
       if (window.spPlayKeyClick) window.spPlayKeyClick(140);
       turnOffStylePeek();
+    });
+
+    root.querySelector("#sp-drawer-close")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      drawer.classList.remove("sp-open");
+      if (window.spPlayKeyClick) window.spPlayKeyClick(140);
     });
   }
 
@@ -742,7 +730,7 @@
     } else if (e.key.toLowerCase() === "p") {
       e.preventDefault();
       if (typeof window.togglePaletteModal === "function") window.togglePaletteModal();
-    } else if (e.key.toLowerCase() === "d" || e.key === "Delete") {
+    } else if (e.key.toLowerCase() === "d" || e.key === "Delete" || e.key === "Backspace") {
       if (state.selectedEl) {
         e.preventDefault();
         if (typeof window.deleteElementNode === "function") window.deleteElementNode(state.selectedEl);
@@ -750,173 +738,226 @@
     }
   }, true);
 
-  /* ── Mobile Console Taskbar & Adjuster Engine ── */
-  let isMobileTaskbarMode = window.innerWidth <= 768;
+  /* ── 1-Click Mobile Phone Viewport Mode (Dock Stays OUTSIDE the Phone Frame) ── */
+  let isMobileTaskbarMode = false;
+  let mobileWidthPx = 390;
+  let mobileHeightPx = 844;
+  let mobileStyleEl = null;
+  let mobileBarEl = null;
+
+  function applyMobileViewportCss(w, h) {
+    mobileWidthPx = Math.max(280, Math.min(900, Number(w) || 390));
+    mobileHeightPx = Math.max(480, Math.min(1200, Number(h) || 844));
+    if (!mobileStyleEl) {
+      mobileStyleEl = document.createElement("style");
+      mobileStyleEl.id = "sp-mobile-viewport-style";
+      mobileStyleEl.setAttribute("data-sp-ui", "true");
+      document.head.appendChild(mobileStyleEl);
+    }
+    mobileStyleEl.textContent = `
+      html {
+        background: #111115 !important;
+        min-height: 100vh !important;
+        overflow-y: auto !important;
+      }
+      body {
+        width: ${mobileWidthPx}px !important;
+        max-width: ${mobileWidthPx}px !important;
+        min-height: ${mobileHeightPx}px !important;
+        margin: 56px auto 28px auto !important;
+        border-radius: 34px !important;
+        box-shadow: 0 0 0 10px #22222A, 0 26px 64px rgba(0, 0, 0, 0.55) !important;
+        overflow-x: hidden !important;
+        position: relative !important;
+        transform: translateZ(0) !important;
+      }
+      body > *:not(#sp-root):not(#sp-panel):not(#sp-palette-modal) {
+        max-width: 100% !important;
+      }
+    `;
+  }
+
+  function removeMobilePhoneBar() {
+    if (mobileBarEl) { mobileBarEl.remove(); mobileBarEl = null; }
+  }
+
+  function mountMobilePhoneBar() {
+    removeMobilePhoneBar();
+    mobileBarEl = document.createElement("div");
+    mobileBarEl.id = "sp-mobile-phone-bar";
+    mobileBarEl.setAttribute("data-sp-ui", "true");
+    mobileBarEl.style.cssText = [
+      "position:fixed",
+      "top:10px",
+      "left:50%",
+      "transform:translateX(-50%)",
+      "z-index:2147483647",
+      "display:flex",
+      "align-items:center",
+      "gap:8px",
+      "padding:6px 10px",
+      "border-radius:10px",
+      "background:#1B1B22",
+      "color:#F4F4F5",
+      "border:1px solid #32323E",
+      "box-shadow:0 8px 24px rgba(0,0,0,0.45)",
+      "font:600 11.5px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif"
+    ].join(";");
+
+    mobileBarEl.innerHTML = `
+      <span style="color:#7CE0D3;font-family:monospace;font-weight:800;">MOBILE</span>
+      <select id="sp-mob-preset" style="background:#111115;color:#F4F4F5;border:1px solid #3A3A46;border-radius:6px;padding:4px 6px;font-size:11px;">
+        <option value="390x844">iPhone 16 (390×844)</option>
+        <option value="412x915">Pixel 9 (412×915)</option>
+        <option value="360x780">Galaxy S24 (360×780)</option>
+        <option value="375x667">iPhone SE (375×667)</option>
+      </select>
+      <input id="sp-mob-custom-w" type="number" value="${mobileWidthPx}" min="280" max="900" title="Custom width (px)" style="width:54px;background:#111115;color:#F4F4F5;border:1px solid #3A3A46;border-radius:6px;padding:4px 5px;font:600 11px monospace;">
+      <button type="button" id="sp-mob-stamp" style="background:#103833;color:#7CE0D3;border:1px solid #2A6F66;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:700;cursor:pointer;">Stamp vw/dvh</button>
+      <button type="button" id="sp-mob-copy-spec" style="background:#27272F;color:#F4F4F5;border:1px solid #3A3A46;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:700;cursor:pointer;">Copy Spec</button>
+      <button type="button" id="sp-mob-exit" style="background:#C84B44;color:#FFF;border:none;border-radius:6px;padding:5px 9px;font-size:11px;font-weight:700;cursor:pointer;">Exit Mobile</button>
+    `;
+    document.documentElement.appendChild(mobileBarEl);
+
+    mobileBarEl.querySelector("#sp-mob-preset")?.addEventListener("change", (e) => {
+      const [w, h] = String(e.target.value || "390x844").split("x").map(Number);
+      mobileBarEl.querySelector("#sp-mob-custom-w").value = w;
+      applyMobileViewportCss(w, h);
+    });
+    mobileBarEl.querySelector("#sp-mob-custom-w")?.addEventListener("input", (e) => {
+      applyMobileViewportCss(Number(e.target.value) || 390, mobileHeightPx);
+    });
+    mobileBarEl.querySelector("#sp-mob-stamp")?.addEventListener("click", () => {
+      const on = spToggleResponsiveScreenshotOverlay();
+      showToast(on ? "vw / dvh overlay ON — ready to screenshot!" : "vw / dvh overlay hidden");
+    });
+    mobileBarEl.querySelector("#sp-mob-copy-spec")?.addEventListener("click", async () => {
+      const spec = spBuildResponsiveLayoutSpec();
+      try { await navigator.clipboard.writeText(spec); showToast("Copied responsive vw/dvh spec!"); } catch {}
+    });
+    mobileBarEl.querySelector("#sp-mob-exit")?.addEventListener("click", () => setMobileTaskbarMode(false));
+  }
 
   function setMobileTaskbarMode(enable) {
     isMobileTaskbarMode = enable;
-    if (sidebarDock) {
-      sidebarDock.classList.toggle("sp-console-taskbar", enable);
+    state.useResponsiveUnits = enable;
+
+    if (enable) {
+      // Mount #sp-root on <html> so the StylePeek dock stays OUTSIDE the <body> phone frame!
+      if (root && root.parentNode !== document.documentElement) {
+        document.documentElement.appendChild(root);
+      }
+      applyMobileViewportCss(mobileWidthPx, mobileHeightPx);
+      mountMobilePhoneBar();
+      if (sidebarDock) {
+        sidebarDock.classList.remove("sp-console-taskbar");
+        sidebarDock.style.setProperty("display", "flex", "important");
+        sidebarDock.style.top = "76px";
+        sidebarDock.style.right = "22px";
+        sidebarDock.style.left = "auto";
+        sidebarDock.style.bottom = "auto";
+      }
+    } else {
+      if (mobileStyleEl) { mobileStyleEl.remove(); mobileStyleEl = null; }
+      removeMobilePhoneBar();
+      document.getElementById("sp-responsive-stamp-layer")?.remove();
+      if (sidebarDock) {
+        sidebarDock.classList.remove("sp-console-taskbar");
+        sidebarDock.style.bottom = "auto";
+        sidebarDock.style.top = "76px";
+        sidebarDock.style.right = "18px";
+        sidebarDock.style.left = "auto";
+      }
     }
+
     if (root) {
       root.classList.toggle("sp-mobile-view", enable);
     }
     const modeBtn = root.querySelector("#sp-dock-view-mode");
     if (modeBtn) {
       modeBtn.innerHTML = enable ? SP_ICONS.desktop : SP_ICONS.mobile;
-      modeBtn.title = enable ? "Switch to Floating Sidebar Dock" : "Switch to Mobile Console Taskbar";
-    }
-    if (enable) {
-      sidebarDock.style.top = "auto";
-      sidebarDock.style.left = "0";
-      sidebarDock.style.right = "0";
-      sidebarDock.style.bottom = "0";
-    } else {
-      sidebarDock.style.bottom = "auto";
-      sidebarDock.style.top = "76px";
-      sidebarDock.style.right = "18px";
-      sidebarDock.style.left = "auto";
+      modeBtn.title = enable ? "Exit Mobile Phone View (Back to Desktop)" : "Switch to Mobile Phone View (Dock Outside)";
     }
   }
 
-  function syncMobileAdjuster(el, w, h) {
-    const adjuster = root.querySelector("#sp-mobile-adjuster");
-    if (!adjuster) return;
-    if (!el || !state.isEnabled) {
-      adjuster.classList.remove("sp-mob-visible");
-      return;
+  /* ── Responsive vw / dvh Screenshot Overlay & AI Spec Builder ── */
+  function spBuildResponsiveLayoutSpec() {
+    const vw = Math.max(1, window.innerWidth || 390);
+    const vh = Math.max(1, window.innerHeight || 844);
+    const edited = Array.from(document.querySelectorAll('[data-sp-responsive-edited="true"]'));
+    if (!edited.length && state.selectedEl) edited.push(state.selectedEl);
+    const lines = [
+      `# Responsive Mobile Layout Spec (${vw}x${vh} — 100vw x 100dvh)`,
+      `URL: ${location.href}`,
+      `Units: viewport-relative (vw / dvh) so layout scales across mobile screens.`,
+      ""
+    ];
+    for (const el of edited) {
+      if (!el || (window.isOwn && window.isOwn(el))) continue;
+      const r = el.getBoundingClientRect();
+      const cs = window.getComputedStyle(el);
+      const sel = window.getElementSelector ? window.getElementSelector(el) : el.tagName.toLowerCase();
+      const leftVw = ((r.left / vw) * 100).toFixed(1);
+      const topDvh = ((r.top / vh) * 100).toFixed(1);
+      const widthVw = ((r.width / vw) * 100).toFixed(1);
+      const heightDvh = ((r.height / vh) * 100).toFixed(1);
+      const fontDvh = ((parseFloat(cs.fontSize) / vh) * 100).toFixed(2);
+      const tr = el.style.getPropertyValue("translate") || "none";
+      lines.push(`- \`${sel}\`: pos=(${leftVw}vw, ${topDvh}dvh), size=(${widthVw}vw × ${heightDvh}dvh), font=${fontDvh}dvh, translate=${tr}`);
     }
-    const tagStr = el.tagName ? el.tagName.toLowerCase() : "element";
-    const clsStr = window.getPrimaryClass ? window.getPrimaryClass(el) : "";
-    const mobTag = root.querySelector("#sp-mob-tag");
-    const mobName = root.querySelector("#sp-mob-name");
-    const mobDim = root.querySelector("#sp-mob-dim");
-    if (mobTag) mobTag.textContent = tagStr;
-    if (mobName) mobName.textContent = clsStr || (el.id ? "#" + el.id : "");
-    if (mobDim) mobDim.textContent = `${Math.round(w)}×${Math.round(h)}`;
+    return lines.join("\n");
+  }
 
-    // Show adjuster if on mobile view or taskbar mode
-    if (isMobileTaskbarMode || window.innerWidth <= 768) {
-      adjuster.classList.add("sp-mob-visible");
+  function spToggleResponsiveScreenshotOverlay() {
+    const existing = document.getElementById("sp-responsive-stamp-layer");
+    if (existing) {
+      existing.remove();
+      return false;
     }
+    const vw = Math.max(1, window.innerWidth || 390);
+    const vh = Math.max(1, window.innerHeight || 844);
+    const layer = document.createElement("div");
+    layer.id = "sp-responsive-stamp-layer";
+    layer.setAttribute("data-sp-ui", "true");
+    layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483645;";
+
+    const header = document.createElement("div");
+    header.textContent = `RESPONSIVE VIEWPORT · ${vw}×${vh} (100vw × 100dvh)`;
+    header.style.cssText = "position:fixed;top:6px;left:6px;background:rgba(20,20,23,0.9);color:#7CE0D3;border:1px solid #2A6F66;font:700 10px/1 monospace;padding:4px 7px;border-radius:6px;";
+    layer.appendChild(header);
+
+    const edited = Array.from(document.querySelectorAll('[data-sp-responsive-edited="true"]'));
+    if (!edited.length && state.selectedEl) edited.push(state.selectedEl);
+    for (const el of edited) {
+      if (!el || (window.isOwn && window.isOwn(el))) continue;
+      const r = el.getBoundingClientRect();
+      const leftVw = ((r.left / vw) * 100).toFixed(1);
+      const topDvh = ((r.top / vh) * 100).toFixed(1);
+      const widthVw = ((r.width / vw) * 100).toFixed(1);
+      const heightDvh = ((r.height / vh) * 100).toFixed(1);
+      const tag = document.createElement("div");
+      tag.textContent = `${leftVw}vw, ${topDvh}dvh · ${widthVw}vw×${heightDvh}dvh`;
+      tag.style.cssText = `position:fixed;left:${Math.max(4, Math.min(vw - 180, r.left))}px;top:${Math.max(26, r.top - 18)}px;background:#18181B;color:#FAF9F6;border:1px solid #C84B44;font:700 9.5px/1 monospace;padding:3px 6px;border-radius:4px;white-space:nowrap;`;
+      layer.appendChild(tag);
+    }
+    document.body.appendChild(layer);
+    return true;
+  }
+
+  window.spBuildResponsiveLayoutSpec = spBuildResponsiveLayoutSpec;
+  window.spToggleResponsiveScreenshotOverlay = spToggleResponsiveScreenshotOverlay;
+
+  function syncMobileAdjuster() {
+    // Removed white bottom bar per user request
   }
   window.syncMobileAdjuster = syncMobileAdjuster;
 
   function initMobileTaskbar() {
-    let manualMobileOverride = false;
-    setMobileTaskbarMode(window.innerWidth <= 768);
-
-    window.addEventListener("resize", () => {
-      if (manualMobileOverride) return;
-      if (window.innerWidth <= 768 && !isMobileTaskbarMode) {
-        setMobileTaskbarMode(true);
-      } else if (window.innerWidth > 768 && isMobileTaskbarMode) {
-        setMobileTaskbarMode(false);
-      }
-    });
-
     const modeBtn = root.querySelector("#sp-dock-view-mode");
     modeBtn?.addEventListener("click", () => {
-      manualMobileOverride = true;
       setMobileTaskbarMode(!isMobileTaskbarMode);
       if (window.spPlayKeyClick) window.spPlayKeyClick(200);
-      showToast(isMobileTaskbarMode ? "Switched to Mobile Console Taskbar" : "Switched to Floating Sidebar Dock");
-    });
-
-    // Wire Mobile Adjuster controls
-    const adjuster = root.querySelector("#sp-mobile-adjuster");
-    adjuster?.querySelector("#sp-mob-adjuster-close")?.addEventListener("click", () => {
-      adjuster.classList.remove("sp-mob-visible");
-    });
-
-    function mobStepSize(deltaW, deltaH) {
-      if (!state.selectedEl) {
-        showToast("Select an element or icon first");
-        return;
-      }
-      const r = state.selectedEl.getBoundingClientRect();
-      const curW = Math.round(r.width);
-      const curH = Math.round(r.height);
-      const stepW = curW <= 24 ? Math.sign(deltaW) * 2 : deltaW;
-      const stepH = curH <= 24 ? Math.sign(deltaH) * 2 : deltaH;
-      const newW = Math.max(8, curW + stepW);
-      const newH = Math.max(8, curH + stepH);
-
-      if (window.applySizeToElement) {
-        window.applySizeToElement(state.selectedEl, newW, newH);
-      } else {
-        state.selectedEl.style.width = newW + "px";
-        state.selectedEl.style.height = newH + "px";
-      }
-
-      if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
-      syncMobileAdjuster(state.selectedEl, newW, newH);
-
-      const inputW = document.getElementById("sp-input-width");
-      const inputH = document.getElementById("sp-input-height");
-      if (inputW) inputW.value = newW;
-      if (inputH) inputH.value = newH;
-
-      if (window.spPlayKeyClick) window.spPlayKeyClick(240);
-    }
-
-    adjuster?.querySelector("#sp-mob-w-minus")?.addEventListener("click", () => mobStepSize(-4, 0));
-    adjuster?.querySelector("#sp-mob-w-plus")?.addEventListener("click", () => mobStepSize(4, 0));
-    adjuster?.querySelector("#sp-mob-h-minus")?.addEventListener("click", () => mobStepSize(0, -4));
-    adjuster?.querySelector("#sp-mob-h-plus")?.addEventListener("click", () => mobStepSize(0, 4));
-
-    adjuster?.querySelectorAll(".sp-mob-scale-btn").forEach(btn => {
-      btn.addEventListener("click", () => {
-        if (!state.selectedEl) {
-          showToast("Select an element or icon first");
-          return;
-        }
-        const scale = parseFloat(btn.dataset.scale) || 1.0;
-        const r = state.selectedEl.getBoundingClientRect();
-        const baseW = Math.round(r.width);
-        const baseH = Math.round(r.height);
-        const scaledW = Math.max(8, Math.round(baseW * scale));
-        const scaledH = Math.max(8, Math.round(baseH * scale));
-
-        if (window.applySizeToElement) {
-          window.applySizeToElement(state.selectedEl, scaledW, scaledH, scale);
-        }
-        if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
-        syncMobileAdjuster(state.selectedEl, scaledW, scaledH);
-        if (window.spPlayKeyClick) window.spPlayKeyClick(260);
-        showToast(`Scaled to ${scale}x (${scaledW}×${scaledH}px)`);
-      });
-    });
-
-    adjuster?.querySelector("#sp-mob-act-text")?.addEventListener("click", () => {
-      if (state.selectedEl && typeof window.startInlineTextEdit === "function") {
-        window.startInlineTextEdit(state.selectedEl);
-      }
-    });
-
-    adjuster?.querySelector("#sp-mob-act-style")?.addEventListener("click", () => {
-      if (drawer) {
-        closeAllPopups("drawer");
-        drawer.classList.add("sp-open");
-      }
-    });
-
-    adjuster?.querySelector("#sp-mob-act-code")?.addEventListener("click", () => {
-      if (state.selectedEl && typeof window.openCodeModal === "function") {
-        window.openCodeModal(state.selectedEl);
-      }
-    });
-
-    adjuster?.querySelector("#sp-mob-act-delete")?.addEventListener("click", () => {
-      if (state.selectedEl && typeof window.deleteElementNode === "function") {
-        window.deleteElementNode(state.selectedEl);
-      }
-    });
-
-    adjuster?.querySelector("#sp-mob-act-undo")?.addEventListener("click", () => {
-      if (typeof window.performUndo === "function") {
-        window.performUndo();
-      }
+      showToast(isMobileTaskbarMode ? "Mobile Phone View active — dock is outside the phone" : "Returned to Desktop View");
     });
   }
 

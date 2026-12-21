@@ -86,10 +86,12 @@
   }
 
   function scheduleToastCheck() {
+    if (!SP.state || !SP.state.isEnabled) return;
     if (dismissedByUser || detectedModels.size === 0) return;
     if (renderCheckTimer) clearTimeout(renderCheckTimer);
     renderCheckTimer = setTimeout(() => {
       renderCheckTimer = null;
+      if (!SP.state || !SP.state.isEnabled) return;
       if (dismissedByUser || detectedModels.size === 0) return;
       if (!document.body) return;
       // Show toast when a 3D surface is rendered on screen (or explicit <model-viewer>/<spline-viewer> exists)
@@ -257,6 +259,17 @@
   window.addEventListener("__stylepeek_3d_model_detected", (e) => {
     const d = e && e.detail;
     if (d && d.url) register3DModel(d.url, d.format || "", d.size || 0);
+  });
+
+  // Only surface 3D toast once Studio is launched; hide when Studio closes
+  window.addEventListener("stylepeek:launched", () => {
+    dismissedByUser = false;
+    scanExistingResourcesAndTags();
+    scheduleToastCheck();
+  });
+  window.addEventListener("stylepeek:closed", () => {
+    if (toastEl) toastEl.remove();
+    toastEl = null;
   });
 
   // 2. Watch all PerformanceObserver resource entries globally

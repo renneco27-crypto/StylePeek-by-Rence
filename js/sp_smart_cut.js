@@ -208,12 +208,25 @@
     document.body.appendChild(clone);
 
     // 2. Punch the matching transparent "half-eaten" hole in the original element (background stays intact!)
+    const oldMask = el.style.getPropertyValue("mask");
+    const oldWebkitMask = el.style.getPropertyValue("-webkit-mask");
     el.style.setProperty("mask", `url(#${maskId})`, "important");
     el.style.setProperty("-webkit-mask", `url(#${maskId})`, "important");
 
+    if (SP.state && Array.isArray(SP.state.undoStack)) {
+      SP.state.undoStack.push({
+        type: "smart-cut",
+        originalEl: el,
+        cloneEl: clone,
+        maskEl: mask,
+        oldMask,
+        oldWebkitMask
+      });
+    }
+
     if (typeof window.selectElement === "function") window.selectElement(clone, false, false);
     if (typeof window.showToast === "function") {
-      window.showToast(`Smart Cut (${shape.label}) — drag or resize your cutout piece!`);
+      window.showToast(`Smart Cut (${shape.label}) — drag or resize your cutout piece! (Ctrl+Z to undo)`);
     }
   }
 

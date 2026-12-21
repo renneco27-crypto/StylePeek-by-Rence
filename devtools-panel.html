@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>StylePeek — Mobile &amp; Responsive Sidebar</title>
+  <style>
+    :root {
+      --bg: #141417;
+      --surface: #1E1E24;
+      --border: #2E2E36;
+      --ink: #F4F4F5;
+      --muted: #A1A1AA;
+      --accent: #C84B44;
+      --mint: #7CE0D3;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 12px;
+      padding: 10px;
+      line-height: 1.4;
+    }
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      margin-bottom: 10px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand { font-weight: 800; font-size: 13px; letter-spacing: -0.01em; }
+    .vp-pill {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--mint);
+      background: #102B28;
+      border: 1px solid #1E4D47;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px;
+      margin-bottom: 10px;
+    }
+    .card-title {
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .tool-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    button {
+      background: #27272F;
+      color: var(--ink);
+      border: 1px solid #3A3A46;
+      border-radius: 7px;
+      padding: 7px 8px;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    button:hover { background: #32323D; }
+    button.active { background: var(--accent); border-color: #E0665F; color: #FFF; }
+    button.primary {
+      width: 100%;
+      background: var(--accent);
+      border-color: #A83832;
+      color: #FFF;
+      font-weight: 700;
+      padding: 9px 10px;
+    }
+    button.mint {
+      width: 100%;
+      background: #103833;
+      border-color: #2A6F66;
+      color: var(--mint);
+      font-weight: 700;
+    }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 8px; }
+    .row:last-child { margin-bottom: 0; }
+    label.field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--muted); }
+    input[type="text"], input[type="number"], select {
+      width: 100%;
+      background: #121216;
+      color: var(--ink);
+      border: 1px solid #353540;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+    input[type="color"] {
+      width: 100%;
+      height: 30px;
+      border: 1px solid #353540;
+      border-radius: 6px;
+      background: #121216;
+      padding: 2px;
+      cursor: pointer;
+    }
+    .nudge-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 5px;
+      max-width: 170px;
+      margin: 0 auto;
+    }
+    .selected-tag {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--mint);
+      word-break: break-all;
+    }
+    .status {
+      font-family: var(--mono);
+      font-size: 10.5px;
+      color: var(--muted);
+      margin-top: 6px;
+      min-height: 16px;
+    }
+    .toggle-line {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11.5px;
+      margin-top: 6px;
+    }
+    .toggle-line input { accent-color: var(--accent); width: 15px; height: 15px; }
+  </style>
+</head>
+<body>
+  <div class="top-bar">
+    <span class="brand">StylePeek · Outside Mobile</span>
+    <span id="vpBadge" class="vp-pill">0×0</span>
+  </div>
+
+  <!-- 1. Canvas Tools (Dock stays hidden on mobile page!) -->
+  <div class="card">
+    <div class="card-title">
+      <span>Canvas Tools</span>
+      <button type="button" id="btnHideDock" style="padding:2px 7px;font-size:10px;">Hide On-Page Dock</button>
+    </div>
+    <div class="tool-grid">
+      <button type="button" data-mode="inspect" class="active">Inspect</button>
+      <button type="button" data-mode="move">Drag</button>
+      <button type="button" data-mode="resize">Resize</button>
+      <button type="button" id="btnEditText">Edit Text</button>
+      <button type="button" id="btnDelete">Delete</button>
+      <button type="button" id="btnUndo">Undo</button>
+    </div>
+    <label class="toggle-line">
+      <span>Use responsive units (<code>vw</code> / <code>dvh</code>)</span>
+      <input type="checkbox" id="chkResponsiveUnits" checked>
+    </label>
+  </div>
+
+  <!-- 2. Selected Element (synced with DevTools $0 OR StylePeek click) -->
+  <div class="card">
+    <div class="card-title">
+      <span>Selected Element</span>
+      <button type="button" id="btnSyncSel" style="padding:2px 7px;font-size:10px;">Sync $0</button>
+    </div>
+    <div id="selLabel" class="selected-tag">Click any element on the mobile page or Elements tree</div>
+  </div>
+
+  <!-- 3. Typography & Colors -->
+  <div class="card">
+    <div class="card-title"><span>Font &amp; Colors</span></div>
+    <div class="row">
+      <label class="field">Font Size (dvh / vw)
+        <input type="text" id="inpFontSize" placeholder="e.g. 2.2dvh or clamp(...)">
+      </label>
+      <label class="field">Font Weight
+        <select id="selFontWeight">
+          <option value="">Keep</option>
+          <option value="400">400 Regular</option>
+          <option value="500">500 Medium</option>
+          <option value="600">600 SemiBold</option>
+          <option value="700">700 Bold</option>
+          <option value="800">800 ExtraBold</option>
+        </select>
+      </label>
+    </div>
+    <div class="row">
+      <label class="field">Text Color
+        <input type="color" id="inpColor" value="#1C1C1E">
+      </label>
+      <label class="field">Background Fill
+        <input type="color" id="inpBg" value="#FFFFFF">
+      </label>
+    </div>
+    <div class="row">
+      <label class="field">Width (vw / %)
+        <input type="text" id="inpWidth" placeholder="e.g. 88vw">
+      </label>
+      <label class="field">Border Radius (px)
+        <input type="text" id="inpRadius" placeholder="e.g. 12px">
+      </label>
+    </div>
+  </div>
+
+  <!-- 4. Responsive Position Nudge (vw / dvh) -->
+  <div class="card">
+    <div class="card-title">
+      <span>Responsive Nudge (vw / dvh)</span>
+      <span style="font-family:var(--mono);font-size:10px;color:var(--mint);">Step: 1%</span>
+    </div>
+    <div class="nudge-grid">
+      <div></div>
+      <button type="button" data-nudge="up">↑ dvh</button>
+      <div></div>
+      <button type="button" data-nudge="left">← vw</button>
+      <button type="button" id="btnResetPos" style="font-size:10px;">Reset</button>
+      <button type="button" data-nudge="right">vw →</button>
+      <div></div>
+      <button type="button" data-nudge="down">↓ dvh</button>
+      <div></div>
+    </div>
+  </div>
+
+  <!-- 5. Responsive Screenshot Stamp & AI Diff -->
+  <div class="card">
+    <div class="card-title"><span>Responsive Screenshot Spec</span></div>
+    <div style="display:flex;flex-direction:column;gap:7px;">
+      <button type="button" id="btnStampOverlay" class="mint">Toggle vw / dvh Screenshot Overlay</button>
+      <button type="button" id="btnCopyResponsiveSpec" class="primary">Copy Responsive Layout Spec (vw / dvh)</button>
+    </div>
+    <div id="statusMsg" class="status">Ready — mobile canvas stays 100% clear.</div>
+  </div>
+
+  <script src="devtools-panel.js"></script>
+</body>
+</html>
