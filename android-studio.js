@@ -487,14 +487,39 @@
       const cfg = collectAppConfig();
       let sourceWebZip = null;
       if (cfg.mode === "offline" && sourceTabId && typeof chrome !== "undefined" && chrome.scripting) {
-        setBuildStatus("Capturing active tab HTML for offline bundle...");
-        const [{ result: html } = {}] = await chrome.scripting.executeScript({
-          target: { tabId: sourceTabId },
-          func: () => "<!DOCTYPE html>\n" + document.documentElement.outerHTML
-        }).catch(() => [{}]);
-        if (html) {
+        setBuildStatus("Capturing full offline HTML, CSS, images & scripts via StylePeek engine...");
+        let capturedHtml = "";
+        try {
+          let capRes = await chrome.tabs.sendMessage(sourceTabId, {
+            action: "captureViewport",
+            options: { keepScripts: true, autoScroll: true, returnHtmlOnly: true }
+          }).catch(() => null);
+          if (!capRes?.success || !capRes?.html) {
+            const spFiles = [
+              "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js",
+              "js/sp_deep_layers.js", "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js",
+              "js/sp_inspect.js", "js/sp_tech_capture.js", "content.js"
+            ];
+            await chrome.scripting.executeScript({ target: { tabId: sourceTabId }, files: spFiles }).catch(() => {});
+            capRes = await chrome.tabs.sendMessage(sourceTabId, {
+              action: "captureViewport",
+              options: { keepScripts: true, autoScroll: true, returnHtmlOnly: true }
+            }).catch(() => null);
+          }
+          if (capRes?.success && capRes?.html) capturedHtml = capRes.html;
+        } catch {}
+
+        if (!capturedHtml) {
+          const [{ result: html } = {}] = await chrome.scripting.executeScript({
+            target: { tabId: sourceTabId },
+            func: () => "<!DOCTYPE html>\n" + document.documentElement.outerHTML
+          }).catch(() => [{}]);
+          capturedHtml = html || "";
+        }
+
+        if (capturedHtml) {
           sourceWebZip = new JSZip();
-          sourceWebZip.file("index.html", html);
+          sourceWebZip.file("index.html", capturedHtml);
         }
       }
 

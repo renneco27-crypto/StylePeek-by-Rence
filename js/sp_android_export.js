@@ -968,13 +968,23 @@ if (-not $target) { $target = Read-Host "Enter phone Wireless ADB IP:PORT (e.g. 
 ${pairAddr && pairCode ? `& $adb pair "${pairAddr}" "${pairCode}"` : ""}
 Write-Host "Connecting via Wireless ADB to $target..." -ForegroundColor Cyan
 & $adb connect $target
-& $adb -s $target install -r $apkPath
+$installOut = & $adb -s $target install -r $apkPath 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -and $installOut -match "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+    Write-Host "Old test signature detected — migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
+    & $adb -s $target uninstall ${pkgId} | Out-Null
+    & $adb -s $target install -r $apkPath
+} elseif ($LASTEXITCODE -ne 0) { throw $installOut }
 & $adb -s $target shell monkey -p ${pkgId} -c android.intent.category.LAUNCHER 1
 ` : `
 Write-Host "Plug in your phone via USB (USB Debugging enabled)..." -ForegroundColor Cyan
 & $adb devices
 & $adb wait-for-device
-& $adb install -r $apkPath
+$installOut = & $adb install -r $apkPath 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0 -and $installOut -match "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+    Write-Host "Old test signature detected — migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
+    & $adb uninstall ${pkgId} | Out-Null
+    & $adb install -r $apkPath
+} elseif ($LASTEXITCODE -ne 0) { throw $installOut }
 & $adb shell monkey -p ${pkgId} -c android.intent.category.LAUNCHER 1
 `}
 Write-Host "Installed & launched ${cfg.appName || "App"} on your phone!" -ForegroundColor Green
