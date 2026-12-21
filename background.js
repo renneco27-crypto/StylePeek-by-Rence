@@ -1177,6 +1177,45 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           const relativeMap = {};
           let bundledCount = 0;
 
+          // 0. Bundle ALL same-origin runtime resources (JS modules, Three.js vendor scripts, .woff2 fonts, .exr/.hdr env maps, .glb/.gltf/.bin/.wasm)
+          // preserving their exact relative paths so running on http://127.0.0.1:8080 has ZERO CORS errors!
+          const originPrefix = location.origin;
+          const bundledRelPaths = new Set();
+          const SAME_ORIGIN_ASSET_RE = /\.(js|mjs|css|woff2?|ttf|otf|glb|gltf|bin|wasm|hdr|exr|txt|json|png|jpe?g|webp|svg|avif|ico)(\?|#|$)/i;
+          const candidateUrls = new Set();
+          try {
+            for (const pe of performance.getEntriesByType("resource") || []) {
+              if (pe?.name && pe.name.startsWith(originPrefix + "/") && SAME_ORIGIN_ASSET_RE.test(pe.name)) {
+                candidateUrls.add(pe.name);
+              }
+            }
+          } catch {}
+          // Also scan <script src>, <link href> in htmlOut for same-origin URLs
+          try {
+            const originRe = new RegExp(originPrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "/[^\"'\\s<>)]+", "g");
+            const matches = htmlOut.match(originRe) || [];
+            for (const u of matches) {
+              if (SAME_ORIGIN_ASSET_RE.test(u)) candidateUrls.add(u);
+            }
+          } catch {}
+
+          for (const absUrl of Array.from(candidateUrls).slice(0, 120)) {
+            try {
+              const u = new URL(absUrl);
+              const cleanRel = decodeURIComponent(u.pathname).replace(/^\/+/, "");
+              if (!cleanRel || cleanRel.endsWith("/") || bundledRelPaths.has(cleanRel)) continue;
+              const r = await fetch(absUrl).catch(() => null);
+              if (!r || !r.ok) continue;
+              const bytes = new Uint8Array(await r.arrayBuffer());
+              if (bytes.byteLength === 0 || bytes.byteLength > 24 * 1024 * 1024) continue;
+              zip.file(cleanRel, bytes);
+              bundledRelPaths.add(cleanRel);
+              // Rewrite exact URL (with or without ?query) -> ./<cleanRel>
+              htmlOut = htmlOut.split(absUrl).join(`./${cleanRel}`);
+              htmlOut = htmlOut.split(`${originPrefix}/${cleanRel}`).join(`./${cleanRel}`);
+            } catch {}
+          }
+
           for (const m of models) {
             try {
               let bytes = null;
@@ -1184,6 +1223,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
                 const r = await fetch(m.dataUrl);
                 if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
               } else if (/^https?:\/\//i.test(m.url)) {
+                // Skip if already bundled at exact same-origin path above
+                try {
+                  const mu = new URL(m.url);
+                  const mRel = decodeURIComponent(mu.pathname).replace(/^\/+/, "");
+                  if (mu.origin === originPrefix && bundledRelPaths.has(mRel)) {
+                    bundledCount++;
+                    continue;
+                  }
+                } catch {}
                 const r = await fetch(m.url).catch(() => null);
                 if (r && r.ok) bytes = new Uint8Array(await r.arrayBuffer());
               }
