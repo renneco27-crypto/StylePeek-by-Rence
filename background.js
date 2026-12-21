@@ -1251,6 +1251,9 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             }
           };
 
+          // Strip <base href="https://..."> so relative ./assets/images/ and ./assets/models/ resolve locally!
+          htmlOut = htmlOut.replace(/<base\b[^>]*>/gi, "");
+
           // 1. Extract favicon data URI first with clean name "favicon.<ext>"
           htmlOut = htmlOut.replace(
             /(<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["'])(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+)(["'])/gi,
