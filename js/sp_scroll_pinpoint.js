@@ -146,7 +146,8 @@
       containerLabel = "window";
     }
 
-    const pct = Math.max(0, Math.min(100, Math.round((scrollY / maxScroll) * 1000) / 10));
+    const hasScrollbar = docHeight > vh + 4;
+    const pct = hasScrollbar ? Math.max(0, Math.min(100, Math.round((scrollY / maxScroll) * 1000) / 10)) : 0;
     const section = findActiveSection(vw, vh);
     const heading = findVisibleHeading(vh);
 
@@ -166,10 +167,14 @@
       ? decodeURIComponent(location.pathname.split("/").pop() || location.href)
       : (location.origin + location.pathname + location.search);
 
+    const scrollLine = hasScrollbar
+      ? `Scroll (${containerLabel}): y=${scrollY}px / max=${maxScroll}px (${pct}%) | DocHeight: ${docHeight}px | Viewport: ${vw}x${vh}`
+      : `Scroll (${containerLabel}): Single-Viewport Page (no scrollbar) | Viewport: ${vw}x${vh} (100vw x 100dvh)`;
+
     const lines = [
       "[StylePeek Page Pinpoint]",
       `Page: ${pageName}`,
-      `Scroll (${containerLabel}): y=${scrollY}px / max=${maxScroll}px (${pct}%) | DocHeight: ${docHeight}px | Viewport: ${vw}x${vh}`,
+      scrollLine,
       section
         ? `Active Section: ${section.selector} (y=${section.absTop}..${section.absBottom}px, section progress: ${section.localProgress}%)`
         : "Active Section: (top-level document)",
@@ -179,6 +184,7 @@
 
     return {
       pct,
+      hasScrollbar,
       scrollY,
       maxScroll,
       docHeight,
@@ -199,7 +205,7 @@
     hudEl.id = "sp-scroll-pinpoint";
     hudEl.style.cssText = [
       "position:fixed !important",
-      "right:22px !important",
+      "right:78px !important",
       "top:120px !important",
       "z-index:2147483647 !important",
       "background:#1C1C1E !important",
@@ -303,9 +309,12 @@
       : "";
     const centerLine = `<div style="color:#A8A29E !important;margin-top:2px !important;word-break:break-word !important;">Center: ${info.centerSel}</div>`;
 
+    const headerTitle = info.hasScrollbar
+      ? `PINPOINT ${info.pct}% · y=${info.scrollY}px / ${info.maxScroll}px`
+      : `PINPOINT · ${info.vw}×${info.vh} (No Scrollbar)`;
     el.innerHTML = `
       <div style="display:flex !important;align-items:center !important;justify-content:space-between !important;gap:10px !important;margin-bottom:4px !important;">
-        <span style="color:#F87171 !important;font-weight:800 !important;">PINPOINT ${info.pct}% · y=${info.scrollY}px / ${info.maxScroll}px</span>
+        <span style="color:#F87171 !important;font-weight:800 !important;">${headerTitle}</span>
         <button type="button" id="sp-pinpoint-copy-btn" style="background:#C84B44 !important;color:#FFF !important;border:none !important;border-radius:5px !important;padding:3px 7px !important;font:700 10px/1 sans-serif !important;cursor:pointer !important;flex-shrink:0 !important;">Copy AI</button>
       </div>
       ${secLine}
@@ -389,17 +398,19 @@
     window.addEventListener("pointerup", onScrollbarRelease, true);
   }
 
-  async function captureAndCopyPinpoint() {
+  function captureAndCopyPinpoint() {
     const info = computeScrollPinpoint(window);
-    if (state.selectedEl && document.contains(state.selectedEl)) {
-      const selPath = buildShortSelector(state.selectedEl);
-      const sr = state.selectedEl.getBoundingClientRect();
-      const selTxt = (state.selectedEl.innerText || state.selectedEl.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 80);
+    const activeEl = state.selectedEl || SP.lastSelectedEl;
+    if (activeEl && document.contains(activeEl)) {
+      const selPath = buildShortSelector(activeEl);
+      const sr = activeEl.getBoundingClientRect();
+      const selTxt = (activeEl.innerText || activeEl.getAttribute?.("aria-label") || "").replace(/\s+/g, " ").trim().slice(0, 80);
       info.aiText += `\nSelected Element: ${selPath} (rect: x=${Math.round(sr.left)}, y=${Math.round(sr.top)}, ${Math.round(sr.width)}x${Math.round(sr.height)})${selTxt ? ` ("${selTxt}")` : ""}`;
     }
+    // Copy FIRST synchronously inside the click gesture so file:/// clipboard never loses activation
+    copyPinpointToClipboard(info, false);
     renderHud(info, Math.round((window.innerHeight || 800) * 0.25));
-    await copyPinpointToClipboard(info, false);
-    scheduleHide(5000);
+    scheduleHide(6000);
     return info;
   }
 
