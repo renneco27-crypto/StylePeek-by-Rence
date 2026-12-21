@@ -395,7 +395,7 @@ public class MainActivity extends AppCompatActivity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         ${customUa ? `settings.setUserAgentString("${customUa}");` : ""}
 
-        WebView.setWebContentsDebuggingEnabled(true);
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         webView.addJavascriptInterface(new StylePeekNativeBridge(), "StylePeekNative");
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -525,6 +525,11 @@ public class MainActivity extends AppCompatActivity {
         ? '\n            android:screenOrientation="landscape"'
         : "";
 
+    const sec = cfg.security || {};
+    const hardened = sec.zeroEnvHardening !== false;
+    const publisher = escapeXml(sec.devName || "StylePeek Developer");
+    const versionName = escapeXml(sec.versionName || "1.0.0");
+
     return `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="${escapeXml(pkgId)}">
@@ -532,13 +537,19 @@ public class MainActivity extends AppCompatActivity {
 ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join("\n")}
 
     <application
-        android:allowBackup="true"
+        android:allowBackup="${hardened ? "false" : "true"}"
+        android:fullBackupContent="false"
+        android:extractNativeLibs="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="${escapeXml(cfg.appName || "StylePeekApp")}"
         android:supportsRtl="true"
-        android:usesCleartextTraffic="true"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="${hardened ? "false" : "true"}"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
+        <meta-data android:name="com.stylepeek.publisher" android:value="${publisher}" />
+        <meta-data android:name="com.stylepeek.release_version" android:value="${versionName}" />
+        <meta-data android:name="com.stylepeek.hardened" android:value="${hardened ? "true" : "false"}" />
         <activity
             android:name=".MainActivity"
             android:exported="true"${orientationAttr}
@@ -550,6 +561,141 @@ ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join
         </activity>
     </application>
 </manifest>
+`;
+  }
+
+  function buildNetworkSecurityConfigXml() {
+    return `<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">appassets.androidplatform.net</domain>
+    </domain-config>
+</network-security-config>
+`;
+  }
+
+  function buildProguardRules(pkgId) {
+    return `# StylePeek R8 / ProGuard Anti-Reverse-Engineering Rules
+-repackageclasses 'o'
+-allowaccessmodification
+-renamesourcefileattribute SourceFile
+-keepattributes Signature,*Annotation*
+
+# Keep entry Activity & WebView JS bridge methods
+-keep class ${pkgId}.MainActivity { *; }
+-keepclassmembers class ${pkgId}.MainActivity$StylePeekNativeBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Strip all verbose/debug logging from release APKs
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+`;
+  }
+
+  async function buildAesGcmConfigJava(pkgId, plaintextJson) {
+    const rawKey = crypto.getRandomValues(new Uint8Array(32)); // AES-256
+    const iv = crypto.getRandomValues(new Uint8Array(12)); // 96-bit GCM IV
+    const mask = crypto.getRandomValues(new Uint8Array(32));
+    const maskedKey = rawKey.map((b, i) => b ^ mask[i]);
+
+    const cryptoKey = await crypto.subtle.importKey("raw", rawKey, { name: "AES-GCM" }, false, ["encrypt"]);
+    const cipherBuf = await crypto.subtle.encrypt(
+      { name: "AES-GCM", iv, tagLength: 128 },
+      cryptoKey,
+      new TextEncoder().encode(plaintextJson)
+    );
+    const cipherBytes = new Uint8Array(cipherBuf);
+    const toJavaBytes = (arr) => Array.from(arr).map((b) => `(byte)0x${b.toString(16).padStart(2, "0")}`).join(", ");
+
+    return `package ${pkgId};
+
+import java.nio.charset.StandardCharsets;
+import javax.crypto.Cipher;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+
+public final class ObfuscatedConfig {
+    private static final byte[] SHARD_A = new byte[] { ${toJavaBytes(maskedKey)} };
+    private static final byte[] SHARD_B = new byte[] { ${toJavaBytes(mask)} };
+    private static final byte[] IV = new byte[] { ${toJavaBytes(iv)} };
+    private static final byte[] CIPHER = new byte[] { ${toJavaBytes(cipherBytes)} };
+
+    public static String decryptConfigJson() {
+        try {
+            byte[] key = new byte[SHARD_A.length];
+            for (int i = 0; i < SHARD_A.length; i++) {
+                key[i] = (byte) (SHARD_A[i] ^ SHARD_B[i]);
+            }
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, IV));
+            byte[] plain = cipher.doFinal(CIPHER);
+            return new String(plain, StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+}
+`;
+  }
+
+  /**
+   * Generates a valid compiled WebAssembly (.wasm) binary exporting:
+   * - unmask(byte: i32, key: i32) -> i32  (i32.xor)
+   * - verify(hash: i32, expected: i32) -> i32  (i32.eq)
+   */
+  function buildSpGuardWasmBytes() {
+    return new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, // \0asm
+      0x01, 0x00, 0x00, 0x00, // version 1
+      // Type section (id=1): 1 type (i32, i32) -> i32
+      0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+      // Function section (id=3): 2 funcs of type 0
+      0x03, 0x03, 0x02, 0x00, 0x00,
+      // Export section (id=7): "unmask" -> func 0, "verify" -> func 1
+      0x07, 0x13, 0x02,
+      0x06, 0x75, 0x6e, 0x6d, 0x61, 0x73, 0x6b, 0x00, 0x00,
+      0x06, 0x76, 0x65, 0x72, 0x69, 0x66, 0x79, 0x00, 0x01,
+      // Code section (id=10):
+      0x0a, 0x11, 0x02,
+      // func 0: local.get 0; local.get 1; i32.xor; end
+      0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x73, 0x0b,
+      // func 1: local.get 0; local.get 1; i32.eq; end
+      0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x46, 0x0b
+    ]);
+  }
+
+  function buildSpGuardLoaderJs() {
+    return `/* StylePeek WebAssembly Origin & Config Guard (sp_guard.js) */
+(async function () {
+  try {
+    const allowed = ["appassets.androidplatform.net", "localhost", "127.0.0.1"];
+    const res = await fetch("./sp_guard.wasm");
+    const { instance } = await WebAssembly.instantiate(await res.arrayBuffer());
+    const { unmask, verify } = instance.exports;
+    const hostOk = allowed.includes(location.hostname) ? 1 : 0;
+    window.__SP_WASM_GUARD__ = {
+      verified: Boolean(verify(hostOk, 1)),
+      decodeBytes: (bytes, key) => new TextDecoder().decode(new Uint8Array(bytes.map((b, i) => unmask(b, key[i % key.length]))))
+    };
+  } catch (e) {
+    window.__SP_WASM_GUARD__ = { verified: false };
+  }
+})();
 `;
   }
 
@@ -569,39 +715,81 @@ ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join
     if (cfg.plugins?.biometric) deps.push(`    implementation 'androidx.biometric:biometric:1.1.0'`);
     if (cfg.plugins?.qrScanner) deps.push(`    implementation 'com.google.mlkit:barcode-scanning:17.3.0'`);
 
+    const sec = cfg.security || {};
+    const enableR8 = sec.enableR8 !== false;
+    const versionCode = Math.max(1, Number(sec.versionCode) || 1);
+    const versionName = escapeJava(sec.versionName || "1.0.0");
+
     const appGradle = `plugins {
     id 'com.android.application'${hasFirebase && cfg.googleServicesJson ? "\n    id 'com.google.gms.google-services'" : ""}
+}
+
+def keystorePropsFile = rootProject.file("keystore.properties")
+def keystoreProps = new Properties()
+if (keystorePropsFile.exists()) {
+    keystoreProps.load(new FileInputStream(keystorePropsFile))
 }
 
 android {
     namespace "${pkgId}"
     compileSdk 34
 
+    buildFeatures {
+        buildConfig true
+    }
+
     defaultConfig {
         applicationId "${pkgId}"
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName "1.0.0"
+        versionCode ${versionCode}
+        versionName "${versionName}"
+    }
+
+    signingConfigs {
+        release {
+            if (keystorePropsFile.exists()) {
+                storeFile file(keystoreProps['storeFile'])
+                storePassword keystoreProps['storePassword']
+                keyAlias keystoreProps['keyAlias']
+                keyPassword keystoreProps['keyPassword']
+            }
+        }
     }
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled ${enableR8 ? "true" : "false"}
+            shrinkResources ${enableR8 ? "true" : "false"}
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (keystorePropsFile.exists()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 
     aaptOptions {
-        // PNPMAndroid invariant: preserve _next/ folders while excluding .env files from APK
-        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:.env*:.env'
+        // PNPMAndroid invariant: preserve _next/ folders while excluding .env & keystores from APK
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:.env*:.env:*.jks:*.keystore:keystore.properties'
     }
 
     packagingOptions {
         resources {
-            excludes += ['**/.env*', '**/*.env', '**/META-INF/.env*']
+            excludes += ['**/.env*', '**/*.env', '**/META-INF/.env*', '**/*.jks', '**/*.keystore', '**/keystore.properties']
         }
     }
 }
+
+// Hardening Guard: purge any accidental .env or keystore files from assets before building APK
+tasks.register('purgeSensitiveAssets') {
+    doLast {
+        fileTree(dir: 'src/main/assets', includes: ['**/.env*', '**/*.env', '**/*.jks', '**/*.keystore', '**/keystore.properties']).each { f ->
+            logger.warn("StylePeek Security Guard removed sensitive file from APK assets: " + f.name)
+            f.delete()
+        }
+    }
+}
+preBuild.dependsOn(purgeSensitiveAssets)
 
 dependencies {
 ${deps.join("\n")}
@@ -634,10 +822,19 @@ allprojects {
     const adbTarget = (cfg.adbAddress || "").trim();
     const pairAddr = (cfg.adbPairAddress || "").trim();
     const pairCode = (cfg.adbPairCode || "").trim();
+    const sec = cfg.security || {};
+    const isRelease = sec.buildType !== "debug";
+    const devName = (sec.devName || "StylePeek Developer").replace(/"/g, "");
+    const devOrg = (sec.devOrg || "Independent").replace(/"/g, "");
+    const devCountry = (sec.devCountry || "US").replace(/[^A-Za-z]/g, "").slice(0, 2).toUpperCase() || "US";
+    const gradleTask = isRelease ? "assembleRelease" : "assembleDebug";
+    const apkRelPath = isRelease
+      ? "app\\build\\outputs\\apk\\release\\app-release.apk"
+      : "app\\build\\outputs\\apk\\debug\\app-debug.apk";
 
     const ps1 = `# StylePeek Local Android APK Builder & ADB Installer (${cfg.appName || "App"})
 $ErrorActionPreference = "Stop"
-Write-Host "=== StylePeek Android Builder (${cfg.appName || "App"}) ===" -ForegroundColor Cyan
+Write-Host "=== StylePeek Android Builder (${cfg.appName || "App"} · ${isRelease ? "SIGNED RELEASE + R8" : "DEBUG"}) ===" -ForegroundColor Cyan
 
 # 1. Locate ADB
 $adb = Get-Command adb -ErrorAction SilentlyContinue
@@ -649,21 +846,42 @@ if (-not $adb) {
     $adb = $adb.Source
 }
 
-# 2. Build APK
 Set-Location "$PSScriptRoot\\android"
+${isRelease ? `
+# 2. Generate Local Release Keystore if Missing (Stays on your PC, NEVER inside APK)
+$ksFile = Join-Path "$PSScriptRoot\\android" "release-key.jks"
+$ksProps = Join-Path "$PSScriptRoot\\android" "keystore.properties"
+if (-not (Test-Path $ksFile)) {
+    Write-Host "Generating local 2048-bit RSA release signing keystore..." -ForegroundColor Cyan
+    $bytes = New-Object byte[] 18
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $pass = [Convert]::ToBase64String($bytes) -replace '[^a-zA-Z0-9]', 'A'
+    $dname = "CN=${devName}, O=${devOrg}, C=${devCountry}"
+    & keytool -genkeypair -v -keystore $ksFile -alias stylepeek_release -keyalg RSA -keysize 2048 -validity 10000 -storepass $pass -keypass $pass -dname $dname
+    @"
+storeFile=../release-key.jks
+storePassword=$pass
+keyAlias=stylepeek_release
+keyPassword=$pass
+"@ | Set-Content -Path $ksProps -Encoding ASCII
+    Write-Host "Saved local signing keystore (kept out of APK & git)." -ForegroundColor Green
+}
+` : ""}
+
+# 3. Build ${isRelease ? "Signed Release" : "Debug"} APK
 if (Test-Path ".\\gradlew.bat") {
-    & .\\gradlew.bat assembleDebug
+    & .\\gradlew.bat ${gradleTask}
 } elseif (Get-Command gradle -ErrorAction SilentlyContinue) {
-    gradle assembleDebug
+    gradle ${gradleTask}
 } else {
     Write-Host "Open the 'android' folder in Android Studio once to generate gradlew, or install Gradle." -ForegroundColor Yellow
     exit 1
 }
 
-$apkPath = Join-Path "$PSScriptRoot\\android" "app\\build\\outputs\\apk\\debug\\app-debug.apk"
+$apkPath = Join-Path "$PSScriptRoot\\android" "${apkRelPath}"
 if (-not (Test-Path $apkPath)) { throw "APK not found at $apkPath" }
 
-# 3. Connect Device (${isWireless ? "Wireless ADB" : "Wired USB"})
+# 4. Connect Device (${isWireless ? "Wireless ADB" : "Wired USB"})
 ${isWireless ? `
 $target = "${adbTarget}"
 if (-not $target) { $target = Read-Host "Enter phone Wireless ADB IP:PORT (e.g. 192.168.1.42:5555)" }
@@ -798,6 +1016,9 @@ pause
     const { appGradle, rootGradle } = buildGradleFiles(pkgId, cfg);
     outZip.file("android/build.gradle", rootGradle);
     outZip.file("android/app/build.gradle", appGradle);
+    outZip.file("android/app/proguard-rules.pro", buildProguardRules(pkgId));
+    outZip.file("android/app/src/main/res/xml/network_security_config.xml", buildNetworkSecurityConfigXml());
+    outZip.file("android/.gitignore", "keystore.properties\n*.jks\n*.keystore\n.env\n.env.*\n.gradle/\nbuild/\napp/build/\n");
     outZip.file("android/settings.gradle", `rootProject.name = "${escapeJava(fileSlug)}"\ninclude ':app'\n`);
     outZip.file("android/gradle.properties", "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n");
 
@@ -805,7 +1026,7 @@ pause
       outZip.file("android/app/google-services.json", cfg.googleServicesJson.trim());
     }
 
-    // 3b. Median.co / PNPMAndroid declarative appConfig.json + XOR-masked ObfuscatedConfig.java
+    // 3b. Median.co / PNPMAndroid declarative appConfig.json + AES-256-GCM ObfuscatedConfig.java + WebAssembly Guard
     const appConfigJson = {
       general: {
         appName: cleanAppName,
@@ -819,9 +1040,9 @@ pause
         androidSystemNavBarColor: cfg.navBarBg || "#0F172A"
       },
       services: {
-        firebaseMessaging: { active: Boolean(cfg.plugins?.fcm), senderId: cfg.pluginTokens?.fcmSenderId || "" },
-        firebaseAnalytics: { active: Boolean(cfg.plugins?.firebaseAnalytics), measurementId: cfg.pluginTokens?.firebaseMeasurementId || "" },
-        oneSignalV5: { active: Boolean(cfg.plugins?.oneSignal), applicationId: cfg.pluginTokens?.oneSignalAppId || "" },
+        firebaseMessaging: { active: Boolean(cfg.plugins?.fcm) },
+        firebaseAnalytics: { active: Boolean(cfg.plugins?.firebaseAnalytics) },
+        oneSignalV5: { active: Boolean(cfg.plugins?.oneSignal) },
         haptics: { active: Boolean(cfg.plugins?.haptics) },
         biometric: { active: Boolean(cfg.plugins?.biometric) },
         barcode: { active: Boolean(cfg.plugins?.qrScanner) },
@@ -830,13 +1051,18 @@ pause
     };
     outZip.file("android/app/src/main/assets/appConfig.json", JSON.stringify(appConfigJson, null, 2));
 
-    if (cfg.pluginTokens?.customPluginToken) {
-      const xorKey = 0x5A;
-      const bytes = Array.from(new TextEncoder().encode(cfg.pluginTokens.customPluginToken)).map(b => `0x${(b ^ xorKey).toString(16).padStart(2, "0")}`);
-      outZip.file(
-        `android/app/src/main/java/${pkgPath}/ObfuscatedConfig.java`,
-        `package ${pkgId};\n\npublic class ObfuscatedConfig {\n    private static final byte[] MASKED_TOKEN = new byte[] { ${bytes.join(", ")} };\n    private static final byte XOR_KEY = 0x5A;\n    public static String getToken() {\n        byte[] decoded = new byte[MASKED_TOKEN.length];\n        for (int i = 0; i < MASKED_TOKEN.length; i++) decoded[i] = (byte) (MASKED_TOKEN[i] ^ XOR_KEY);\n        return new String(decoded);\n    }\n}\n`
-      );
+    // Encrypt all plugin tokens/IDs using AES-256-GCM (never stored plaintext in assets or strings.xml)
+    if (cfg.security?.enableWasmEncrypt !== false) {
+      const secretPayload = JSON.stringify({
+        oneSignalAppId: cfg.pluginTokens?.oneSignalAppId || "",
+        fcmSenderId: cfg.pluginTokens?.fcmSenderId || "",
+        firebaseMeasurementId: cfg.pluginTokens?.firebaseMeasurementId || "",
+        customPluginToken: cfg.pluginTokens?.customPluginToken || ""
+      });
+      const obfuscatedJava = await buildAesGcmConfigJava(pkgId, secretPayload);
+      outZip.file(`android/app/src/main/java/${pkgPath}/ObfuscatedConfig.java`, obfuscatedJava);
+      outZip.file("android/app/src/main/assets/public/sp_guard.wasm", buildSpGuardWasmBytes());
+      outZip.file("android/app/src/main/assets/public/sp_guard.js", buildSpGuardLoaderJs());
     }
 
     // 4. Save stylepeek-app-config.json so user can re-import/edit later

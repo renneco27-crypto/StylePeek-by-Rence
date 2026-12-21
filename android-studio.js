@@ -357,6 +357,17 @@
         customPluginToken: $("cfgCustomPluginToken")?.value.trim() || ""
       },
       googleServicesJson: $("cfgGoogleServices").value,
+      security: {
+        buildType: $("cfgBuildType")?.value || "release",
+        devName: $("cfgDevName")?.value.trim() || "StylePeek Developer",
+        devOrg: $("cfgDevOrg")?.value.trim() || "Independent",
+        devCountry: ($("cfgDevCountry")?.value.trim() || "US").toUpperCase().slice(0, 2),
+        versionName: $("cfgVersionName")?.value.trim() || "1.0.0",
+        versionCode: Math.max(1, Number($("cfgVersionCode")?.value) || 1),
+        enableR8: $("cfgEnableR8")?.checked !== false,
+        enableWasmEncrypt: $("cfgEnableWasmEncrypt")?.checked !== false,
+        zeroEnvHardening: $("cfgZeroEnvHardening")?.checked !== false
+      },
       adbMode: $("cfgAdbMode").value,
       adbAddress: $("cfgAdbAddress").value.trim(),
       adbPairAddress: $("cfgAdbPairAddr").value.trim(),

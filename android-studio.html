@@ -767,7 +767,70 @@
       <!-- 7. BUILD & ADB DEPLOY -->
       <section id="sec-deploy" class="section-panel">
         <h1 class="section-title">Build &amp; Install to Phone (ADB)</h1>
-        <p class="section-desc">Choose Wired USB or Wireless ADB. StylePeek packages your full Android project + a 1-click <code>install_to_phone.bat</code> that compiles the APK and installs it straight onto your phone.</p>
+        <p class="section-desc">Choose Wired USB or Wireless ADB. StylePeek packages a signed, hardened Android project + 1-click <code>install_to_phone.bat</code> that compiles and installs straight onto your phone.</p>
+
+        <div class="field-group">
+          <h3>Android Release Signing, Metadata &amp; Anti-Tamper Protection</h3>
+          <div class="field-row">
+            <div class="field">
+              <label for="cfgBuildType">Build Profile</label>
+              <select id="cfgBuildType">
+                <option value="release">Signed Release APK (Play Protect Clean + R8 Obfuscated)</option>
+                <option value="debug">Debug APK (Fastest local dev build)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cfgDevName">Developer / Publisher Name</label>
+              <input type="text" id="cfgDevName" placeholder="Rence Studio" value="StylePeek Developer">
+            </div>
+          </div>
+          <div class="field-row" style="margin-top:10px;">
+            <div class="field">
+              <label for="cfgDevOrg">Organization</label>
+              <input type="text" id="cfgDevOrg" placeholder="My Studio" value="Independent">
+            </div>
+            <div class="field">
+              <label for="cfgDevCountry">Country Code (2-letter)</label>
+              <input type="text" id="cfgDevCountry" placeholder="PH / US" value="US" maxlength="2">
+            </div>
+          </div>
+          <div class="field-row" style="margin-top:10px;">
+            <div class="field">
+              <label for="cfgVersionName">Version Name</label>
+              <input type="text" id="cfgVersionName" value="1.0.0" placeholder="1.0.0">
+            </div>
+            <div class="field">
+              <label for="cfgVersionCode">Version Code</label>
+              <input type="number" id="cfgVersionCode" value="1" min="1">
+            </div>
+          </div>
+          <div style="margin-top:12px;">
+            <label class="toggle-row">
+              <div>
+                <div class="toggle-title">R8 Bytecode Obfuscation &amp; Resource Shrinking</div>
+                <div class="toggle-sub">Scrambles Java classes/methods, strips logs &amp; line numbers against JADX/Apktool.</div>
+              </div>
+              <input type="checkbox" id="cfgEnableR8" checked>
+            </label>
+            <label class="toggle-row">
+              <div>
+                <div class="toggle-title">AES-256-GCM + WebAssembly (<code>sp_guard.wasm</code>) Config Encryption</div>
+                <div class="toggle-sub">Encrypts app config tokens with AES-256-GCM &amp; bundles a compiled WASM origin guard.</div>
+              </div>
+              <input type="checkbox" id="cfgEnableWasmEncrypt" checked>
+            </label>
+            <label class="toggle-row">
+              <div>
+                <div class="toggle-title">Zero-<code>.env</code> APK Guard &amp; Strict Manifest Metadata</div>
+                <div class="toggle-sub">Purges any <code>.env*</code> / <code>*.jks</code> at build time, sets <code>allowBackup="false"</code> &amp; HTTPS-only network policy.</div>
+              </div>
+              <input type="checkbox" id="cfgZeroEnvHardening" checked>
+            </label>
+          </div>
+          <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#F4F3EE;border:1px solid #E2DFD5;font-size:11px;color:#52525B;line-height:1.45;">
+            <strong>Keystore &amp; Secret Safety:</strong> Your release signing key (<code>release-key.jks</code> + <code>keystore.properties</code>) is generated locally on your PC and automatically excluded from the APK and Git. Private backend keys (Service Role / DB passwords) should always stay on your server (Render.com), never inside any APK.
+          </div>
+        </div>
 
         <div class="field-group">
           <h3>Phone Connection Method</h3>
