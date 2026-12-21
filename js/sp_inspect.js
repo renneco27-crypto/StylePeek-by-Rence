@@ -119,7 +119,7 @@
 
       const elLocked = el.getAttribute("data-sp-locked") === "true";
       const lockIconHtml = elLocked ? `<span style="color:#FBBF24 !important;margin-right:3px !important;" title="Locked (Ctrl+\` to unlock)">🔒</span>` : "";
-      selectBadge.innerHTML = `<div class="sp-badge-info" id="sp-badge-hide-trigger" title="${clickHint}">${lockIconHtml}<span class="sp-badge-tag">${tagStr}</span>${idStr ? `<span class="sp-badge-id">${idStr}</span>` : ""}${clsStr ? `<span class="sp-badge-class">${clsStr}</span>` : ""}<span class="sp-badge-dim">(${Math.round(r.width)}×${Math.round(r.height)})</span><span class="sp-badge-coords">${coordText}</span>${depthLabel ? `<span class="sp-badge-depth">${depthLabel}</span>` : ""}</div><div class="sp-badge-sep"></div><div class="sp-badge-actions"><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-lock-pct" title="Lock element position (%), width (%), font (cqw) & parent aspect-ratio">${isLocked ? "Locked %" : "Lock %"}</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-smart-cut" title="Smart Free-Cut (snaps to circle/square/semi-square/pixel shape)">Cut</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-panel" title="Open HTML/CSS/JS Preview Panel">Inspect</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-layer-behind" title="Step 1 layer behind front element">↓</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-code" title="Transform Element Code / Overwrite">Code</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-style" title="Open Style & Alignment">Style</button></div>`;
+      selectBadge.innerHTML = `<div class="sp-badge-info" id="sp-badge-hide-trigger" title="${clickHint}">${lockIconHtml}<span class="sp-badge-tag">${tagStr}</span>${idStr ? `<span class="sp-badge-id">${idStr}</span>` : ""}${clsStr ? `<span class="sp-badge-class">${clsStr}</span>` : ""}<span class="sp-badge-dim">(${Math.round(r.width)}×${Math.round(r.height)})</span><span class="sp-badge-coords">${coordText}</span>${depthLabel ? `<span class="sp-badge-depth">${depthLabel}</span>` : ""}</div><div class="sp-badge-sep"></div><div class="sp-badge-actions"><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-lock-pct" title="Lock element position (%), width (%), font (cqw) & parent aspect-ratio">${isLocked ? "Locked %" : "Lock %"}</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-panel" title="Open HTML/CSS/JS Preview Panel">Inspect</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-layer-behind" title="Step 1 layer behind front element">↓</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-code" title="Transform Element Code / Overwrite">Code</button><button type="button" class="sp-badge-action-btn" id="sp-badge-btn-style" title="Open Style & Alignment">Style</button></div>`;
 
       // Clamp badge strictly inside viewport [8px, vw-8px] x [8px, vh-8px] AFTER content is rendered
       selectBadge.style.setProperty("left", "0px", "important");
@@ -178,10 +178,6 @@
         }
       });
 
-      selectBadge.querySelector("#sp-badge-btn-smart-cut")?.addEventListener("click", e => {
-        e.preventDefault(); e.stopPropagation();
-        if (SP.smartCut) SP.smartCut.startSmartCut(state.selectedEl || el);
-      });
       selectBadge.querySelector("#sp-badge-btn-panel")?.addEventListener("click", e => {
         e.preventDefault(); e.stopPropagation();
         if (typeof window.spOpenPanel === "function") window.spOpenPanel(state.selectedEl || el);
