@@ -273,6 +273,10 @@
                   <input type="checkbox" id="sp-toggle-scale-children" checked style="accent-color:#C84B44;" />
                   <span>Scale child fonts &amp; images on resize</span>
                 </label>
+                <label style="display:inline-flex;align-items:center;gap:5px;font-size:10px;color:#57534E;cursor:pointer;" title="Snap edges & centers to other page components when dragging (hold Alt to temporarily bypass)">
+                  <input type="checkbox" id="sp-toggle-snap-guides" checked style="accent-color:#C84B44;" />
+                  <span>Magnetic Snap Guides</span>
+                </label>
               </div>
             </div>
           </div>

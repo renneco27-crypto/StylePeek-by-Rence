@@ -447,6 +447,25 @@
         }
       }
 
+      // Collect visible peer component snap targets (left/center/right & top/middle/bottom) + viewport center
+      const snapTargetsX = [16, (window.innerWidth || 1280) / 2, (window.innerWidth || 1280) - 16];
+      const snapTargetsY = [16, (window.innerHeight || 800) / 2, (window.innerHeight || 800) - 16];
+      try {
+        const peers = document.querySelectorAll("button, a, h1, h2, h3, p, img, svg, section, article, div, input, form, header, footer");
+        let added = 0;
+        for (const p of peers) {
+          if (added >= 120) break;
+          if (!p || p === dragTarget || dragTarget.contains(p) || p.contains(dragTarget)) continue;
+          if (window.isOwn && window.isOwn(p)) continue;
+          const pr = p.getBoundingClientRect();
+          if (pr.width < 12 || pr.height < 12 || pr.bottom < 0 || pr.top > (window.innerHeight || 800)) continue;
+          snapTargetsX.push(pr.left, pr.left + pr.width / 2, pr.right);
+          snapTargetsY.push(pr.top, pr.top + pr.height / 2, pr.bottom);
+          added++;
+        }
+      } catch {}
+
+      const startRect = dragTarget.getBoundingClientRect();
       dragOrigin = {
         mouseX: e.clientX,
         mouseY: e.clientY,
@@ -454,6 +473,9 @@
         elemY: initialTrans.y,
         scrollX: window.scrollX || window.pageXOffset || 0,
         scrollY: window.scrollY || window.pageYOffset || 0,
+        startRect,
+        snapTargetsX,
+        snapTargetsY,
         multiStarts
       };
     }, true);
@@ -490,8 +512,70 @@
         }
         updateMultiSelectUI();
       } else {
-        const dx = dragOrigin.elemX + moveX;
-        const dy = dragOrigin.elemY + moveY;
+        let dx = dragOrigin.elemX + moveX;
+        let dy = dragOrigin.elemY + moveY;
+
+        ensureMoveAttached();
+        const snapOn = state.snapEnabled !== false && !e.altKey;
+        let snappedGuideX = null;
+        let snappedGuideY = null;
+
+        if (snapOn && dragOrigin.startRect && dragOrigin.snapTargetsX) {
+          const THRESH = 6;
+          const sr = dragOrigin.startRect;
+          const deltaFromStartX = dx - dragOrigin.elemX;
+          const deltaFromStartY = dy - dragOrigin.elemY;
+          const curLeft = sr.left + deltaFromStartX;
+          const curCenterX = curLeft + sr.width / 2;
+          const curRight = curLeft + sr.width;
+          const curTop = sr.top + deltaFromStartY;
+          const curCenterY = curTop + sr.height / 2;
+          const curBottom = curTop + sr.height;
+
+          let bestDx = THRESH + 1;
+          for (const tx of dragOrigin.snapTargetsX) {
+            for (const edge of [curLeft, curCenterX, curRight]) {
+              const diff = tx - edge;
+              if (Math.abs(diff) < Math.abs(bestDx)) {
+                bestDx = diff;
+                snappedGuideX = tx;
+              }
+            }
+          }
+          if (Math.abs(bestDx) <= THRESH) dx += bestDx;
+          else snappedGuideX = null;
+
+          let bestDy = THRESH + 1;
+          for (const ty of dragOrigin.snapTargetsY) {
+            for (const edge of [curTop, curCenterY, curBottom]) {
+              const diff = ty - edge;
+              if (Math.abs(diff) < Math.abs(bestDy)) {
+                bestDy = diff;
+                snappedGuideY = ty;
+              }
+            }
+          }
+          if (Math.abs(bestDy) <= THRESH) dy += bestDy;
+          else snappedGuideY = null;
+        }
+
+        if (snapGuideV) {
+          if (snappedGuideX !== null) {
+            snapGuideV.style.display = "block";
+            snapGuideV.style.left = Math.round(snappedGuideX) + "px";
+          } else {
+            snapGuideV.style.display = "none";
+          }
+        }
+        if (snapGuideH) {
+          if (snappedGuideY !== null) {
+            snapGuideH.style.display = "block";
+            snapGuideH.style.top = Math.round(snappedGuideY) + "px";
+          } else {
+            snapGuideH.style.display = "none";
+          }
+        }
+
         setElementTranslate(dragTarget, dx, dy);
         if (typeof window.updateSelectBox === "function") window.updateSelectBox(dragTarget);
       }

@@ -503,6 +503,11 @@
       if (typeof window.spToggleLockElement === "function") window.spToggleLockElement();
     });
 
+    document.getElementById("sp-toggle-snap-guides")?.addEventListener("change", (e) => {
+      state.snapEnabled = Boolean(e.target.checked);
+      if (window.showToast) window.showToast(state.snapEnabled ? "Magnetic snap guides ON" : "Magnetic snap guides OFF");
+    });
+
     document.getElementById("sp-btn-apply-transform")?.addEventListener("click", () => {
       if (typeof window.applyElementTransform === "function") window.applyElementTransform();
     });
