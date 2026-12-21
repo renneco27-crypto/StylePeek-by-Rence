@@ -930,17 +930,33 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     const target = { tabId };
     if (msg.enable) {
-      const width = Math.max(280, Math.min(900, Number(msg.width) || 390));
-      const height = Math.max(480, Math.min(1200, Number(msg.height) || 844));
+      const width = Math.max(280, Math.min(900, Number(msg.width) || 393));
+      const height = Math.max(480, Math.min(1200, Number(msg.height) || 852));
       if (!mobileEmulatedTabs.has(tabId)) {
         await chrome.debugger.attach(target, "1.3");
         mobileEmulatedTabs.add(tabId);
       }
+      // Compute host viewport dimensions before overriding so the phone frame fits cleanly without clipping
+      let scale = 1;
+      try {
+        const metrics = await chrome.debugger.sendCommand(target, "Page.getLayoutMetrics");
+        const hostH = metrics?.layoutViewport?.clientHeight || metrics?.cssLayoutViewport?.clientHeight || 0;
+        const hostW = metrics?.layoutViewport?.clientWidth || metrics?.cssLayoutViewport?.clientWidth || 0;
+        if (hostH > 200 && hostW > 200) {
+          scale = Math.min(1, (hostH - 24) / height, (hostW - 24) / width);
+          scale = Math.max(0.4, Math.round(scale * 100) / 100);
+        }
+      } catch {}
+      await chrome.debugger.sendCommand(target, "Emulation.setDefaultBackgroundColorOverride", {
+        color: { r: 36, g: 36, b: 38, a: 1 }
+      }).catch(() => {});
       await chrome.debugger.sendCommand(target, "Emulation.setDeviceMetricsOverride", {
         width,
         height,
         deviceScaleFactor: 3,
         mobile: true,
+        scale,
+        fitWindow: true,
         screenWidth: width,
         screenHeight: height
       });
@@ -948,10 +964,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         enabled: true,
         maxTouchPoints: 5
       });
-      return { ok: true, enabled: true, width, height };
+      return { ok: true, enabled: true, width, height, scale };
     } else {
       if (mobileEmulatedTabs.has(tabId)) {
         try { await chrome.debugger.sendCommand(target, "Emulation.clearDeviceMetricsOverride"); } catch {}
+        try { await chrome.debugger.sendCommand(target, "Emulation.setDefaultBackgroundColorOverride", {}); } catch {}
         try { await chrome.debugger.sendCommand(target, "Emulation.setTouchEmulationEnabled", { enabled: false }); } catch {}
         try { await chrome.debugger.detach(target); } catch {}
         mobileEmulatedTabs.delete(tabId);

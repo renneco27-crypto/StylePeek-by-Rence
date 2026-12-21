@@ -813,8 +813,8 @@
 
   /* ── Native Inspect-Element Mobile Emulation (via chrome.debugger CDP) ── */
   let isMobileTaskbarMode = false;
-  let mobileWidthPx = 390;
-  let mobileHeightPx = 844;
+  let mobileWidthPx = 393;
+  let mobileHeightPx = 852;
 
   function setMobileTaskbarMode(enable, w = mobileWidthPx, h = mobileHeightPx) {
     isMobileTaskbarMode = enable;
@@ -839,7 +839,7 @@
     const modeBtn = root.querySelector("#sp-dock-view-mode");
     if (modeBtn) {
       modeBtn.innerHTML = enable ? SP_ICONS.desktop : SP_ICONS.mobile;
-      modeBtn.title = enable ? "Exit Native Mobile Emulation" : "Switch to Native Mobile Emulation (390×844)";
+      modeBtn.title = enable ? "Exit Native Mobile Emulation" : "Switch to Native Mobile Emulation (393×852)";
     }
   }
 
