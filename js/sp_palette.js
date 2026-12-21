@@ -607,7 +607,7 @@
       }
     });
     document.addEventListener("mousedown", (e) => {
-      if (!paletteModal || paletteModal.style.display === "none") return;
+      if (!paletteModal || !paletteModal.classList.contains("sp-palette-open")) return;
       if (card && card.contains(e.target)) return;
       // Don't double-fire if user clicked the dock palette toggle button (handled by dock)
       if (e.target && e.target.closest && e.target.closest('#sp-sidebar-dock [data-tool="palette"]')) return;
@@ -814,21 +814,23 @@
     ensurePaletteModalAttached();
     if (!paletteModal) return;
     if (typeof window.closeAllPopups === "function") window.closeAllPopups("paletteModal");
-    paletteModal.style.display = "flex";
+    paletteModal.classList.add("sp-palette-open");
+    paletteModal.style.setProperty("display", "flex", "important");
     renderPaletteModalContent();
     if (window.spPlayKeyClick) window.spPlayKeyClick(210);
   }
 
   function closePaletteModal() {
     if (paletteModal) {
-      paletteModal.style.display = "none";
+      paletteModal.classList.remove("sp-palette-open");
+      paletteModal.style.setProperty("display", "none", "important");
       if (window.spPlayKeyClick) window.spPlayKeyClick(150);
     }
   }
 
   function togglePaletteModal() {
     ensurePaletteModalAttached();
-    if (paletteModal && paletteModal.style.display !== "none") {
+    if (paletteModal && paletteModal.classList.contains("sp-palette-open")) {
       closePaletteModal();
     } else {
       openPaletteModal();

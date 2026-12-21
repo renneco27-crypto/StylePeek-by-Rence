@@ -2333,12 +2333,15 @@ img:active, svg:active,
 #sp-palette-modal.sp-palette-modal-overlay {
   position: fixed !important;
   inset: 0 !important;
-  z-index: 2147483645 !important;
-  display: flex !important;
+  z-index: 2147483646 !important;
+  display: none;
   align-items: center !important;
   justify-content: center !important;
   background: rgba(28, 28, 30, 0.45) !important;
   backdrop-filter: blur(4px) !important;
+}
+#sp-palette-modal.sp-palette-modal-overlay.sp-palette-open {
+  display: flex !important;
 }
 
 .sp-palette-modal-card {

@@ -386,7 +386,10 @@
     const panel = document.getElementById("sp-panel");
     if (panel && except !== panel && except !== "panel") panel.classList.remove("sp-open");
     const palModal = document.getElementById("sp-palette-modal");
-    if (palModal && except !== "paletteModal") palModal.style.display = "none";
+    if (palModal && except !== "paletteModal") {
+      palModal.classList.remove("sp-palette-open");
+      palModal.style.setProperty("display", "none", "important");
+    }
   }
 
   /* ── Sidebar Dock UI & Mode Switching ── */
@@ -549,7 +552,7 @@
           if (!isOpen) drawer.classList.add("sp-open");
         } else if (tool === "palette") {
           const palEl = document.getElementById("sp-palette-modal");
-          const wasOpen = Boolean(palEl && palEl.style.display !== "none");
+          const wasOpen = Boolean(palEl && palEl.classList.contains("sp-palette-open"));
           closeAllPopups("paletteModal");
           if (wasOpen) {
             if (typeof window.closePaletteModal === "function") window.closePaletteModal();
