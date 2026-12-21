@@ -912,3 +912,58 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
   return true;
 });
+
+/* ──────────────────────────────────────────────────────────
+   Native Chromium/Edge Mobile Device Emulation (CDP Emulation)
+   Triggers real @media queries, true window.innerWidth, true 100vw/100dvh
+   ────────────────────────────────────────────────────────── */
+const mobileEmulatedTabs = new Set();
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || msg.action !== "setNativeMobileEmulation") return false;
+  const tabId = msg.tabId || sender?.tab?.id;
+  if (!tabId) {
+    sendResponse({ ok: false, error: "No tabId" });
+    return false;
+  }
+
+  (async () => {
+    const target = { tabId };
+    if (msg.enable) {
+      const width = Math.max(280, Math.min(900, Number(msg.width) || 390));
+      const height = Math.max(480, Math.min(1200, Number(msg.height) || 844));
+      if (!mobileEmulatedTabs.has(tabId)) {
+        await chrome.debugger.attach(target, "1.3");
+        mobileEmulatedTabs.add(tabId);
+      }
+      await chrome.debugger.sendCommand(target, "Emulation.setDeviceMetricsOverride", {
+        width,
+        height,
+        deviceScaleFactor: 3,
+        mobile: true,
+        screenWidth: width,
+        screenHeight: height
+      });
+      await chrome.debugger.sendCommand(target, "Emulation.setTouchEmulationEnabled", {
+        enabled: true,
+        maxTouchPoints: 5
+      });
+      return { ok: true, enabled: true, width, height };
+    } else {
+      if (mobileEmulatedTabs.has(tabId)) {
+        try { await chrome.debugger.sendCommand(target, "Emulation.clearDeviceMetricsOverride"); } catch {}
+        try { await chrome.debugger.sendCommand(target, "Emulation.setTouchEmulationEnabled", { enabled: false }); } catch {}
+        try { await chrome.debugger.detach(target); } catch {}
+        mobileEmulatedTabs.delete(tabId);
+      }
+      return { ok: true, enabled: false };
+    }
+  })()
+    .then((res) => sendResponse(res))
+    .catch((err) => sendResponse({ ok: false, error: err?.message || String(err) }));
+  return true;
+});
+
+chrome.debugger?.onDetach.addListener((source) => {
+  if (source?.tabId) mobileEmulatedTabs.delete(source.tabId);
+});

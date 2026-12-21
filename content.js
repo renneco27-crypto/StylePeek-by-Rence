@@ -738,136 +738,26 @@
     }
   }, true);
 
-  /* ── 1-Click Mobile Phone Viewport Mode (Dock Stays OUTSIDE the Phone Frame) ── */
+  /* ── Native Inspect-Element Mobile Emulation (via chrome.debugger CDP) ── */
   let isMobileTaskbarMode = false;
   let mobileWidthPx = 390;
   let mobileHeightPx = 844;
-  let mobileStyleEl = null;
-  let mobileBarEl = null;
 
-  function applyMobileViewportCss(w, h) {
-    mobileWidthPx = Math.max(280, Math.min(900, Number(w) || 390));
-    mobileHeightPx = Math.max(480, Math.min(1200, Number(h) || 844));
-    if (!mobileStyleEl) {
-      mobileStyleEl = document.createElement("style");
-      mobileStyleEl.id = "sp-mobile-viewport-style";
-      mobileStyleEl.setAttribute("data-sp-ui", "true");
-      document.head.appendChild(mobileStyleEl);
-    }
-    mobileStyleEl.textContent = `
-      html {
-        background: #111115 !important;
-        min-height: 100vh !important;
-        overflow-y: auto !important;
-      }
-      body {
-        width: ${mobileWidthPx}px !important;
-        max-width: ${mobileWidthPx}px !important;
-        min-height: ${mobileHeightPx}px !important;
-        margin: 56px auto 28px auto !important;
-        border-radius: 34px !important;
-        box-shadow: 0 0 0 10px #22222A, 0 26px 64px rgba(0, 0, 0, 0.55) !important;
-        overflow-x: hidden !important;
-        position: relative !important;
-        transform: translateZ(0) !important;
-      }
-      body > *:not(#sp-root):not(#sp-panel):not(#sp-palette-modal) {
-        max-width: 100% !important;
-      }
-    `;
-  }
-
-  function removeMobilePhoneBar() {
-    if (mobileBarEl) { mobileBarEl.remove(); mobileBarEl = null; }
-  }
-
-  function mountMobilePhoneBar() {
-    removeMobilePhoneBar();
-    mobileBarEl = document.createElement("div");
-    mobileBarEl.id = "sp-mobile-phone-bar";
-    mobileBarEl.setAttribute("data-sp-ui", "true");
-    mobileBarEl.style.cssText = [
-      "position:fixed",
-      "top:10px",
-      "left:50%",
-      "transform:translateX(-50%)",
-      "z-index:2147483647",
-      "display:flex",
-      "align-items:center",
-      "gap:8px",
-      "padding:6px 10px",
-      "border-radius:10px",
-      "background:#1B1B22",
-      "color:#F4F4F5",
-      "border:1px solid #32323E",
-      "box-shadow:0 8px 24px rgba(0,0,0,0.45)",
-      "font:600 11.5px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif"
-    ].join(";");
-
-    mobileBarEl.innerHTML = `
-      <span style="color:#7CE0D3;font-family:monospace;font-weight:800;">MOBILE</span>
-      <select id="sp-mob-preset" style="background:#111115;color:#F4F4F5;border:1px solid #3A3A46;border-radius:6px;padding:4px 6px;font-size:11px;">
-        <option value="390x844">iPhone 16 (390×844)</option>
-        <option value="412x915">Pixel 9 (412×915)</option>
-        <option value="360x780">Galaxy S24 (360×780)</option>
-        <option value="375x667">iPhone SE (375×667)</option>
-      </select>
-      <input id="sp-mob-custom-w" type="number" value="${mobileWidthPx}" min="280" max="900" title="Custom width (px)" style="width:54px;background:#111115;color:#F4F4F5;border:1px solid #3A3A46;border-radius:6px;padding:4px 5px;font:600 11px monospace;">
-      <button type="button" id="sp-mob-stamp" style="background:#103833;color:#7CE0D3;border:1px solid #2A6F66;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:700;cursor:pointer;">Stamp vw/dvh</button>
-      <button type="button" id="sp-mob-copy-spec" style="background:#27272F;color:#F4F4F5;border:1px solid #3A3A46;border-radius:6px;padding:5px 8px;font-size:11px;font-weight:700;cursor:pointer;">Copy Spec</button>
-      <button type="button" id="sp-mob-exit" style="background:#C84B44;color:#FFF;border:none;border-radius:6px;padding:5px 9px;font-size:11px;font-weight:700;cursor:pointer;">Exit Mobile</button>
-    `;
-    document.documentElement.appendChild(mobileBarEl);
-
-    mobileBarEl.querySelector("#sp-mob-preset")?.addEventListener("change", (e) => {
-      const [w, h] = String(e.target.value || "390x844").split("x").map(Number);
-      mobileBarEl.querySelector("#sp-mob-custom-w").value = w;
-      applyMobileViewportCss(w, h);
-    });
-    mobileBarEl.querySelector("#sp-mob-custom-w")?.addEventListener("input", (e) => {
-      applyMobileViewportCss(Number(e.target.value) || 390, mobileHeightPx);
-    });
-    mobileBarEl.querySelector("#sp-mob-stamp")?.addEventListener("click", () => {
-      const on = spToggleResponsiveScreenshotOverlay();
-      showToast(on ? "vw / dvh overlay ON — ready to screenshot!" : "vw / dvh overlay hidden");
-    });
-    mobileBarEl.querySelector("#sp-mob-copy-spec")?.addEventListener("click", async () => {
-      const spec = spBuildResponsiveLayoutSpec();
-      try { await navigator.clipboard.writeText(spec); showToast("Copied responsive vw/dvh spec!"); } catch {}
-    });
-    mobileBarEl.querySelector("#sp-mob-exit")?.addEventListener("click", () => setMobileTaskbarMode(false));
-  }
-
-  function setMobileTaskbarMode(enable) {
+  function setMobileTaskbarMode(enable, w = mobileWidthPx, h = mobileHeightPx) {
     isMobileTaskbarMode = enable;
     state.useResponsiveUnits = enable;
+    mobileWidthPx = w;
+    mobileHeightPx = h;
 
-    if (enable) {
-      // Mount #sp-root on <html> so the StylePeek dock stays OUTSIDE the <body> phone frame!
-      if (root && root.parentNode !== document.documentElement) {
-        document.documentElement.appendChild(root);
-      }
-      applyMobileViewportCss(mobileWidthPx, mobileHeightPx);
-      mountMobilePhoneBar();
-      if (sidebarDock) {
-        sidebarDock.classList.remove("sp-console-taskbar");
-        sidebarDock.style.setProperty("display", "flex", "important");
-        sidebarDock.style.top = "76px";
-        sidebarDock.style.right = "22px";
-        sidebarDock.style.left = "auto";
-        sidebarDock.style.bottom = "auto";
-      }
-    } else {
-      if (mobileStyleEl) { mobileStyleEl.remove(); mobileStyleEl = null; }
-      removeMobilePhoneBar();
-      document.getElementById("sp-responsive-stamp-layer")?.remove();
-      if (sidebarDock) {
-        sidebarDock.classList.remove("sp-console-taskbar");
-        sidebarDock.style.bottom = "auto";
-        sidebarDock.style.top = "76px";
-        sidebarDock.style.right = "18px";
-        sidebarDock.style.left = "auto";
-      }
+    if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+      chrome.runtime.sendMessage(
+        { action: "setNativeMobileEmulation", enable, width: mobileWidthPx, height: mobileHeightPx },
+        (resp) => {
+          if (chrome.runtime.lastError || !resp?.ok) {
+            if (enable) showToast("Tip: Close DevTools or press Ctrl+Shift+M for native mobile view", 3000);
+          }
+        }
+      );
     }
 
     if (root) {
@@ -876,7 +766,7 @@
     const modeBtn = root.querySelector("#sp-dock-view-mode");
     if (modeBtn) {
       modeBtn.innerHTML = enable ? SP_ICONS.desktop : SP_ICONS.mobile;
-      modeBtn.title = enable ? "Exit Mobile Phone View (Back to Desktop)" : "Switch to Mobile Phone View (Dock Outside)";
+      modeBtn.title = enable ? "Exit Native Mobile Emulation" : "Switch to Native Mobile Emulation (390×844)";
     }
   }
 

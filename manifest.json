@@ -13,7 +13,8 @@
     "pageCapture",
     "unlimitedStorage",
     "contextMenus",
-    "webRequest"
+    "webRequest",
+    "debugger"
   ],
   "host_permissions": ["<all_urls>", "file:///*"],
   "background": {
