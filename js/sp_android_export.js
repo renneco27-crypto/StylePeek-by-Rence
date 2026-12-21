@@ -756,6 +756,7 @@ def keystoreProps = new Properties()
 if (keystorePropsFile.exists()) {
     keystoreProps.load(new FileInputStream(keystorePropsFile))
 }
+def resolvedVersionCode = keystoreProps['versionCode'] ? keystoreProps['versionCode'].toInteger() : ${versionCode}
 
 android {
     namespace "${pkgId}"
@@ -769,7 +770,7 @@ android {
         applicationId "${pkgId}"
         minSdk 24
         targetSdk 34
-        versionCode ${versionCode}
+        versionCode resolvedVersionCode
         versionName "${versionName}"
     }
 
@@ -874,6 +875,31 @@ if (-not $adb) {
     $adb = $adb.Source
 }
 
+Set-Location "$PSScriptRoot"
+
+# 1b. Package Manager Pre-Build Check (catch frontend/TS/Vite/Next errors BEFORE Android Gradle!)
+if (Test-Path ".\\package.json") {
+    Write-Host "[Pre-Build] package.json detected — running 'pnpm run build' first..." -ForegroundColor Cyan
+    pnpm run build
+    if ($LASTEXITCODE -ne 0) { throw "Frontend 'pnpm run build' failed. Fix errors above before building APK." }
+} elseif (Test-Path "..\\package.json") {
+    Write-Host "[Pre-Build] Parent package.json detected — running 'pnpm run build' first..." -ForegroundColor Cyan
+    Push-Location ".."
+    pnpm run build
+    $buildCode = $LASTEXITCODE
+    Pop-Location
+    if ($buildCode -ne 0) { throw "Frontend 'pnpm run build' failed. Fix errors above before building APK." }
+}
+
+# 1c. Quick JS syntax validation on bundled web assets (if Node is installed)
+if (Get-Command node -ErrorAction SilentlyContinue) {
+    $jsAssets = Get-ChildItem -Path "$PSScriptRoot\\android\\app\\src\\main\\assets\\public" -Filter "*.js" -Recurse -ErrorAction SilentlyContinue
+    foreach ($jf in $jsAssets) {
+        node --check $jf.FullName
+        if ($LASTEXITCODE -ne 0) { throw "JS syntax error in $($jf.Name) — fix before Android build." }
+    }
+}
+
 Set-Location "$PSScriptRoot\\android"
 if ($sdkDir -and -not (Test-Path "local.properties")) {
     ("sdk.dir=" + ($sdkDir -replace '\\\\', '\\\\')) | Set-Content -Path "local.properties" -Encoding ASCII
@@ -886,24 +912,40 @@ if (-not (Test-Path ".\\gradlew.bat")) {
     }
 }
 ${isRelease ? `
-# 2. Generate Local Release Keystore if Missing (Stays on your PC, NEVER inside APK)
-$ksFile = Join-Path "$PSScriptRoot\\android" "release-key.jks"
+# 2. Persistent Per-App Release Keystore + Auto VersionCode Bump (Seamless In-Place Updates!)
+$ksVault = Join-Path $env:USERPROFILE ".stylepeek-keystores"
+if (-not (Test-Path $ksVault)) { New-Item -ItemType Directory -Path $ksVault -Force | Out-Null }
+$ksFile = Join-Path $ksVault "${pkgId}.jks"
+$ksPassFile = Join-Path $ksVault "${pkgId}.pass"
+$verFile = Join-Path $ksVault "${pkgId}.version"
 $ksProps = Join-Path "$PSScriptRoot\\android" "keystore.properties"
+
 if (-not (Test-Path $ksFile)) {
-    Write-Host "Generating local 2048-bit RSA release signing keystore..." -ForegroundColor Cyan
+    Write-Host "Generating persistent 2048-bit RSA signing key for ${pkgId} (reused on all future updates)..." -ForegroundColor Cyan
     $bytes = New-Object byte[] 18
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $pass = [Convert]::ToBase64String($bytes) -replace '[^a-zA-Z0-9]', 'A'
     $dname = "CN=${devName}, O=${devOrg}, C=${devCountry}"
     & keytool -genkeypair -v -keystore $ksFile -alias stylepeek_release -keyalg RSA -keysize 2048 -validity 10000 -storepass $pass -keypass $pass -dname $dname
-    @"
-storeFile=../release-key.jks
+    Set-Content -Path $ksPassFile -Value $pass -Encoding ASCII
+    Set-Content -Path $verFile -Value "1" -Encoding ASCII
+    $nextVer = 1
+} else {
+    $pass = (Get-Content -Path $ksPassFile -Raw).Trim()
+    $curVer = if (Test-Path $verFile) { [int]((Get-Content -Path $verFile -Raw).Trim()) } else { 1 }
+    $nextVer = $curVer + 1
+    Set-Content -Path $verFile -Value "$nextVer" -Encoding ASCII
+    Write-Host "Reusing persistent signing key for ${pkgId} — bumping versionCode to $nextVer for in-place app update!" -ForegroundColor Green
+}
+
+$ksEscaped = $ksFile -replace '\\\\', '/'
+@"
+storeFile=$ksEscaped
 storePassword=$pass
 keyAlias=stylepeek_release
 keyPassword=$pass
+versionCode=$nextVer
 "@ | Set-Content -Path $ksProps -Encoding ASCII
-    Write-Host "Saved local signing keystore (kept out of APK & git)." -ForegroundColor Green
-}
 ` : ""}
 
 # 3. Build ${isRelease ? "Signed Release" : "Debug"} APK
