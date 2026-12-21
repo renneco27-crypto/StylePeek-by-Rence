@@ -1095,6 +1095,20 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   } catch {}
 
+  document.getElementById("btnOpenSidePanel")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.windowId != null && chrome.sidePanel?.open) {
+        await chrome.sidePanel.open({ windowId: tab.windowId });
+        window.close();
+      } else {
+        setStatus("Side Panel API unavailable in this browser", "err");
+      }
+    } catch (e) {
+      setStatus(`Side Panel error: ${e.message || e}`, "err");
+    }
+  });
+
   // Mode 1: Edit Page & Layers
   btnLaunchStudio?.addEventListener("click", async () => {
     try {

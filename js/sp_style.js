@@ -456,26 +456,36 @@
       if (window.spPlayKeyClick) window.spPlayKeyClick(150);
     });
 
-    document.getElementById("sp-btn-deselect")?.addEventListener("click", () => {
-      if (typeof window.clearSelection === "function") window.clearSelection();
-      drawer.classList.remove("sp-open");
+    document.getElementById("sp-btn-deselect")?.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (typeof window.spResetSelectedElement === "function") {
+        window.spResetSelectedElement();
+      }
       if (window.spPlayKeyClick) window.spPlayKeyClick(140);
     });
 
-    document.getElementById("sp-btn-edit-text")?.addEventListener("click", () => {
-      if (state.selectedEl) startInlineTextEdit(state.selectedEl);
+    document.getElementById("sp-btn-edit-text")?.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (!state.selectedEl) {
+        if (window.showToast) window.showToast("Select a text element first");
+        return;
+      }
+      if (state.selectedEl.getAttribute("data-sp-locked") === "true") {
+        if (window.showToast) window.showToast("Element is locked (Ctrl+` to unlock)");
+        return;
+      }
+      if (drawer) drawer.classList.remove("sp-open");
+      startInlineTextEdit(state.selectedEl);
     });
 
-    document.getElementById("sp-btn-undo")?.addEventListener("click", () => {
+    document.getElementById("sp-btn-undo")?.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
       if (typeof window.performUndo === "function") window.performUndo();
     });
 
-    document.getElementById("sp-lock-btn")?.addEventListener("click", () => {
-      state.isTargetLocked = !state.isTargetLocked;
-      const btn = document.getElementById("sp-lock-btn");
-      if (btn) btn.textContent = state.isTargetLocked ? "Locked" : "Unlocked";
-      if (window.spPlayKeyClick) window.spPlayKeyClick(160);
-      if (window.showToast) window.showToast(state.isTargetLocked ? "Target locked" : "Target unlocked");
+    document.getElementById("sp-lock-btn")?.addEventListener("click", (e) => {
+      e.preventDefault(); e.stopPropagation();
+      if (typeof window.spToggleLockElement === "function") window.spToggleLockElement();
     });
 
     document.getElementById("sp-btn-apply-transform")?.addEventListener("click", () => {

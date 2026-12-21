@@ -2892,10 +2892,9 @@ img:active, svg:active,
     display: none !important;
   }
 
-  .sp-dock-btn {
-    flex-shrink: 0 !important;
-    width: 36px !important;
-    height: 36px !important;
+  /* Hide on-page navbar on mobile — use StylePeek Side Panel outside the viewport */
+  #sp-sidebar-dock {
+    display: none !important;
   }
 
   /* Style Drawer becomes a responsive bottom-sheet modal */

@@ -714,6 +714,13 @@
       }
     }
 
+    if (e.ctrlKey && e.code === "Backquote") {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof window.spToggleLockElement === "function") window.spToggleLockElement();
+      return;
+    }
+
     if (e.altKey && e.key.toLowerCase() === "c") {
       e.preventDefault();
       if (typeof window.captureAndCopyPinpoint === "function") window.captureAndCopyPinpoint();
@@ -838,6 +845,56 @@
     document.body.appendChild(layer);
     return true;
   }
+
+  /* ── Real Per-Element Lock (Ctrl+`) & Reset Selected Element ── */
+  function spToggleLockElement(target) {
+    const el = target || state.selectedEl;
+    if (!el || el.nodeType !== 1) {
+      showToast("Select an element first to lock/unlock");
+      return false;
+    }
+    const nextLocked = el.getAttribute("data-sp-locked") !== "true";
+    if (nextLocked) {
+      el.setAttribute("data-sp-locked", "true");
+    } else {
+      el.removeAttribute("data-sp-locked");
+    }
+    const lockBtn = document.getElementById("sp-lock-btn");
+    if (lockBtn) lockBtn.innerHTML = nextLocked ? "🔒 Locked" : "🔓 Lock";
+    if (typeof window.updateSelectBox === "function") window.updateSelectBox(el);
+    if (window.spPlayKeyClick) window.spPlayKeyClick(nextLocked ? 140 : 210);
+    showToast(nextLocked ? "🔒 Element locked (Ctrl+` to unlock)" : "🔓 Element unlocked");
+    return nextLocked;
+  }
+
+  function spResetSelectedElement(target) {
+    const el = target || state.selectedEl;
+    if (!el || el.nodeType !== 1) {
+      showToast("Select an element first to reset");
+      return false;
+    }
+    state.undoStack.push({
+      type: "style",
+      node: el,
+      oldStyle: el.getAttribute("style") || ""
+    });
+    if (el._spOrigScaleState && typeof el._spOrigScaleState.oldStyle === "string") {
+      if (el._spOrigScaleState.oldStyle) el.setAttribute("style", el._spOrigScaleState.oldStyle);
+      else el.removeAttribute("style");
+      delete el._spOrigScaleState;
+    } else {
+      el.removeAttribute("style");
+    }
+    el._spTranslate = { x: 0, y: 0 };
+    el.removeAttribute("data-sp-locked");
+    el.removeAttribute("data-sp-responsive-edited");
+    if (typeof window.updateSelectBox === "function") window.updateSelectBox(el);
+    showToast("Reset element styles & position (Ctrl+Z to undo)");
+    return true;
+  }
+
+  window.spToggleLockElement = spToggleLockElement;
+  window.spResetSelectedElement = spResetSelectedElement;
 
   window.spBuildResponsiveLayoutSpec = spBuildResponsiveLayoutSpec;
   window.spToggleResponsiveScreenshotOverlay = spToggleResponsiveScreenshotOverlay;

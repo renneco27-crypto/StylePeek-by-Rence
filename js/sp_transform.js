@@ -562,6 +562,10 @@
   function deleteElementNode(target) {
     const el = target || state.selectedEl;
     if (!el || (window.isOwn && window.isOwn(el))) return;
+    if (el.getAttribute && el.getAttribute("data-sp-locked") === "true") {
+      if (window.showToast) window.showToast("Element is locked (Ctrl+` to unlock)");
+      return;
+    }
     if (window.isPageRootOrFullWrapper && window.isPageRootOrFullWrapper(el)) {
       if (window.showToast) window.showToast("Cannot delete page root container");
       return;

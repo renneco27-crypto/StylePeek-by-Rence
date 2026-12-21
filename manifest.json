@@ -14,13 +14,17 @@
     "unlimitedStorage",
     "contextMenus",
     "webRequest",
-    "debugger"
+    "debugger",
+    "sidePanel"
   ],
   "host_permissions": ["<all_urls>", "file:///*"],
   "background": {
     "service_worker": "background.js"
   },
   "devtools_page": "devtools.html",
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_title": "stylepeek_by_rence",
