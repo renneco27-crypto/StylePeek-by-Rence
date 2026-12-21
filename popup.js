@@ -1095,7 +1095,16 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   } catch {}
 
-  // Wire compact Studio Navbar inside Popup & Side Panel
+  // Show the 12-icon Studio Navbar ONLY inside the Edge Side Panel (keep toolbar popup clean)
+  const isSidePanelView = new URLSearchParams(location.search).get("sidepanel") === "1";
+  const spNavEl = document.getElementById("popupStudioNavbar");
+  const spOpenBtn = document.getElementById("btnOpenSidePanel");
+  if (isSidePanelView) {
+    if (spNavEl) spNavEl.style.display = "grid";
+    if (spOpenBtn) spOpenBtn.style.display = "none";
+  }
+
+  // Wire compact Studio Navbar inside Side Panel
   let popupMobileOn = false;
   document.querySelectorAll("#popupStudioNavbar .sp-nav-mini").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -1164,8 +1173,8 @@ document.addEventListener("DOMContentLoaded", async () => {
           return;
         } catch {}
       }
-      // Edge / universal fallback: open a slim detached floating StylePeek popup window outside the webpage
-      const panelUrl = chrome.runtime.getURL("popup.html") + (tab?.id ? `?tabId=${tab.id}` : "");
+      // Edge / universal fallback: open a slim detached floating StylePeek Side Panel window outside the webpage
+      const panelUrl = chrome.runtime.getURL("popup.html?sidepanel=1") + (tab?.id ? `&tabId=${tab.id}` : "");
       await chrome.windows.create({
         url: panelUrl,
         type: "popup",

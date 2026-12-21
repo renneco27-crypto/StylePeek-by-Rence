@@ -23,7 +23,7 @@
   },
   "devtools_page": "devtools.html",
   "side_panel": {
-    "default_path": "popup.html"
+    "default_path": "popup.html?sidepanel=1"
   },
   "action": {
     "default_popup": "popup.html",
