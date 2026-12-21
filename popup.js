@@ -1099,13 +1099,47 @@ document.addEventListener("DOMContentLoaded", async () => {
   const isSidePanelView = new URLSearchParams(location.search).get("sidepanel") === "1";
   const spNavEl = document.getElementById("popupStudioNavbar");
   const spOpenBtn = document.getElementById("btnOpenSidePanel");
+  let popupMobileOn = false;
+  let sidePanelTabId = null;
+
   if (isSidePanelView) {
     if (spNavEl) spNavEl.style.display = "grid";
     if (spOpenBtn) spOpenBtn.style.display = "none";
+    // Auto-enter native mobile emulation (393x852) + activate Studio when Side Panel opens
+    (async () => {
+      try {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        if (!tab?.id) return;
+        sidePanelTabId = tab.id;
+        const resp = await chrome.runtime.sendMessage({
+          action: "setNativeMobileEmulation",
+          tabId: tab.id,
+          enable: true,
+          width: 393,
+          height: 852
+        }).catch(() => null);
+        if (resp?.ok) {
+          popupMobileOn = true;
+          setStatus("Native Mobile (393×852) + Studio Ready", "ok");
+        }
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: () => {
+            if (typeof window.turnOnStylePeek === "function") window.turnOnStylePeek("inspect");
+          }
+        }).catch(() => {});
+      } catch {}
+    })();
+
+    // Auto-restore desktop viewport when Side Panel closes
+    window.addEventListener("pagehide", () => {
+      if (popupMobileOn && sidePanelTabId) {
+        chrome.runtime.sendMessage({ action: "setNativeMobileEmulation", tabId: sidePanelTabId, enable: false }).catch(() => {});
+      }
+    });
   }
 
   // Wire compact Studio Navbar inside Side Panel
-  let popupMobileOn = false;
   document.querySelectorAll("#popupStudioNavbar .sp-nav-mini").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const tool = btn.dataset.spTool;
