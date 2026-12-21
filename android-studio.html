@@ -395,12 +395,39 @@
       z-index: 5;
       transition: height 0.15s, background 0.15s;
     }
+    .phone-nav-bar.three-btn {
+      height: 46px;
+      justify-content: space-around;
+      padding: 0 38px;
+    }
     .phone-home-pill {
       width: 110px;
       height: 4px;
       border-radius: 999px;
-      background: rgba(120, 120, 130, 0.65);
+      background: rgba(160, 160, 175, 0.72);
     }
+    .phone-nav-bar.three-btn .phone-home-pill { display: none; }
+    .phone-3btn-group {
+      display: none;
+      width: 100%;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .phone-nav-bar.three-btn .phone-3btn-group { display: flex; }
+    .phone-hw-btn {
+      background: transparent;
+      border: none;
+      color: currentColor;
+      opacity: 0.85;
+      cursor: pointer;
+      padding: 6px 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 8px;
+    }
+    .phone-hw-btn:hover { opacity: 1; background: rgba(128, 128, 128, 0.18); }
+    .phone-hw-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
     .sim-caption {
       text-align: center;
       font-family: var(--font-mono);
@@ -881,6 +908,7 @@
         <span style="font-size:11px;color:#71717A;">×</span>
         <input type="number" id="simHeight" value="852" min="400" max="1600" title="Custom Height (px)">
         <button type="button" id="simRotateBtn" class="sim-btn" title="Toggle Portrait / Landscape">Rotate</button>
+        <button type="button" id="simNavStyleBtn" class="sim-btn" title="Switch Android Navigation Bar: Gesture Swipe vs 3-Button Nav">3-Btn Nav</button>
         <button type="button" id="simThemeBtn" class="sim-btn" title="Toggle Light / Dark Frame">Dark</button>
         <button type="button" id="simReloadBtn" class="sim-btn" title="Reload Live Preview">Reload</button>
       </div>
@@ -899,6 +927,17 @@
               </div>
               <div class="phone-nav-bar" id="phoneNavBar">
                 <div class="phone-home-pill"></div>
+                <div class="phone-3btn-group">
+                  <button type="button" id="phoneBtnBack" class="phone-hw-btn" title="Android Back">
+                    <svg viewBox="0 0 24 24"><polygon points="15 5 6 12 15 19 15 5"/></svg>
+                  </button>
+                  <button type="button" id="phoneBtnHome" class="phone-hw-btn" title="Android Home (Reload Start)">
+                    <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg>
+                  </button>
+                  <button type="button" id="phoneBtnRecents" class="phone-hw-btn" title="Android Overview / Recents">
+                    <svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+                  </button>
+                </div>
               </div>
             </div>
           </div>

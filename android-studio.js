@@ -12,6 +12,8 @@
   let currentIconDataUrl = initialFavicon || "";
   let isLandscape = false;
   let isDarkSim = false;
+  let isThreeBtnNav = false;
+  let activeLiveSimUrl = "";
 
   const $ = (id) => document.getElementById(id);
 
@@ -239,16 +241,19 @@
     const safeOn = $("cfgSafeAreas").checked && !$("cfgFullscreen").checked;
     statusBar.style.display = safeOn ? "flex" : "none";
     navBar.style.display = safeOn ? "flex" : "none";
+    navBar.classList.toggle("three-btn", isThreeBtnNav);
     statusBar.style.background = $("cfgStatusBg").value || "#0F172A";
     statusBar.style.color = $("cfgStatusStyle").value === "light" ? "#111827" : "#F8FAFC";
     navBar.style.background = $("cfgNavBg").value || "#0F172A";
+    navBar.style.color = $("cfgStatusStyle").value === "light" ? "#111827" : "#F8FAFC";
 
     screen.classList.toggle("dark-mode", isDarkSim);
 
     const presetText = $("simDevicePreset").selectedOptions[0]?.textContent?.split(" (")[0] || "Custom";
     const scrollText = $("cfgHideScrollbars").checked ? "Scrollbars Hidden" : "Scrollbars Visible";
     const orientText = w > h ? "Landscape" : "Portrait";
-    $("simCaption").textContent = `${presetText} (${orientText}) · ${w} × ${h} · Safe Areas ${safeOn ? "ON" : "OFF"} · ${scrollText}`;
+    const navText = isThreeBtnNav ? "3-Button Nav" : "Gesture Nav";
+    $("simCaption").textContent = `${presetText} (${orientText}) · ${w} × ${h} · ${navText} · Safe Areas ${safeOn ? "ON" : "OFF"} · ${scrollText}`;
   }
 
   async function captureSourceTabForPreview() {
@@ -293,6 +298,26 @@
     }
   }
 
+  async function bootLocalLiveServerForSim(fileUrl) {
+    try {
+      const decoded = decodeURIComponent(fileUrl.replace(/^file:\/\/\//i, "")).replace(/\//g, "\\");
+      const lastSlash = decoded.lastIndexOf("\\");
+      if (lastSlash <= 0) return "";
+      const cwd = decoded.slice(0, lastSlash);
+      const entryFile = decoded.slice(lastSlash + 1);
+      const res = await fetch("http://127.0.0.1:47821/launch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd, entryFile, url: fileUrl, autoDetect: true, noBrowserOpen: true })
+      });
+      if (!res.ok) return "";
+      const data = await res.json();
+      return data?.url || "";
+    } catch {
+      return "";
+    }
+  }
+
   async function loadSimUrl() {
     syncLocalUrlNotice();
     const url = ($("cfgTargetUrl").value || "").trim();
@@ -300,12 +325,24 @@
     if (!iframe) return;
 
     if (url && /^https?:\/\//i.test(url)) {
+      activeLiveSimUrl = url;
       iframe.removeAttribute("srcdoc");
       iframe.src = url;
       return;
     }
 
-    // Local file:// or non-HTTP URL: capture live DOM from sourceTabId into srcdoc so preview is never blank!
+    // For local file:// URLs: auto-boot local Live Server (127.0.0.1) so ALL buttons & JS work interactively!
+    if (url && /^file:\/\//i.test(url)) {
+      const liveUrl = activeLiveSimUrl || await bootLocalLiveServerForSim(url);
+      if (liveUrl) {
+        activeLiveSimUrl = liveUrl;
+        iframe.removeAttribute("srcdoc");
+        iframe.src = liveUrl;
+        return;
+      }
+    }
+
+    // Fallback if local daemon is offline: static srcdoc snapshot
     const captured = await captureSourceTabForPreview();
     if (captured) {
       iframe.removeAttribute("src");
@@ -342,6 +379,15 @@
     $("simRotateBtn").classList.toggle("active", isLandscape);
     updatePhoneSimulator();
   });
+  $("simNavStyleBtn")?.addEventListener("click", () => {
+    isThreeBtnNav = !isThreeBtnNav;
+    $("simNavStyleBtn").classList.toggle("active", isThreeBtnNav);
+    updatePhoneSimulator();
+  });
+  $("phoneBtnBack")?.addEventListener("click", () => {
+    try { $("simIframe").contentWindow.history.back(); } catch { loadSimUrl(); }
+  });
+  $("phoneBtnHome")?.addEventListener("click", () => loadSimUrl());
   $("simThemeBtn").addEventListener("click", () => {
     isDarkSim = !isDarkSim;
     $("simThemeBtn").classList.toggle("active", isDarkSim);
