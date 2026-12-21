@@ -1105,8 +1105,8 @@ document.addEventListener("DOMContentLoaded", async () => {
           return;
         } catch {}
       }
-      // Edge / universal fallback: open a slim detached floating side-panel window outside the webpage
-      const panelUrl = chrome.runtime.getURL("sidepanel.html") + (tab?.id ? `?tabId=${tab.id}` : "");
+      // Edge / universal fallback: open a slim detached floating StylePeek popup window outside the webpage
+      const panelUrl = chrome.runtime.getURL("popup.html") + (tab?.id ? `?tabId=${tab.id}` : "");
       await chrome.windows.create({
         url: panelUrl,
         type: "popup",
