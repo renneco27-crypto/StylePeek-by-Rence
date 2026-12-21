@@ -544,32 +544,63 @@
       if (typeof window.syncMobileAdjuster === "function") window.syncMobileAdjuster(state.selectedEl, newW, newH);
     });
 
-    document.querySelectorAll(".sp-scale-chip").forEach(chip => {
+    document.querySelectorAll(".sp-scale-chip[data-scale]").forEach(chip => {
       chip.addEventListener("click", () => {
         if (!state.selectedEl) {
           if (window.showToast) window.showToast("Select an element or icon first");
           return;
         }
-        document.querySelectorAll(".sp-scale-chip").forEach(c => c.classList.remove("sp-active-chip"));
+        const el = state.selectedEl;
+        document.querySelectorAll(".sp-scale-chip[data-scale]").forEach(c => c.classList.remove("sp-active-chip"));
         chip.classList.add("sp-active-chip");
 
         const scale = parseFloat(chip.dataset.scale) || 1.0;
-        const r = state.selectedEl.getBoundingClientRect();
-        const baseW = Math.round(r.width);
-        const baseH = Math.round(r.height);
-        const scaledW = Math.max(8, Math.round(baseW * scale));
-        const scaledH = Math.max(8, Math.round(baseH * scale));
+
+        // Capture ORIGINAL unscaled dimensions once per element so 1x/0.5x/2x always reference original!
+        if (!el._spOrigScaleState) {
+          const r0 = el.getBoundingClientRect();
+          el._spOrigScaleState = {
+            width: Math.max(8, Math.round(r0.width)),
+            height: Math.max(8, Math.round(r0.height)),
+            oldStyle: el.getAttribute("style") || "",
+            contentSnap: SP.containerLock ? SP.containerLock.snapshotElementContentForResize(el) : null
+          };
+        }
+
+        const orig = el._spOrigScaleState;
+        state.undoStack.push({
+          type: "style",
+          node: el,
+          oldStyle: el.getAttribute("style") || ""
+        });
+
+        const scaledW = Math.max(8, Math.round(orig.width * scale));
+        const scaledH = Math.max(8, Math.round(orig.height * scale));
 
         if (inputW) inputW.value = scaledW;
         if (inputH) inputH.value = scaledH;
 
-        if (window.applySizeToElement) {
-          window.applySizeToElement(state.selectedEl, scaledW, scaledH, scale);
+        // Remove any lingering transform:scale so width/height is never double-multiplied
+        if (el.style.transform && /^scale\(/i.test(el.style.transform.trim())) {
+          el.style.removeProperty("transform");
         }
-        if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
-        if (typeof window.syncMobileAdjuster === "function") window.syncMobileAdjuster(state.selectedEl, scaledW, scaledH);
+
+        if (window.applySizeToElement) {
+          window.applySizeToElement(el, scaledW, scaledH, null);
+        } else {
+          el.style.setProperty("width", scaledW + "px", "important");
+          el.style.setProperty("height", scaledH + "px", "important");
+        }
+
+        const scaleChildrenToggle = document.getElementById("sp-toggle-scale-children");
+        const shouldScaleContent = !scaleChildrenToggle || scaleChildrenToggle.checked;
+        if (shouldScaleContent && SP.containerLock && orig.contentSnap) {
+          SP.containerLock.applyProportionalResizeScale(el, orig.contentSnap, scale, scale, true);
+        }
+
+        if (typeof window.updateSelectBox === "function") window.updateSelectBox(el);
         if (window.spPlayKeyClick) window.spPlayKeyClick(260);
-        if (window.showToast) window.showToast(`Scaled to ${scale}x (${scaledW}×${scaledH}px)`);
+        if (window.showToast) window.showToast(`Scaled to ${scale}x of original (${scaledW}×${scaledH}px)`);
       });
     });
 
