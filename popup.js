@@ -1191,7 +1191,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Mode 1: Edit Page & Layers
   btnLaunchStudio?.addEventListener("click", async () => {
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
       if (!tab || !tab.id) {
         setStatus("No active webpage tab found", "err");
         return;
@@ -1201,12 +1201,22 @@ document.addEventListener("DOMContentLoaded", async () => {
         return;
       }
       setStatus("Launching Studio...");
-      const res = await chrome.runtime.sendMessage({ action: "toggleVisBug", tabId: tab.id }).catch(() => null);
-      if (res?.ok && res.active) {
-        setStatus("Layer Studio Launched", "ok");
-        setTimeout(() => window.close(), 300);
+      // Directly activate StylePeek Studio on the tab (instant, works in Side Panel & Popup!)
+      const [{ result } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          if (typeof window.turnOnStylePeek === "function") {
+            window.turnOnStylePeek("inspect");
+            return true;
+          }
+          return false;
+        }
+      });
+      if (result) {
+        setStatus("Studio Active", "ok");
+        if (!isSidePanelView) setTimeout(() => window.close(), 250);
       } else {
-        setStatus("Studio Closed");
+        setStatus("Refresh page once to activate Studio", "err");
       }
     } catch (e) {
       setStatus(`Error: ${e.message || e}`, "err");

@@ -422,15 +422,15 @@
 
   /* ── Mouse Drag Event Initializers ── */
   function initMoveListeners() {
-    document.addEventListener("mousedown", e => {
-      if (!state.isEnabled || (window.isOwn && window.isOwn(e.target))) return;
-      if (SP.activeEditingNode && (SP.activeEditingNode === e.target || SP.activeEditingNode.contains(e.target))) return;
+    const onDragStart = (clientX, clientY, target, e) => {
+      if (!state.isEnabled || (window.isOwn && window.isOwn(target))) return;
+      if (SP.activeEditingNode && (SP.activeEditingNode === target || SP.activeEditingNode.contains(target))) return;
       if (!state.activeToolMode || state.activeToolMode === "off") return;
-      if (e.button !== 0) return;
+      if (e.button !== undefined && e.button !== 0) return;
 
       if (state.activeToolMode === "delete" || state.activeToolMode === "resize" || state.activeToolMode === "add") return;
 
-      const pick = visbugPickElement(e.clientX, e.clientY) || e.target;
+      const pick = visbugPickElement(clientX, clientY) || target;
       if (isPageRootOrFullWrapper(pick)) return;
       if ((pick.getAttribute && pick.getAttribute("data-sp-locked") === "true") ||
           (pick.closest && pick.closest('[data-sp-locked="true"]')) ||
@@ -472,8 +472,8 @@
 
       const startRect = dragTarget.getBoundingClientRect();
       dragOrigin = {
-        mouseX: e.clientX,
-        mouseY: e.clientY,
+        mouseX: clientX,
+        mouseY: clientY,
         elemX: initialTrans.x,
         elemY: initialTrans.y,
         scrollX: window.scrollX || window.pageXOffset || 0,
@@ -483,13 +483,19 @@
         snapTargetsY,
         multiStarts
       };
-    }, true);
+    };
 
-    window.addEventListener("mousemove", e => {
+    document.addEventListener("mousedown", e => onDragStart(e.clientX, e.clientY, e.target, e), true);
+    document.addEventListener("touchstart", e => {
+      const t = e.touches && e.touches[0];
+      if (t) onDragStart(t.clientX, t.clientY, e.target, e);
+    }, { capture: true, passive: false });
+
+    const onDragMove = (clientX, clientY, altKey, e) => {
       if (!isDragCandidate || !dragTarget) return;
 
-      const deltaX = Math.abs(e.clientX - dragOrigin.mouseX);
-      const deltaY = Math.abs(e.clientY - dragOrigin.mouseY);
+      const deltaX = Math.abs(clientX - dragOrigin.mouseX);
+      const deltaY = Math.abs(clientY - dragOrigin.mouseY);
 
       if (!isDragging) {
         if (deltaX >= 4 || deltaY >= 4) {
@@ -502,14 +508,15 @@
         }
       }
 
-      lastDragMouseEvent = e;
+      if (e && e.cancelable && e.type === "touchmove") e.preventDefault();
+      lastDragMouseEvent = { clientX, clientY };
       const curScrollX = window.scrollX || window.pageXOffset || 0;
       const curScrollY = window.scrollY || window.pageYOffset || 0;
       const dScrollX = curScrollX - dragOrigin.scrollX;
       const dScrollY = curScrollY - dragOrigin.scrollY;
 
-      const moveX = (e.clientX - dragOrigin.mouseX) + dScrollX;
-      const moveY = (e.clientY - dragOrigin.mouseY) + dScrollY;
+      const moveX = (clientX - dragOrigin.mouseX) + dScrollX;
+      const moveY = (clientY - dragOrigin.mouseY) + dScrollY;
 
       if (dragOrigin.multiStarts && dragOrigin.multiStarts.size > 1) {
         for (const [el, startT] of dragOrigin.multiStarts.entries()) {
@@ -521,7 +528,7 @@
         let dy = dragOrigin.elemY + moveY;
 
         ensureMoveAttached();
-        const snapOn = state.snapEnabled !== false && !e.altKey;
+        const snapOn = state.snapEnabled !== false && !altKey;
         let snappedGuideX = null;
         let snappedGuideY = null;
 
@@ -588,9 +595,17 @@
       if (!autoScrollRaf) {
         autoScrollRaf = requestAnimationFrame(handleDragAutoScroll);
       }
-    }, true);
+    };
+
+    window.addEventListener("mousemove", e => onDragMove(e.clientX, e.clientY, e.altKey, e), true);
+    window.addEventListener("touchmove", e => {
+      const t = e.touches && e.touches[0];
+      if (t) onDragMove(t.clientX, t.clientY, false, e);
+    }, { capture: true, passive: false });
 
     window.addEventListener("mouseup", handleDragEnd, true);
+    window.addEventListener("touchend", handleDragEnd, true);
+    window.addEventListener("touchcancel", handleDragEnd, true);
     window.addEventListener("blur", handleDragEnd);
   }
 
