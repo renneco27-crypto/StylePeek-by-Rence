@@ -873,17 +873,28 @@ allprojects {
 $ErrorActionPreference = "Stop"
 Write-Host "=== StylePeek Android Builder (${cfg.appName || "App"} · ${isRelease ? "SIGNED RELEASE + R8" : "DEBUG"}) ===" -ForegroundColor Cyan
 
-# 1. Locate ADB
+# 1. Locate Android SDK & ADB
+$sdkDir = if ($env:ANDROID_HOME -and (Test-Path $env:ANDROID_HOME)) { $env:ANDROID_HOME } elseif (Test-Path (Join-Path $env:LOCALAPPDATA "Android\\Sdk")) { Join-Path $env:LOCALAPPDATA "Android\\Sdk" } else { "" }
 $adb = Get-Command adb -ErrorAction SilentlyContinue
 if (-not $adb) {
-    $sdkAdb = Join-Path $env:LOCALAPPDATA "Android\\Sdk\\platform-tools\\adb.exe"
-    if (Test-Path $sdkAdb) { $adb = $sdkAdb }
+    $sdkAdb = if ($sdkDir) { Join-Path $sdkDir "platform-tools\\adb.exe" } else { "" }
+    if ($sdkAdb -and (Test-Path $sdkAdb)) { $adb = $sdkAdb }
     else { throw "ADB not found. Install Android SDK Platform-Tools first." }
 } else {
     $adb = $adb.Source
 }
 
 Set-Location "$PSScriptRoot\\android"
+if ($sdkDir -and -not (Test-Path "local.properties")) {
+    ("sdk.dir=" + ($sdkDir -replace '\\\\', '\\\\')) | Set-Content -Path "local.properties" -Encoding ASCII
+}
+if (-not (Test-Path ".\\gradlew.bat")) {
+    $refWrapper = "C:\\Users\\yuze2\\Documents\\antigravity\\lucid-faraday\\PNPMAndroid\\pnpm-android-skill\\android"
+    if (Test-Path (Join-Path $refWrapper "gradlew.bat")) {
+        Copy-Item (Join-Path $refWrapper "gradlew.bat") ".\\gradlew.bat" -Force
+        Copy-Item (Join-Path $refWrapper "gradle") ".\\gradle" -Recurse -Force
+    }
+}
 ${isRelease ? `
 # 2. Generate Local Release Keystore if Missing (Stays on your PC, NEVER inside APK)
 $ksFile = Join-Path "$PSScriptRoot\\android" "release-key.jks"
