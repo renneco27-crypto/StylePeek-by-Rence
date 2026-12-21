@@ -114,11 +114,33 @@
           <button type="button" class="sp-code-modal-close" id="sp-code-modal-close" title="Close (Esc)">✕</button>
         </div>
 
-        <div class="sp-code-modal-img-row" id="sp-code-modal-img-row" style="display:none;">
-          <label class="sp-code-modal-label">Image Source URL:</label>
+        <div class="sp-code-modal-img-row" id="sp-code-modal-img-row" style="display:flex;">
+          <label class="sp-code-modal-label">Image Source URL (or Drag &amp; Drop Image File Here):</label>
           <div class="sp-code-modal-img-inputs">
-            <input type="text" class="sp-code-modal-input" id="sp-code-modal-img-url" placeholder="https://... or data:image/..." />
+            <input type="text" class="sp-code-modal-input" id="sp-code-modal-img-url" placeholder="https://..., data:image/..., or drop an image file here" />
             <button type="button" class="sp-code-modal-btn-sub" id="sp-code-modal-img-apply">Update Image</button>
+          </div>
+        </div>
+
+        <div class="sp-code-modal-img-row" id="sp-code-modal-font-row" style="display:flex;padding-top:0;">
+          <label class="sp-code-modal-label">Font Family (Google / System Font):</label>
+          <div class="sp-code-modal-img-inputs">
+            <select class="sp-code-modal-input" id="sp-code-modal-font-select" style="max-width:190px;cursor:pointer;">
+              <option value="">Pick Font...</option>
+              <option value="Inter">Inter</option>
+              <option value="Plus Jakarta Sans">Plus Jakarta Sans</option>
+              <option value="Space Grotesk">Space Grotesk</option>
+              <option value="Poppins">Poppins</option>
+              <option value="Montserrat">Montserrat</option>
+              <option value="DM Sans">DM Sans</option>
+              <option value="Playfair Display">Playfair Display</option>
+              <option value="Merriweather">Merriweather</option>
+              <option value="Syne">Syne</option>
+              <option value="Bebas Neue">Bebas Neue</option>
+              <option value="JetBrains Mono">JetBrains Mono</option>
+            </select>
+            <input type="text" class="sp-code-modal-input" id="sp-code-modal-font-input" placeholder="Custom font name..." />
+            <button type="button" class="sp-code-modal-btn-sub" id="sp-code-modal-font-apply">Apply Font</button>
           </div>
         </div>
 

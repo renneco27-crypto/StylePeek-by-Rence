@@ -114,9 +114,12 @@
 
     if (window.ensurePositioned) window.ensurePositioned(p);
     state.undoStack.push({ type: "insert", node: p, parent: targetParent });
+    // Single-shot Add Text: automatically exit Add mode so user must click '+' again for another text
+    state.activeToolMode = "inspect";
+    if (typeof window.syncDockUI === "function") window.syncDockUI("inspect");
     if (typeof window.selectElement === "function") window.selectElement(p);
     if (window.spPlayKeyClick) window.spPlayKeyClick(200);
-    if (window.showToast) window.showToast("Text inserted — double-click to edit");
+    if (window.showToast) window.showToast("Text inserted — double-click to edit (click + again to add another)");
   }
 
   /* ── Sleek Code Transform Modal ── */
@@ -141,11 +144,21 @@
       codeModalTitle.textContent = tag === "img" ? "Transform Image Code & URL" : (tag === "button" ? "Transform Button Code" : "Transform Element Code");
     }
 
-    if (tag === "img") {
-      if (codeModalImgRow) codeModalImgRow.style.display = "flex";
-      if (codeModalImgUrl) codeModalImgUrl.value = el.currentSrc || el.src || el.getAttribute("src") || "";
-    } else {
-      if (codeModalImgRow) codeModalImgRow.style.display = "none";
+    if (codeModalImgRow) codeModalImgRow.style.display = "flex";
+    if (codeModalImgUrl) {
+      if (tag === "img") {
+        codeModalImgUrl.value = el.currentSrc || el.src || el.getAttribute("src") || "";
+      } else {
+        const bgMatch = (window.getComputedStyle(el).backgroundImage || "").match(/url\(["']?([^"')]+)["']?\)/i);
+        codeModalImgUrl.value = bgMatch ? bgMatch[1] : "";
+      }
+    }
+    const fontInput = codeModal?.querySelector("#sp-code-modal-font-input");
+    const fontSelect = codeModal?.querySelector("#sp-code-modal-font-select");
+    if (fontInput) {
+      const fam = (window.getComputedStyle(el).fontFamily || "").split(",")[0].replace(/["']/g, "").trim();
+      fontInput.value = fam;
+      if (fontSelect) fontSelect.value = Array.from(fontSelect.options).some(o => o.value === fam) ? fam : "";
     }
 
     if (codeModalTextarea) {
@@ -1035,22 +1048,97 @@
   function initTransformEvents() {
     ensureTransformAttached();
 
+    function applyImageUrlToSelected(url) {
+      const el = state.selectedEl || SP.lastSelectedEl;
+      if (!el || !url) return;
+      if (el.tagName === "IMG") {
+        state.undoStack.push({ type: "attr", node: el, attr: "src", oldVal: el.getAttribute("src") });
+        el.src = url;
+      } else {
+        state.undoStack.push({ type: "style", node: el, oldStyle: el.getAttribute("style") || "" });
+        el.style.setProperty("background-image", `url("${url}")`, "important");
+        el.style.setProperty("background-size", "cover", "important");
+        el.style.setProperty("background-position", "center", "important");
+      }
+      if (codeModalImgUrl) codeModalImgUrl.value = url;
+      if (codeModalTextarea) codeModalTextarea.value = el.outerHTML;
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(el);
+      if (window.showToast) window.showToast("Image applied live (Ctrl+Z to undo)");
+    }
+
     codeModalImgApply?.addEventListener("click", () => {
       if (window.spPlayKeyClick) window.spPlayKeyClick(170);
-      if (!state.selectedEl) return;
       const url = (codeModalImgUrl?.value || "").trim();
-      if (!url) return;
-      if (state.selectedEl.tagName === "IMG") {
-        state.undoStack.push({
-          type: "attr",
-          node: state.selectedEl,
-          attr: "src",
-          oldVal: state.selectedEl.getAttribute("src")
-        });
-        state.selectedEl.src = url;
-        if (codeModalTextarea) codeModalTextarea.value = state.selectedEl.outerHTML;
-        if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
-        if (window.showToast) window.showToast("Image source updated live");
+      if (url) applyImageUrlToSelected(url);
+    });
+
+    // Drag & Drop an image file or URL directly onto the Image Source URL input
+    const imgDropZone = codeModalImgUrl || codeModalImgRow;
+    [codeModalImgRow, codeModalImgUrl].filter(Boolean).forEach(zone => {
+      zone.addEventListener("dragover", e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (codeModalImgUrl) codeModalImgUrl.style.outline = "2px dashed #7CE0D3";
+      });
+      zone.addEventListener("dragleave", () => {
+        if (codeModalImgUrl) codeModalImgUrl.style.outline = "";
+      });
+      zone.addEventListener("drop", e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (codeModalImgUrl) codeModalImgUrl.style.outline = "";
+        const files = e.dataTransfer?.files;
+        if (files && files.length > 0) {
+          const imgFile = Array.from(files).find(f => f.type && f.type.startsWith("image/"));
+          if (imgFile) {
+            const reader = new FileReader();
+            reader.onload = ev => applyImageUrlToSelected(ev.target.result);
+            reader.readAsDataURL(imgFile);
+            return;
+          }
+        }
+        const droppedUrl = (e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "").trim();
+        if (droppedUrl) applyImageUrlToSelected(droppedUrl);
+      });
+    });
+
+    // Font Family Picker & Live Google Font Loader inside Code Modal
+    const fontSelect = codeModal?.querySelector("#sp-code-modal-font-select");
+    const fontInput = codeModal?.querySelector("#sp-code-modal-font-input");
+    const fontApply = codeModal?.querySelector("#sp-code-modal-font-apply");
+
+    function applyFontFamilyLive(fontName) {
+      const fam = String(fontName || "").trim();
+      const el = state.selectedEl || SP.lastSelectedEl;
+      if (!el || !fam) return;
+      // Load Google Font stylesheet automatically if not already loaded
+      const linkId = "sp-gfont-" + fam.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      if (!document.getElementById(linkId) && !/^(system-ui|sans-serif|serif|monospace|arial|georgia|verdana)$/i.test(fam)) {
+        const link = document.createElement("link");
+        link.id = linkId;
+        link.rel = "stylesheet";
+        link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(fam)}:wght@300;400;500;600;700;800&display=swap`;
+        document.head.appendChild(link);
+      }
+      state.undoStack.push({ type: "style", node: el, oldStyle: el.getAttribute("style") || "" });
+      el.style.setProperty("font-family", `"${fam}", sans-serif`, "important");
+      if (codeModalTextarea) codeModalTextarea.value = el.outerHTML;
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(el);
+      if (window.spPlayKeyClick) window.spPlayKeyClick(190);
+      if (window.showToast) window.showToast(`Font changed to "${fam}" (Ctrl+Z to undo)`);
+    }
+
+    fontSelect?.addEventListener("change", () => {
+      if (fontSelect.value) {
+        if (fontInput) fontInput.value = fontSelect.value;
+        applyFontFamilyLive(fontSelect.value);
+      }
+    });
+    fontApply?.addEventListener("click", () => applyFontFamilyLive(fontInput?.value || fontSelect?.value));
+    fontInput?.addEventListener("keydown", e => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        applyFontFamilyLive(fontInput.value);
       }
     });
 
