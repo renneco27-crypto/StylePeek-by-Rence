@@ -649,6 +649,17 @@
     <button id="btnOpenFileAccess" type="button" style="display:block;width:100%;margin-top:6px;padding:6px 8px;border:none;border-radius:6px;background:#B45309;color:#FFF;font-size:11px;font-weight:700;cursor:pointer;">Open Extension Settings &rarr;</button>
   </div>
 
+  <!-- Persistent Bottom Progress Bar (survives popup close/reopen) -->
+  <div id="jobProgressWrap" style="display:none;margin-top:10px;padding:8px 10px;border-radius:8px;background:#EAE8E0;border:1px solid #DCD9CE;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px;font-family:var(--font-mono,'JetBrains Mono',monospace);font-size:10px;font-weight:700;color:#1C1C1E;">
+      <span id="jobProgressText" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Working...</span>
+      <span id="jobProgressPct">0%</span>
+    </div>
+    <div style="width:100%;height:6px;border-radius:999px;background:#D6D3C8;overflow:hidden;">
+      <div id="jobProgressFill" style="height:100%;width:0%;border-radius:999px;background:#C84B44;transition:width 0.25s ease;"></div>
+    </div>
+  </div>
+
   <!-- Minimal status output (Law 2: Earned copy only) -->
   <div id="statusText" class="status-bar">Ready</div>
 

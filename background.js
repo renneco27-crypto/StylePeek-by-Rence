@@ -1049,3 +1049,210 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   sendResponse({ ok: true, models: map ? Array.from(map.values()) : [] });
   return false;
 });
+
+/* ──────────────────────────────────────────────────────────
+   Persistent Background Export Runner (Survives Popup Close!)
+   Tracks progress in chrome.storage.local under "sp_active_job"
+   so closing & reopening popup.html shows live progress bar.
+   ────────────────────────────────────────────────────────── */
+async function updateActiveJob(patch) {
+  try {
+    const cur = (await chrome.storage.local.get(["sp_active_job"]))?.sp_active_job || {};
+    const next = { ...cur, ...patch, updatedAt: Date.now() };
+    await chrome.storage.local.set({ sp_active_job: next });
+    return next;
+  } catch {
+    return null;
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (!msg || msg.action !== "startBackgroundExport") return false;
+  const tabId = msg.tabId;
+  if (!tabId) {
+    sendResponse({ ok: false, error: "No active tab" });
+    return false;
+  }
+
+  const jobId = `job_${Date.now()}`;
+  const forceZip = Boolean(msg.forceZip);
+  const keepScripts = msg.keepScripts !== false;
+  const autoScroll = msg.autoScroll !== false;
+
+  // Respond immediately so popup never blocks or dies if closed
+  sendResponse({ ok: true, jobId });
+
+  (async () => {
+    try {
+      await updateActiveJob({
+        id: jobId,
+        tabId,
+        status: "running",
+        percent: 12,
+        message: "Preparing capture engine..."
+      });
+
+      const tab = await chrome.tabs.get(tabId);
+      const tabUrl = tab?.url || "";
+      const siteSlug = (() => {
+        try {
+          const u = new URL(tabUrl);
+          if (u.hostname) return u.hostname.replace(/^www\./, "").replace(/[^a-z0-9]/gi, "-").toLowerCase();
+          return (u.pathname.split("/").filter(Boolean).pop() || "site").replace(/\.[^.]+$/, "").replace(/[^a-z0-9]/gi, "-").toLowerCase();
+        } catch { return "website"; }
+      })();
+
+      await updateActiveJob({ percent: 28, message: "Capturing HTML, CSS, images & scripts..." });
+
+      const captureOpts = { keepScripts, autoScroll, returnHtmlOnly: true };
+      let res = await chrome.tabs.sendMessage(tabId, { action: "captureViewport", options: captureOpts }).catch(() => null);
+      if (!res?.success || !res?.html) {
+        const spContentFiles = [
+          "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js", "js/sp_deep_layers.js",
+          "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js", "js/sp_inspect.js",
+          "js/sp_tech_capture.js", "content.js"
+        ];
+        await chrome.scripting.executeScript({ target: { tabId }, files: spContentFiles }).catch(() => {});
+        res = await chrome.tabs.sendMessage(tabId, { action: "captureViewport", options: captureOpts }).catch(() => null);
+      }
+
+      if (!res?.success || !res?.html) {
+        throw new Error(res?.error || "Capture failed on this tab.");
+      }
+
+      await updateActiveJob({ percent: 58, message: "Scanning for rendered 3D (.glb) assets..." });
+
+      const modelsMap = new Map();
+      try {
+        const [{ result: tabModels } = {}] = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: () => {
+            if (window.StylePeek?.detector3D?.scanExistingResourcesAndTags) {
+              window.StylePeek.detector3D.scanExistingResourcesAndTags();
+            }
+            return window.StylePeek?.detector3D?.getDetectedModels ? window.StylePeek.detector3D.getDetectedModels() : [];
+          }
+        });
+        for (const m of tabModels || []) {
+          if (m && m.url) modelsMap.set(m.url, m);
+        }
+      } catch {}
+
+      const bgMap = tabDetected3DModels.get(tabId);
+      if (bgMap) {
+        for (const m of bgMap.values()) {
+          if (m && m.url && !modelsMap.has(m.url)) {
+            const rawName = (m.url.split("/").pop() || `model.${m.format || "glb"}`).split("?")[0];
+            const fname = rawName.includes(".") ? rawName : `${rawName}.${m.format || "glb"}`;
+            modelsMap.set(m.url, { url: m.url, filename: fname, format: (m.format || "GLB").toUpperCase() });
+          }
+        }
+      }
+
+      const detectedModels = Array.from(modelsMap.values());
+
+      // Case 1: Standalone .HTML (no 3D models & user didn't force .ZIP)
+      if (!forceZip && detectedModels.length === 0) {
+        await updateActiveJob({ percent: 88, message: "Saving standalone .HTML..." });
+        const fname = res.filename || `${siteSlug}.html`;
+        const b64 = encodeBytesToBase64(new TextEncoder().encode(res.html));
+        await chrome.downloads.download({
+          url: `data:text/html;charset=utf-8;base64,${b64}`,
+          filename: fname,
+          saveAs: false
+        });
+        await updateActiveJob({ status: "done", percent: 100, message: `Saved ${fname}` });
+        return;
+      }
+
+      // Case 2: Bundle index.html + relative ./assets/models/*.glb into .ZIP using JSZip in page context
+      await updateActiveJob({ percent: 74, message: `Packaging ${detectedModels.length} 3D model(s) + relative HTML into .ZIP...` });
+
+      const [{ result: zipOut } = {}] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: async (htmlIn, models, slug) => {
+          if (typeof JSZip === "undefined") return { ok: false, error: "JSZip unavailable on page" };
+          const zip = new JSZip();
+          let htmlOut = htmlIn;
+          const relativeMap = {};
+          let bundledCount = 0;
+
+          for (const m of models) {
+            try {
+              let bytes = null;
+              if (m.dataUrl && m.dataUrl.startsWith("data:")) {
+                const r = await fetch(m.dataUrl);
+                if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
+              } else if (/^https?:\/\//i.test(m.url)) {
+                const r = await fetch(m.url).catch(() => null);
+                if (r && r.ok) bytes = new Uint8Array(await r.arrayBuffer());
+              }
+              if (!bytes || bytes.byteLength < 16) continue;
+              const safeName = (m.filename || `model_${bundledCount + 1}.glb`).replace(/[^a-zA-Z0-9._-]+/g, "_");
+              const relPath = `./assets/models/${safeName}`;
+              zip.file(`assets/models/${safeName}`, bytes);
+              bundledCount++;
+
+              if (/^https?:\/\//i.test(m.url)) {
+                htmlOut = htmlOut.split(m.url).join(relPath);
+                relativeMap[m.url] = relPath;
+                try {
+                  const u = new URL(m.url);
+                  if (u.pathname && u.pathname.length > 4) {
+                    relativeMap[u.pathname] = relPath;
+                    htmlOut = htmlOut.split(u.pathname).join(relPath);
+                  }
+                } catch {}
+              }
+            } catch {}
+          }
+
+          if (Object.keys(relativeMap).length > 0) {
+            const redirectScript = `<script id="sp-relative-3d-map">(function(){var M=${JSON.stringify(relativeMap)};function r(u){if(typeof u!=="string")return u;if(M[u])return M[u];try{var p=new URL(u,location.href).pathname;if(M[p])return M[p];}catch(e){}return u;}var f=window.fetch;if(f){window.fetch=function(a,b){if(typeof a==="string")a=r(a);else if(a&&a.url){var nu=r(a.url);if(nu!==a.url)a=new Request(nu,a);}return f.call(this,a,b);};}var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=r(u);return xo.apply(this,arguments);};})();</script>`;
+            if (/<head[^>]*>/i.test(htmlOut)) {
+              htmlOut = htmlOut.replace(/<head[^>]*>/i, `$&\n${redirectScript}`);
+            } else {
+              htmlOut = redirectScript + "\n" + htmlOut;
+            }
+          }
+
+          zip.file("index.html", htmlOut);
+          zip.file(
+            "start_live_server.bat",
+            `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://127.0.0.1:8080/index.html\r\npython -m http.server 8080 || npx --yes serve -l 8080 .\r\npause\r\n`
+          );
+          const b64 = await zip.generateAsync({ type: "base64" });
+          return { ok: true, b64, filename: `${slug}.zip`, bundledCount };
+        },
+        args: [res.html, detectedModels, siteSlug]
+      });
+
+      if (!zipOut?.ok || !zipOut?.b64) {
+        throw new Error(zipOut?.error || "Failed to assemble .ZIP");
+      }
+
+      await updateActiveJob({ percent: 94, message: `Saving ${zipOut.filename}...` });
+      await chrome.downloads.download({
+        url: `data:application/zip;base64,${zipOut.b64}`,
+        filename: zipOut.filename,
+        saveAs: false
+      });
+
+      await updateActiveJob({
+        status: "done",
+        percent: 100,
+        message: zipOut.bundledCount > 0
+          ? `Saved ${zipOut.filename} (+ ${zipOut.bundledCount} relative 3D model${zipOut.bundledCount > 1 ? "s" : ""})`
+          : `Saved ${zipOut.filename}`
+      });
+    } catch (err) {
+      await updateActiveJob({
+        status: "error",
+        percent: 100,
+        message: `Export failed: ${err?.message || err}`
+      });
+    }
+  })();
+
+  return false;
+});

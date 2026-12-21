@@ -1817,45 +1817,75 @@ document.addEventListener("DOMContentLoaded", async () => {
     return { filename: zipName, modelCount: bundledCount, isZip: true };
   }
 
-  // Mode 3C: Export HTML (Auto-bundles into .ZIP with relative ./assets/models/*.glb if 3D models are present!)
+  /* ── Persistent Bottom Progress Bar Sync (Survives Popup Close!) ── */
+  const jobProgressWrap = document.getElementById("jobProgressWrap");
+  const jobProgressText = document.getElementById("jobProgressText");
+  const jobProgressPct = document.getElementById("jobProgressPct");
+  const jobProgressFill = document.getElementById("jobProgressFill");
+
+  function renderJobProgress(job) {
+    if (!jobProgressWrap) return;
+    if (!job || (job.status !== "running" && Date.now() - (job.updatedAt || 0) > 15000)) {
+      jobProgressWrap.style.display = "none";
+      return;
+    }
+    jobProgressWrap.style.display = "block";
+    const pct = Math.max(0, Math.min(100, Number(job.percent) || 0));
+    if (jobProgressText) jobProgressText.textContent = job.message || "Working...";
+    if (jobProgressPct) jobProgressPct.textContent = `${pct}%`;
+    if (jobProgressFill) {
+      jobProgressFill.style.width = `${pct}%`;
+      jobProgressFill.style.background =
+        job.status === "done" ? "#16A34A" : job.status === "error" ? "#DC2626" : "#C84B44";
+    }
+    setStatus(job.message || "Working...", job.status === "done" ? "ok" : job.status === "error" ? "err" : "");
+  }
+
+  if (chrome?.storage?.local) {
+    chrome.storage.local.get(["sp_active_job"], (data) => {
+      if (data?.sp_active_job) renderJobProgress(data.sp_active_job);
+    });
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.sp_active_job) {
+        renderJobProgress(changes.sp_active_job.newValue);
+      }
+    });
+  }
+
+  // Mode 3C: Export HTML (Runs persistently in background.js — closing popup never cancels or resets progress!)
   btnExportHtml?.addEventListener("click", async () => {
-    btnExportHtml.disabled = true;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab || !tab.id) throw new Error("No active tab");
-      setStatus("Capturing site & relative 3D assets...");
-      const out = await exportSiteWithRelative3D(tab, false);
-      setStatus(
-        out.modelCount > 0
-          ? `Saved ${out.filename} (HTML + ${out.modelCount} relative 3D model${out.modelCount > 1 ? "s" : ""})`
-          : `Saved ${out.filename}`,
-        "ok"
-      );
-      setTimeout(() => window.close(), 700);
+      renderJobProgress({ status: "running", percent: 8, message: "Starting background capture...", updatedAt: Date.now() });
+      const resp = await chrome.runtime.sendMessage({
+        action: "startBackgroundExport",
+        tabId: tab.id,
+        forceZip: false,
+        keepScripts: keepScriptsToggle?.checked ?? true,
+        autoScroll: autoScrollToggle?.checked ?? true
+      });
+      if (!resp?.ok) throw new Error(resp?.error || "Could not start export");
     } catch (err) {
-      setStatus(`Export failed: ${err.message || err}`, "err");
-    } finally {
-      btnExportHtml.disabled = false;
+      renderJobProgress({ status: "error", percent: 100, message: `Export failed: ${err.message || err}`, updatedAt: Date.now() });
     }
   });
 
   btnExportZip?.addEventListener("click", async () => {
-    btnExportZip.disabled = true;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab || !tab.id) throw new Error("No active tab");
-      setStatus("Bundling complete site + relative 3D models into .zip...");
-      const out = await exportSiteWithRelative3D(tab, true);
-      setStatus(
-        out.modelCount > 0
-          ? `Saved ${out.filename} (+ ${out.modelCount} relative 3D model${out.modelCount > 1 ? "s" : ""})`
-          : `Saved ${out.filename}`,
-        "ok"
-      );
+      renderJobProgress({ status: "running", percent: 8, message: "Starting background .ZIP bundle...", updatedAt: Date.now() });
+      const resp = await chrome.runtime.sendMessage({
+        action: "startBackgroundExport",
+        tabId: tab.id,
+        forceZip: true,
+        keepScripts: keepScriptsToggle?.checked ?? true,
+        autoScroll: autoScrollToggle?.checked ?? true
+      });
+      if (!resp?.ok) throw new Error(resp?.error || "Could not start ZIP export");
     } catch (err) {
-      setStatus(`Zip error: ${err.message || err}`, "err");
-    } finally {
-      btnExportZip.disabled = false;
+      renderJobProgress({ status: "error", percent: 100, message: `Zip error: ${err.message || err}`, updatedAt: Date.now() });
     }
   });
 
