@@ -1095,6 +1095,48 @@ document.addEventListener("DOMContentLoaded", async () => {
     });
   } catch {}
 
+  // Wire compact Studio Navbar inside Popup & Side Panel
+  document.querySelectorAll("#popupStudioNavbar .sp-nav-mini").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const tool = btn.dataset.spTool;
+      const act = btn.dataset.spAction;
+      try {
+        const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+        if (!tab?.id) return;
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          func: (t, a) => {
+            if (a === "power") {
+              if (typeof window.turnOffStylePeek === "function") window.turnOffStylePeek();
+              return;
+            }
+            if (a === "undo") {
+              if (typeof window.performUndo === "function") window.performUndo();
+              return;
+            }
+            if (a === "pinpoint") {
+              if (typeof window.captureAndCopyPinpoint === "function") window.captureAndCopyPinpoint();
+              return;
+            }
+            if (t) {
+              if (!window.StylePeek?.state?.isEnabled && typeof window.turnOnStylePeek === "function") {
+                window.turnOnStylePeek(t);
+              } else {
+                const dockBtn = document.querySelector(`#sp-sidebar-dock [data-tool="${t}"]`);
+                if (dockBtn) dockBtn.click();
+                else if (typeof window.turnOnStylePeek === "function") window.turnOnStylePeek(t);
+              }
+            }
+          },
+          args: [tool || "", act || ""]
+        });
+        setStatus(tool ? `Tool: ${tool}` : `Action: ${act}`, "ok");
+      } catch (e) {
+        setStatus(`Studio error: ${e.message || e}`, "err");
+      }
+    });
+  });
+
   document.getElementById("btnOpenSidePanel")?.addEventListener("click", async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
