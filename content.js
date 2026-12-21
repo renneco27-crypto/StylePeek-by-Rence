@@ -535,6 +535,13 @@
           return;
         }
 
+        if (tool === "delete" && state.activeToolMode === "delete") {
+          state.activeToolMode = "inspect";
+          syncDockUI("inspect");
+          showToast("Delete mode off");
+          return;
+        }
+
         state.activeToolMode = tool;
         syncDockUI(tool);
         document.body.classList.toggle("sp-mode-move", tool === "move");
