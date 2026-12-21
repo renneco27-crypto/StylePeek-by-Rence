@@ -1916,9 +1916,30 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btnConvertWebp")?.addEventListener("click", () =>
     runPageToolkitFn("spConvertImageToWebP", "Saved converted-image.webp")
   );
-  document.getElementById("btnDownloadLottie")?.addEventListener("click", () =>
-    runPageToolkitFn("spDownloadLottieRive", "Checked Lottie / Rive assets")
-  );
+  document.getElementById("btnIsolateVisibleAnims")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error("No active tab");
+      setStatus("Isolating animated elements visible on screen...");
+      const [{ result } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          if (typeof window.spBuildVisibleAnimationsMd !== "function") return { ok: false };
+          return { ok: true, ...window.spBuildVisibleAnimationsMd() };
+        }
+      });
+      if (!result || !result.ok || !result.md) {
+        setStatus("Refresh this page once after reloading StylePeek", "err");
+        return;
+      }
+      const slug = toFolderName(tab.url || "page");
+      const blob = new Blob([result.md], { type: "text/markdown;charset=utf-8" });
+      await downloadBlobOrDataUrl(blob, `${slug}-ONSCREEN-ANIMATIONS.md`);
+      setStatus(`Saved ${slug}-ONSCREEN-ANIMATIONS.md (${result.count} on-screen animations)`, "ok");
+    } catch (e) {
+      setStatus(`Animation isolate error: ${e.message || e}`, "err");
+    }
+  });
 
   /* ── Export Rendered 3D Model (.GLB / .GLTF / .OBJ / .STL / .USDZ / .SPLINECODE) ── */
   document.getElementById("btnExport3D")?.addEventListener("click", async () => {
