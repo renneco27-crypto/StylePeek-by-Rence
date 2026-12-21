@@ -11,12 +11,29 @@
     if (statusEl) statusEl.textContent = msg;
   }
 
+  const urlParams = new URLSearchParams(location.search);
+  const pinnedTabId = Number(urlParams.get("tabId") || 0) || null;
+
+  async function resolveTargetTabId() {
+    if (pinnedTabId) {
+      try {
+        const t = await chrome.tabs.get(pinnedTabId);
+        if (t?.id) return t.id;
+      } catch {}
+    }
+    const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    const webTab = tabs.find(t => t.url && !t.url.startsWith("chrome-extension://"));
+    if (webTab?.id) return webTab.id;
+    const allActive = await chrome.tabs.query({ active: true });
+    return allActive.find(t => t.url && !t.url.startsWith("chrome-extension://"))?.id || null;
+  }
+
   async function runInActiveTab(func, args = []) {
     try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return null;
+      const tabId = await resolveTargetTabId();
+      if (!tabId) return null;
       const [{ result } = {}] = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
+        target: { tabId },
         func,
         args
       });

@@ -1099,11 +1099,22 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (tab?.windowId != null && chrome.sidePanel?.open) {
-        await chrome.sidePanel.open({ windowId: tab.windowId });
-        window.close();
-      } else {
-        setStatus("Side Panel API unavailable in this browser", "err");
+        try {
+          await chrome.sidePanel.open({ windowId: tab.windowId });
+          window.close();
+          return;
+        } catch {}
       }
+      // Edge / universal fallback: open a slim detached floating side-panel window outside the webpage
+      const panelUrl = chrome.runtime.getURL("sidepanel.html") + (tab?.id ? `?tabId=${tab.id}` : "");
+      await chrome.windows.create({
+        url: panelUrl,
+        type: "popup",
+        width: 340,
+        height: 820,
+        focused: true
+      });
+      window.close();
     } catch (e) {
       setStatus(`Side Panel error: ${e.message || e}`, "err");
     }
