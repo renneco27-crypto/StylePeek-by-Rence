@@ -255,6 +255,7 @@
   }
 
   function scanExistingResourcesAndTags() {
+    // 1. Performance resource entries
     try {
       const perf = performance.getEntriesByType ? performance.getEntriesByType("resource") : [];
       for (const pe of perf) {
@@ -263,14 +264,46 @@
         }
       }
     } catch {}
+
+    // 2. <model-viewer>, <spline-viewer>, <a-asset-item>, data-* attributes, links, iframes
     try {
-      document.querySelectorAll("model-viewer[src], spline-viewer[url], a-asset-item[src]").forEach((el) => {
-        const ref = el.getAttribute("src") || el.getAttribute("url") || "";
-        if (ref) {
-          const hint = el.tagName.toLowerCase() === "spline-viewer" ? "splinecode" : "glb";
+      document.querySelectorAll("model-viewer[src], spline-viewer[url], a-asset-item[src], a[href], iframe[src], source[src]").forEach((el) => {
+        const ref = el.getAttribute("src") || el.getAttribute("url") || el.getAttribute("href") || el.getAttribute("ios-src") || "";
+        if (ref && (MODEL_3D_RE.test(ref) || el.tagName.toLowerCase() === "model-viewer" || el.tagName.toLowerCase() === "spline-viewer")) {
+          const hint = el.tagName.toLowerCase() === "spline-viewer" ? "splinecode" : (el.tagName.toLowerCase() === "model-viewer" ? "glb" : "");
           register3DModel(ref, hint, 0);
         }
       });
+      const dataAttrs = ["data-src", "data-url", "data-model", "data-glb", "data-gltf", "data-asset", "data-model-src"];
+      document.querySelectorAll("[data-src],[data-url],[data-model],[data-glb],[data-gltf],[data-asset],[data-model-src]").forEach((el) => {
+        for (const attr of dataAttrs) {
+          const val = el.getAttribute(attr);
+          if (val && MODEL_3D_RE.test(val)) register3DModel(val, "", 0);
+        }
+      });
+    } catch {}
+
+    // 3. Inline <script> blocks (URLs and embedded base64 GLB strings)
+    try {
+      const urlRe = /https?:\/\/[^\s"'<>)\]]+?\.(?:glb|gltf|obj|fbx|stl|usdz|usd|ply|dae|3mf|splinecode|splat|vrm)(?:\?[^\s"'<>)\]]*)?/gi;
+      document.querySelectorAll("script").forEach((s) => {
+        const txt = s.textContent || "";
+        if (!txt || txt.length > 15000000) return;
+        const matches = txt.match(urlRe);
+        if (matches) matches.forEach((u) => register3DModel(u, "", 0));
+      });
+    } catch {}
+
+    // 4. Sync any webRequest-captured 3D URLs from background.js (works even if tab opened before reload!)
+    try {
+      if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+        chrome.runtime.sendMessage({ action: "getDetected3DModels" }, (resp) => {
+          if (chrome.runtime.lastError || !resp || !Array.isArray(resp.models)) return;
+          for (const m of resp.models) {
+            if (m && m.url) register3DModel(m.url, m.format || "", m.size || 0);
+          }
+        });
+      }
     } catch {}
   }
 
@@ -292,7 +325,12 @@
     dismissedByUser = false;
     window.dispatchEvent(new CustomEvent("__stylepeek_rescan_3d_globals"));
     scanExistingResourcesAndTags();
-    await new Promise((r) => setTimeout(r, 150));
+    await new Promise((r) => setTimeout(r, 180));
+    if (detectedModels.size === 0) {
+      // Universal fallback: pack live rendered WebGL vertex/index buffers directly into a binary .glb!
+      window.dispatchEvent(new CustomEvent("__stylepeek_export_webgl_glb"));
+      await new Promise((r) => setTimeout(r, 220));
+    }
     const list = Array.from(detectedModels.values());
     if (list.length === 0) {
       return { ok: false, count: 0, message: "No rendered 3D model (.glb/.gltf/.obj/.stl/.usdz/.fbx/.splinecode) detected on this page." };

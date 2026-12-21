@@ -252,6 +252,90 @@
   window.addEventListener("load", () => setTimeout(scanGlobalEmbedded3DModels, 800), { once: true });
   window.addEventListener("__stylepeek_rescan_3d_globals", scanGlobalEmbedded3DModels);
 
+  // 4d. Patch window.Worker to intercept any GLB ArrayBuffer ('glTF' magic bytes) returned from Web Workers (Meshy, Draco, Three.js)
+  try {
+    const OrigWorker = window.Worker;
+    if (typeof OrigWorker === "function" && !OrigWorker.__spPatched) {
+      const hasGlbMagic = (buf) => {
+        if (!(buf instanceof ArrayBuffer) || buf.byteLength < 12) return false;
+        const b = new Uint8Array(buf, 0, 4);
+        return b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54 && b[3] === 0x46;
+      };
+      const findGlbInPayload = (data) => {
+        if (!data) return null;
+        if (hasGlbMagic(data)) return data;
+        if (data instanceof ArrayBuffer || typeof data !== "object") return null;
+        if (hasGlbMagic(data.data)) return data.data;
+        if (hasGlbMagic(data.buffer)) return data.buffer;
+        if (hasGlbMagic(data.result)) return data.result;
+        for (const k of Object.keys(data)) {
+          const v = data[k];
+          if (hasGlbMagic(v)) return v;
+          if (v && typeof v === "object" && !(v instanceof ArrayBuffer)) {
+            for (const k2 of Object.keys(v)) {
+              if (hasGlbMagic(v[k2])) return v[k2];
+            }
+          }
+        }
+        return null;
+      };
+      const seenWorkerSizes = new Set();
+      const inspectWorkerData = (data) => {
+        try {
+          const buf = findGlbInPayload(data);
+          if (!buf || buf.byteLength > MAX_SINGLE_ASSET_BYTES) return;
+          const sig = `${buf.byteLength}_${new Uint8Array(buf, 0, 16).join(",")}`;
+          if (seenWorkerSizes.has(sig)) return;
+          seenWorkerSizes.add(sig);
+          const base64Body = arrayBufferToBase64(buf.slice(0));
+          const titleSlug = (document.title || "model").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32) || "model";
+          window.dispatchEvent(new CustomEvent("__stylepeek_3d_model_detected", {
+            detail: {
+              url: `embedded://glb/${titleSlug}_${buf.byteLength}.glb`,
+              format: "glb",
+              contentType: "model/gltf-binary",
+              size: buf.byteLength,
+              dataUrl: `data:model/gltf-binary;base64,${base64Body}`
+            }
+          }));
+        } catch {}
+      };
+
+      class SPPatchedWorker extends OrigWorker {
+        constructor(url, opts) {
+          super(url, opts);
+          let _handler = null;
+          const self = this;
+          try {
+            Object.defineProperty(this, "onmessage", {
+              get() { return _handler; },
+              set(fn) {
+                _handler = function (ev) {
+                  inspectWorkerData(ev?.data);
+                  return typeof fn === "function" ? fn.call(self, ev) : undefined;
+                };
+                Object.getOwnPropertyDescriptor(OrigWorker.prototype, "onmessage")?.set?.call(self, _handler);
+              },
+              configurable: true
+            });
+          } catch {}
+          const origAEL = this.addEventListener.bind(this);
+          this.addEventListener = function (type, fn, listenerOpts) {
+            if (type === "message" && typeof fn === "function") {
+              return origAEL(type, function (ev) {
+                inspectWorkerData(ev?.data);
+                return fn.call(self, ev);
+              }, listenerOpts);
+            }
+            return origAEL(type, fn, listenerOpts);
+          };
+        }
+      }
+      SPPatchedWorker.__spPatched = true;
+      window.Worker = SPPatchedWorker;
+    }
+  } catch {}
+
   try {
     const origXhrOpen = XMLHttpRequest.prototype.open;
     const origXhrSend = XMLHttpRequest.prototype.send;
@@ -281,6 +365,236 @@
       });
       return origXhrSend.apply(this, args);
     };
+  } catch {}
+
+  // 4e. Universal Live WebGL Geometry -> Binary .GLB (glTF 2.0) Fallback
+  // Captures rendered WebGL vertex/index buffers on any 3D canvas so even procedural or
+  // pre-loaded 3D scenes without a raw .glb URL can still be exported as a real .glb!
+  try {
+    const glBufferDataMap = new WeakMap(); // WebGLBuffer -> Float32Array | Uint16Array | Uint32Array
+    const capturedMeshes = [];
+    const seenMeshHashes = new Set();
+
+    const patchGlProto = (Proto) => {
+      if (!Proto || Proto.__spGlHooked) return;
+      Proto.__spGlHooked = true;
+
+      const origBindBuffer = Proto.bindBuffer;
+      const origBufferData = Proto.bufferData;
+      const origVertexAttribPointer = Proto.vertexAttribPointer;
+      const origDrawElements = Proto.drawElements;
+      const origDrawArrays = Proto.drawArrays;
+
+      Proto.bindBuffer = function (target, buffer) {
+        if (target === 0x8892) this.__spArrayBuf = buffer; // ARRAY_BUFFER
+        else if (target === 0x8893) this.__spElemBuf = buffer; // ELEMENT_ARRAY_BUFFER
+        return origBindBuffer.call(this, target, buffer);
+      };
+
+      Proto.bufferData = function (target, data, usage, ...rest) {
+        try {
+          if (data && ArrayBuffer.isView(data) && data.byteLength >= 36 && data.byteLength <= 16 * 1024 * 1024) {
+            const buf = target === 0x8892 ? this.__spArrayBuf : (target === 0x8893 ? this.__spElemBuf : null);
+            if (buf) {
+              const copy = new data.constructor(data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength));
+              glBufferDataMap.set(buf, copy);
+            }
+          }
+        } catch {}
+        return origBufferData.call(this, target, data, usage, ...rest);
+      };
+
+      Proto.vertexAttribPointer = function (index, size, type, normalized, stride, offset) {
+        try {
+          if (!this.__spAttribs) this.__spAttribs = new Map();
+          this.__spAttribs.set(index, { buffer: this.__spArrayBuf, size, type, stride, offset });
+        } catch {}
+        return origVertexAttribPointer.call(this, index, size, type, normalized, stride, offset);
+      };
+
+      const recordDrawCall = (gl, mode, count, indexType, indexOffset) => {
+        try {
+          if (mode !== 4 || count < 12 || capturedMeshes.length >= 48) return; // 4 = TRIANGLES
+          const attribs = gl.__spAttribs;
+          if (!attribs || attribs.size === 0) return;
+          // Prefer attrib 0 (standard position attribute) with 3 floats
+          let posAttr = attribs.get(0);
+          if (!posAttr || posAttr.size !== 3 || posAttr.type !== 0x1406) {
+            for (const a of attribs.values()) {
+              if (a.size === 3 && a.type === 0x1406) { posAttr = a; break; }
+            }
+          }
+          if (!posAttr || !posAttr.buffer) return;
+          const rawPos = glBufferDataMap.get(posAttr.buffer);
+          if (!rawPos || rawPos.byteLength < 36) return;
+
+          const f32 = rawPos instanceof Float32Array ? rawPos : new Float32Array(rawPos.buffer, rawPos.byteOffset, Math.floor(rawPos.byteLength / 4));
+          const strideFloats = posAttr.stride ? Math.floor(posAttr.stride / 4) : 3;
+          const offFloats = posAttr.offset ? Math.floor(posAttr.offset / 4) : 0;
+          const vertCount = Math.floor((f32.length - offFloats) / strideFloats);
+          if (vertCount < 4 || vertCount > 250000) return;
+
+          let indices = null;
+          if (indexType && gl.__spElemBuf) {
+            const rawIdx = glBufferDataMap.get(gl.__spElemBuf);
+            if (rawIdx) {
+              const isU32 = indexType === 0x1405;
+              const idxArr = isU32
+                ? new Uint32Array(rawIdx.buffer, rawIdx.byteOffset + (indexOffset || 0), Math.min(count, Math.floor((rawIdx.byteLength - (indexOffset || 0)) / 4)))
+                : new Uint16Array(rawIdx.buffer, rawIdx.byteOffset + (indexOffset || 0), Math.min(count, Math.floor((rawIdx.byteLength - (indexOffset || 0)) / 2)));
+              if (idxArr.length >= 3) indices = new Uint32Array(idxArr);
+            }
+          }
+
+          const hash = `${vertCount}_${indices ? indices.length : count}_${f32[offFloats]?.toFixed(3)}_${f32[offFloats + 1]?.toFixed(3)}`;
+          if (seenMeshHashes.has(hash)) return;
+          seenMeshHashes.add(hash);
+
+          const positions = new Float32Array(vertCount * 3);
+          for (let i = 0; i < vertCount; i++) {
+            const base = offFloats + i * strideFloats;
+            positions[i * 3] = f32[base] || 0;
+            positions[i * 3 + 1] = f32[base + 1] || 0;
+            positions[i * 3 + 2] = f32[base + 2] || 0;
+          }
+          capturedMeshes.push({ positions, indices });
+        } catch {}
+      };
+
+      Proto.drawElements = function (mode, count, type, offset) {
+        recordDrawCall(this, mode, count, type, offset);
+        return origDrawElements.call(this, mode, count, type, offset);
+      };
+      Proto.drawArrays = function (mode, first, count) {
+        recordDrawCall(this, mode, count, 0, 0);
+        return origDrawArrays.call(this, mode, first, count);
+      };
+    };
+
+    if (typeof WebGLRenderingContext !== "undefined") patchGlProto(WebGLRenderingContext.prototype);
+    if (typeof WebGL2RenderingContext !== "undefined") patchGlProto(WebGL2RenderingContext.prototype);
+
+    function packMeshesToGlb(meshes) {
+      if (!meshes || meshes.length === 0) return null;
+      const binChunks = [];
+      let byteOffset = 0;
+      const bufferViews = [];
+      const accessors = [];
+      const gltfMeshes = [];
+      const nodes = [];
+
+      const pushTypedArray = (arr, target) => {
+        const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
+        const pad = (4 - (bytes.byteLength % 4)) % 4;
+        const padded = new Uint8Array(bytes.byteLength + pad);
+        padded.set(bytes);
+        const bvIdx = bufferViews.length;
+        bufferViews.push({ buffer: 0, byteOffset, byteLength: bytes.byteLength, target });
+        binChunks.push(padded);
+        byteOffset += padded.byteLength;
+        return bvIdx;
+      };
+
+      meshes.forEach((m, idx) => {
+        const pos = m.positions;
+        let minX = Infinity, minY = Infinity, minZ = Infinity;
+        let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+        for (let i = 0; i < pos.length; i += 3) {
+          const x = pos[i], y = pos[i + 1], z = pos[i + 2];
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+          if (x < minX) minX = x; if (x > maxX) maxX = x;
+          if (y < minY) minY = y; if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+        }
+        if (!Number.isFinite(minX)) return;
+
+        const posBv = pushTypedArray(pos, 34962);
+        const posAcc = accessors.length;
+        accessors.push({
+          bufferView: posBv,
+          componentType: 5126,
+          count: pos.length / 3,
+          type: "VEC3",
+          min: [minX, minY, minZ],
+          max: [maxX, maxY, maxZ]
+        });
+
+        const prim = { attributes: { POSITION: posAcc }, mode: 4 };
+        if (m.indices && m.indices.length >= 3) {
+          const idxBv = pushTypedArray(m.indices, 34963);
+          const idxAcc = accessors.length;
+          accessors.push({
+            bufferView: idxBv,
+            componentType: 5125,
+            count: m.indices.length,
+            type: "SCALAR"
+          });
+          prim.indices = idxAcc;
+        }
+
+        const meshIdx = gltfMeshes.length;
+        gltfMeshes.push({ name: `mesh_${idx}`, primitives: [prim] });
+        nodes.push({ name: `node_${idx}`, mesh: meshIdx });
+      });
+
+      if (gltfMeshes.length === 0) return null;
+
+      const jsonObj = {
+        asset: { version: "2.0", generator: "StylePeek Live WebGL-to-GLB Exporter" },
+        scene: 0,
+        scenes: [{ nodes: nodes.map((_, i) => i) }],
+        nodes,
+        meshes: gltfMeshes,
+        accessors,
+        bufferViews,
+        buffers: [{ byteLength: byteOffset }]
+      };
+
+      const jsonRaw = new TextEncoder().encode(JSON.stringify(jsonObj));
+      const jsonPad = (4 - (jsonRaw.length % 4)) % 4;
+      const jsonChunkLen = jsonRaw.length + jsonPad;
+      const totalLen = 12 + 8 + jsonChunkLen + 8 + byteOffset;
+
+      const out = new ArrayBuffer(totalLen);
+      const dv = new DataView(out);
+      const u8 = new Uint8Array(out);
+      dv.setUint32(0, 0x46546C67, true); // glTF
+      dv.setUint32(4, 2, true);          // version 2
+      dv.setUint32(8, totalLen, true);
+
+      dv.setUint32(12, jsonChunkLen, true);
+      dv.setUint32(16, 0x4E4F534A, true); // JSON
+      u8.set(jsonRaw, 20);
+      for (let i = 0; i < jsonPad; i++) u8[20 + jsonRaw.length + i] = 0x20;
+
+      const binHeaderOff = 20 + jsonChunkLen;
+      dv.setUint32(binHeaderOff, byteOffset, true);
+      dv.setUint32(binHeaderOff + 4, 0x004E4942, true); // BIN
+      let writePos = binHeaderOff + 8;
+      for (const ch of binChunks) {
+        u8.set(ch, writePos);
+        writePos += ch.byteLength;
+      }
+      return out;
+    }
+
+    window.addEventListener("__stylepeek_export_webgl_glb", () => {
+      try {
+        const glbBuf = packMeshesToGlb(capturedMeshes);
+        if (!glbBuf) return;
+        const base64Body = arrayBufferToBase64(glbBuf);
+        const titleSlug = (document.title || "webgl_scene").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 32) || "webgl_scene";
+        window.dispatchEvent(new CustomEvent("__stylepeek_3d_model_detected", {
+          detail: {
+            url: `embedded://glb/${titleSlug}_webgl_capture.glb`,
+            format: "glb",
+            contentType: "model/gltf-binary",
+            size: glbBuf.byteLength,
+            dataUrl: `data:model/gltf-binary;base64,${base64Body}`
+          }
+        }));
+      } catch {}
+    });
   } catch {}
 
   // 5. Synchronous WebGL/2D Frame Snapshot Helper (runs in microtask right after Three.js rAF render, before buffer swap)

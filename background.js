@@ -967,3 +967,68 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 chrome.debugger?.onDetach.addListener((source) => {
   if (source?.tabId) mobileEmulatedTabs.delete(source.tabId);
 });
+
+/* ──────────────────────────────────────────────────────────
+   Global Per-Tab 3D Model Network Tracker (webRequest)
+   Captures .glb/.gltf/.obj/.fbx/.stl/.usdz/.ply/.dae/.3mf/.splinecode
+   from page load — works with ZERO page refresh!
+   ────────────────────────────────────────────────────────── */
+const tabDetected3DModels = new Map(); // tabId -> Map(url -> { url, format, size, contentType })
+const BG_3D_EXT_RE = /\.(glb|gltf|obj|mtl|fbx|stl|usdz|usd|usda|usdc|dae|3ds|ply|3mf|amf|step|stp|iges|igs|babylon|splinecode|splat|ksplat|spz|vrm|bvh|abc|x3d|wrl|off)(\?|#|$)/i;
+
+function classify3DRequest(url, contentType, contentLength) {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  const m = url.match(BG_3D_EXT_RE);
+  if (m) return m[1].toLowerCase();
+  const ct = String(contentType || "").toLowerCase();
+  if (ct.includes("gltf-binary")) return "glb";
+  if (ct.includes("gltf+json") || ct.includes("model/gltf")) return "gltf";
+  if (ct.includes("model/obj")) return "obj";
+  if (ct.includes("model/stl") || ct.includes("application/sla")) return "stl";
+  if (ct.includes("usdz")) return "usdz";
+  if (ct.includes("3mf")) return "3mf";
+  if (ct.includes("fbx")) return "fbx";
+  if ((ct.includes("octet-stream") || ct === "") && contentLength > 50000) {
+    const low = url.toLowerCase();
+    if (/\/(output|cdn-models|models|meshes|3d)\//i.test(low)) return "glb";
+  }
+  return null;
+}
+
+if (chrome.webRequest?.onHeadersReceived) {
+  chrome.webRequest.onHeadersReceived.addListener(
+    (details) => {
+      if (!details || details.tabId < 0 || !details.url) return;
+      let ct = "";
+      let size = 0;
+      for (const h of details.responseHeaders || []) {
+        const k = (h.name || "").toLowerCase();
+        if (k === "content-type") ct = h.value || "";
+        else if (k === "content-length") size = Number(h.value || 0) || 0;
+      }
+      const format = classify3DRequest(details.url, ct, size);
+      if (!format) return;
+      if (!tabDetected3DModels.has(details.tabId)) tabDetected3DModels.set(details.tabId, new Map());
+      tabDetected3DModels.get(details.tabId).set(details.url, {
+        url: details.url,
+        format,
+        size,
+        contentType: ct
+      });
+    },
+    { urls: ["<all_urls>"] },
+    ["responseHeaders"]
+  );
+}
+
+chrome.tabs?.onRemoved?.addListener((tabId) => {
+  tabDetected3DModels.delete(tabId);
+});
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg || msg.action !== "getDetected3DModels") return false;
+  const tabId = msg.tabId || sender?.tab?.id;
+  const map = tabId ? tabDetected3DModels.get(tabId) : null;
+  sendResponse({ ok: true, models: map ? Array.from(map.values()) : [] });
+  return false;
+});

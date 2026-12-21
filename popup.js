@@ -1972,26 +1972,44 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  /* ── Export Rendered 3D Model (.GLB / .GLTF / .OBJ / .STL / .USDZ / .SPLINECODE) ── */
+  /* ── Export Rendered 3D Model (.GLB / .GLTF / .OBJ / .STL / .USDZ / .SPLINECODE) — ZERO REFRESH ── */
   document.getElementById("btnExport3D")?.addEventListener("click", async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id) throw new Error("No active tab");
-      setStatus("Scanning page for rendered 3D models...");
+      setStatus("Scanning page & network for rendered 3D models...");
+
+      // 1. Auto-inject 3D hooks & detector on the fly if not yet loaded (ZERO refresh required!)
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, world: "MAIN", files: ["js/sp_main_hooks.js"] }).catch(() => {});
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["js/sp_3d_detector.js"] }).catch(() => {});
+
+      // 2. Run in-page scan (globals, base64 GLB, Worker/Blob/fetch cache, DOM, scripts, performance)
       const [{ result } = {}] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
         func: async () => {
           if (typeof window.spExportRendered3D === "function") {
             return await window.spExportRendered3D();
           }
-          return { ok: false, count: 0, message: "Refresh this page once after reloading StylePeek." };
+          return { ok: false, count: 0 };
         }
       });
       if (result?.ok) {
         setStatus(`Exported 3D: ${result.filename} (${result.count} found)`, "ok");
-      } else {
-        setStatus(result?.message || "No rendered 3D models detected on this page", "err");
+        return;
       }
+
+      // 3. Fallback: check background.js webRequest per-tab 3D capture log and download directly!
+      const bgRes = await chrome.runtime.sendMessage({ action: "getDetected3DModels", tabId: tab.id }).catch(() => null);
+      const bgModels = Array.isArray(bgRes?.models) ? bgRes.models : [];
+      if (bgModels.length > 0) {
+        const m = bgModels[0];
+        const fname = (m.url.split("/").pop() || `model.${m.format || "glb"}`).split("?")[0];
+        await chrome.downloads.download({ url: m.url, filename: fname.includes(".") ? fname : `${fname}.${m.format || "glb"}`, saveAs: false });
+        setStatus(`Exported 3D: ${fname} (${bgModels.length} found)`, "ok");
+        return;
+      }
+
+      setStatus("No 3D model detected yet. If the model loaded via a Web Worker (e.g. Meshy), click the model once to trigger reload.", "err");
     } catch (e) {
       setStatus(`3D export failed: ${e.message || e}`, "err");
     }
