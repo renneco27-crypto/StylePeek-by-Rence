@@ -683,6 +683,16 @@
       return;
     }
 
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "x") {
+      if (state.selectedEl || SP.lastSelectedEl) {
+        e.preventDefault();
+        if (typeof window.cutElementNodeTemporary === "function") {
+          window.cutElementNodeTemporary(state.selectedEl || SP.lastSelectedEl);
+        }
+      }
+      return;
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c") {
       if (typeof window.copySelectedElement === "function") window.copySelectedElement();
       return;

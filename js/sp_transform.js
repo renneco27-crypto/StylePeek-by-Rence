@@ -626,6 +626,45 @@
     if (window.showToast) window.showToast("Element copied (Ctrl+V to paste)");
   }
 
+  function cutElementNodeTemporary(target) {
+    const el = target || state.selectedEl || SP.lastSelectedEl;
+    if (!el || !document.contains(el) || (window.isOwn && window.isOwn(el))) return;
+    if (el.getAttribute && el.getAttribute("data-sp-locked") === "true") {
+      if (window.showToast) window.showToast("Element is locked (Ctrl+` to unlock)");
+      return;
+    }
+    if (window.isPageRootOrFullWrapper && window.isPageRootOrFullWrapper(el)) {
+      if (window.showToast) window.showToast("Cannot cut page root container");
+      return;
+    }
+
+    // Copy to clipboard so Ctrl+V can paste it elsewhere
+    SP.clipboardElement = el.cloneNode(true);
+
+    const parent = el.parentNode;
+    const next = el.nextSibling;
+
+    // Push temporary delete onto undoStack WITHOUT persisting to localStorage / chrome.storage
+    state.undoStack.push({
+      type: "delete",
+      node: el,
+      parent,
+      next,
+      persistedId: null
+    });
+
+    el.remove();
+
+    if (el === state.selectedEl) {
+      state.selectedEl = null;
+      const selectBox = document.getElementById("sp-select-box");
+      if (selectBox) selectBox.style.setProperty("display", "none", "important");
+      if (typeof window.closeAllPopups === "function") window.closeAllPopups();
+    }
+    if (window.spPlayKeyClick) window.spPlayKeyClick(160);
+    if (window.showToast) window.showToast("Element cut temporarily (Ctrl+V to paste, Ctrl+Z to undo, refresh restores)");
+  }
+
   function pasteClipboardElement() {
     if (!SP.clipboardElement) return;
     const clone = SP.clipboardElement.cloneNode(true);
@@ -1008,6 +1047,7 @@
     executeElementTransform,
     applyElementTransform,
     deleteElementNode,
+    cutElementNodeTemporary,
     copySelectedElement,
     pasteClipboardElement,
     moveElementToBackArray,
@@ -1029,6 +1069,7 @@
   window.executeElementTransform = executeElementTransform;
   window.applyElementTransform = applyElementTransform;
   window.deleteElementNode = deleteElementNode;
+  window.cutElementNodeTemporary = cutElementNodeTemporary;
   window.copySelectedElement = copySelectedElement;
   window.pasteClipboardElement = pasteClipboardElement;
   window.moveElementToBackArray = moveElementToBackArray;
