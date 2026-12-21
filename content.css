@@ -867,9 +867,9 @@
   left: auto;
   bottom: auto;
   transform: none;
-  width: 300px;
-  min-width: 248px;
-  max-width: min(560px, calc(100vw - 92px));
+  width: 560px;
+  min-width: 300px;
+  max-width: min(760px, calc(100vw - 92px));
   max-height: calc(100vh - 96px);
   background: #F4F3EE;
   border: 1px solid #DCD9CE;
@@ -1060,7 +1060,7 @@
 /* ── Tab 1: Colors & Borders (Open Layout with Divider Rules — Law 4) ── */
 .sp-color-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: 1fr 1fr;
   gap: 10px;
 }
 .sp-color-card {
