@@ -489,7 +489,9 @@
       clonedCanvases.forEach((cv, idx) => {
         const snap = canvasSnapshots[idx];
         const isEngine = cv.hasAttribute("data-engine");
-        if (keepScripts && isEngine) {
+        // Only remove anonymous dynamically-created engine canvases (e.g. R3F).
+        // If <canvas> has an id (like <canvas id="ramen-canvas">), KEEP it intact without locking a 2D context so Three.js boots & animates!
+        if (keepScripts && isEngine && !cv.id) {
           if (snap && cv.parentNode) {
             const fallbackImg = document.createElement("img");
             fallbackImg.src = snap;
@@ -498,6 +500,13 @@
             cv.parentNode.insertBefore(fallbackImg, cv);
           }
           cv.remove();
+        } else if (keepScripts && isEngine && cv.id) {
+          cv.removeAttribute("data-engine");
+          if (snap) {
+            cv.style.backgroundImage = `url("${snap}")`;
+            cv.style.backgroundSize = "100% 100%";
+            cv.style.backgroundRepeat = "no-repeat";
+          }
         } else {
           cv.setAttribute("data-sp-cloned-canvas", "true");
           if (snap) {

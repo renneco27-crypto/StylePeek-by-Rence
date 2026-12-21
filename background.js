@@ -1216,6 +1216,52 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             }
           }
 
+          // Extract embedded data:image/* (favicon, <img>, CSS background images) into clean ./assets/images/ files
+          // so index.html stays lightweight and references ./assets/images/... cleanly!
+          const dataImgCache = new Map();
+          let imgCounter = 0;
+          const extFromMime = (mime) => {
+            const m = String(mime || "").toLowerCase();
+            if (m.includes("svg")) return "svg";
+            if (m.includes("jpeg") || m.includes("jpg")) return "jpg";
+            if (m.includes("webp")) return "webp";
+            if (m.includes("gif")) return "gif";
+            if (m.includes("icon") || m.includes("ico")) return "ico";
+            if (m.includes("avif")) return "avif";
+            return "png";
+          };
+          const extractDataImage = (fullDataUri, preferredName = "") => {
+            if (dataImgCache.has(fullDataUri)) return dataImgCache.get(fullDataUri);
+            const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=\s]+)$/.exec(fullDataUri);
+            if (!m || m[2].length < 80) return fullDataUri;
+            try {
+              const ext = extFromMime(m[1]);
+              const b64Clean = m[2].replace(/\s+/g, "");
+              const bin = atob(b64Clean);
+              const bytes = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              imgCounter++;
+              const fname = preferredName ? `${preferredName}.${ext}` : `img_${imgCounter}.${ext}`;
+              const relPath = `./assets/images/${fname}`;
+              zip.file(`assets/images/${fname}`, bytes);
+              dataImgCache.set(fullDataUri, relPath);
+              return relPath;
+            } catch {
+              return fullDataUri;
+            }
+          };
+
+          // 1. Extract favicon data URI first with clean name "favicon.<ext>"
+          htmlOut = htmlOut.replace(
+            /(<link[^>]+rel=["'][^"']*icon[^"']*["'][^>]+href=["'])(data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+)(["'])/gi,
+            (_all, pre, uri, post) => `${pre}${extractDataImage(uri, "favicon")}${post}`
+          );
+          // 2. Extract all remaining data:image/*;base64,... URIs (<img>, CSS url(...), etc.) into ./assets/images/
+          htmlOut = htmlOut.replace(
+            /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]{100,}/g,
+            (uri) => extractDataImage(uri)
+          );
+
           zip.file("index.html", htmlOut);
           zip.file(
             "start_live_server.bat",
