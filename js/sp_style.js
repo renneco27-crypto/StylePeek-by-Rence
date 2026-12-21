@@ -34,6 +34,15 @@
     btnApplyCss = document.getElementById("sp-btn-apply-css");
   }
 
+  function getActiveTarget() {
+    if (state.selectedEl && document.contains(state.selectedEl)) return state.selectedEl;
+    if (SP.lastSelectedEl && document.contains(SP.lastSelectedEl)) {
+      state.selectedEl = SP.lastSelectedEl;
+      return state.selectedEl;
+    }
+    return null;
+  }
+
   /* ── Style Handlers: Text, Fill, Border ── */
   let lastStyleUndoNode = null;
   let lastStyleUndoAt = 0;
@@ -404,13 +413,18 @@
 
     // Page / Viewport Alignment buttons (Left, Center, Right, Top, Middle, Bottom)
     drawer.querySelectorAll("[data-vb-align]").forEach(btn => {
-      btn.addEventListener("click", () => {
-        if (!state.selectedEl) {
-          if (window.showToast) window.showToast("Select an element first");
+      btn.addEventListener("click", (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const el = getActiveTarget();
+        if (!el) {
+          if (window.showToast) window.showToast("Click any element on the page first");
+          return;
+        }
+        if (el.getAttribute("data-sp-locked") === "true") {
+          if (window.showToast) window.showToast("Element is locked (Ctrl+` to unlock)");
           return;
         }
         if (window.spPlayKeyClick) window.spPlayKeyClick(175);
-        const el = state.selectedEl;
         const mode = btn.getAttribute("data-vb-align");
         const curT = window.getElementTranslate ? window.getElementTranslate(el) : { x: 0, y: 0 };
         state.undoStack.push({
@@ -466,16 +480,17 @@
 
     document.getElementById("sp-btn-edit-text")?.addEventListener("click", (e) => {
       e.preventDefault(); e.stopPropagation();
-      if (!state.selectedEl) {
-        if (window.showToast) window.showToast("Select a text element first");
+      const el = getActiveTarget();
+      if (!el) {
+        if (window.showToast) window.showToast("Click any text element on the page first");
         return;
       }
-      if (state.selectedEl.getAttribute("data-sp-locked") === "true") {
+      if (el.getAttribute("data-sp-locked") === "true") {
         if (window.showToast) window.showToast("Element is locked (Ctrl+` to unlock)");
         return;
       }
       if (drawer) drawer.classList.remove("sp-open");
-      startInlineTextEdit(state.selectedEl);
+      startInlineTextEdit(el);
     });
 
     document.getElementById("sp-btn-undo")?.addEventListener("click", (e) => {

@@ -55,7 +55,7 @@
     if (hoverBox) hoverBox.style.display = "none";
     if (hoverLbl) hoverLbl.style.display = "none";
     if (selectBox) {
-      selectBox.style.display = "none";
+      selectBox.style.setProperty("display", "none", "important");
       selectBox.classList.remove("sp-deep-mode");
     }
     state.selectedEl = null;
@@ -213,7 +213,7 @@
     state.badgeStage = "top";
     state.isTargetLocked = false;
     state.unlockPending = false;
-    if (selectBox) selectBox.style.display = "none";
+    if (selectBox) selectBox.style.setProperty("display", "none", "important");
     if (typeof window.clearMultiSelection === "function") window.clearMultiSelection();
     if (typeof window.syncMobileAdjuster === "function") window.syncMobileAdjuster(null, 0, 0);
   }
@@ -239,6 +239,7 @@
     state.multiSelectedEls.add(el);
     el.classList.add("sp-multi-selected");
     state.selectedEl = el;
+    SP.lastSelectedEl = el;
     state.isTargetLocked = true;
     state.unlockPending = false;
 
@@ -537,15 +538,15 @@
     if (!selectBox) return;
 
     selectBox.querySelectorAll(".sp-resize-handle").forEach(handle => {
-      // Mouse down
+      // Mouse down (capture phase so host page scripts can never steal corner drags)
       handle.addEventListener("mousedown", e => {
         handleResizeStart(e.clientX, e.clientY, handle.dataset.dir, e);
-      });
+      }, true);
       // Touch start for mobile view
       handle.addEventListener("touchstart", e => {
         const touch = e.touches[0];
         if (touch) handleResizeStart(touch.clientX, touch.clientY, handle.dataset.dir, e);
-      }, { passive: false });
+      }, { passive: false, capture: true });
     });
 
     // Mouse move & up (passes Shift key for aspect-ratio-locked uniform resizing)

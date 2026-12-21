@@ -538,6 +538,12 @@
         state.activeToolMode = tool;
         syncDockUI(tool);
         document.body.classList.toggle("sp-mode-move", tool === "move");
+        if (!state.selectedEl && SP.lastSelectedEl && document.contains(SP.lastSelectedEl)) {
+          state.selectedEl = SP.lastSelectedEl;
+        }
+        if (state.selectedEl && typeof window.updateSelectBox === "function") {
+          window.updateSelectBox(state.selectedEl);
+        }
 
         if (tool === "inspect") {
           showToast("Inspect mode active — click any element to preview");
