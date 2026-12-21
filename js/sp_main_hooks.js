@@ -118,19 +118,30 @@
   const emitCapturedNetworkAsset = (url, contentType, status, buf) => {
     try {
       if (!url || !buf || buf.byteLength === 0 || buf.byteLength > MAX_SINGLE_ASSET_BYTES) return;
-      const absUrl = new URL(url, window.location.href).href;
+      const isInlineUrl = url.startsWith("data:") || url.startsWith("blob:");
+      const absUrl = isInlineUrl ? url : new URL(url, window.location.href).href;
       const ct = String(contentType || "application/octet-stream").split(";")[0].trim();
       const sniffed3D = sniff3DFormatFromBytes(buf);
-      const extMatch = absUrl.match(MODEL_3D_EXT_RE);
+      const extMatch = isInlineUrl ? null : absUrl.match(MODEL_3D_EXT_RE);
       const is3DModel = Boolean(extMatch || sniffed3D || /model\/(gltf|obj|stl|vnd\.usdz|3mf)/i.test(ct));
 
       if (is3DModel) {
         const format = (extMatch ? extMatch[1] : (sniffed3D || "glb")).toLowerCase();
+        const keyUrl = isInlineUrl ? `embedded://${format}/${buf.byteLength}_${Date.now()}` : absUrl;
+        const base64Body = arrayBufferToBase64(buf);
         window.dispatchEvent(new CustomEvent("__stylepeek_3d_model_detected", {
-          detail: { url: absUrl, format, contentType: ct, size: buf.byteLength }
+          detail: {
+            url: keyUrl,
+            format,
+            contentType: ct,
+            size: buf.byteLength,
+            dataUrl: `data:${ct || "model/gltf-binary"};base64,${base64Body}`
+          }
         }));
+        if (isInlineUrl) return;
       }
 
+      if (isInlineUrl) return;
       if (totalCapturedBytes + buf.byteLength > MAX_TOTAL_MAIN_BYTES) return;
       if (capturedUrls.has(absUrl)) return;
       const isInteresting =
@@ -155,7 +166,7 @@
         const response = await origFetch.apply(this, args);
         try {
           const reqUrl = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || response.url;
-          if (response && response.ok && reqUrl && !reqUrl.startsWith("data:") && !reqUrl.startsWith("blob:")) {
+          if (response && response.ok && reqUrl) {
             const clone = response.clone();
             const ct = clone.headers.get("content-type") || "application/octet-stream";
             clone.arrayBuffer().then(buf => {
@@ -167,6 +178,79 @@
       };
     }
   } catch {}
+
+  // 4b. Hook URL.createObjectURL(blob) to catch Blob-based 3D models (Three.js, Meshy, Spline, Sketchfab)
+  try {
+    const origCreateObjectURL = URL.createObjectURL;
+    if (origCreateObjectURL) {
+      URL.createObjectURL = function (obj) {
+        const blobUrl = origCreateObjectURL.call(this, obj);
+        try {
+          if (obj instanceof Blob && obj.size >= 64 && obj.size <= MAX_SINGLE_ASSET_BYTES) {
+            obj.slice(0, 32).arrayBuffer().then((head) => {
+              const sniffed = sniff3DFormatFromBytes(head);
+              if (sniffed || /model\/(gltf|obj|stl|vnd\.usdz|3mf)/i.test(obj.type || "")) {
+                obj.arrayBuffer().then((fullBuf) => {
+                  emitCapturedNetworkAsset(blobUrl, obj.type || "model/gltf-binary", 200, fullBuf);
+                }).catch(() => {});
+              }
+            }).catch(() => {});
+          }
+        } catch {}
+        return blobUrl;
+      };
+    }
+  } catch {}
+
+  // 4c. Scan window globals for embedded base64 GLB payloads (e.g. ramen-3d-data.js / GLTFLoader.parse)
+  const emittedGlobalKeys = new Set();
+  function scanGlobalEmbedded3DModels() {
+    try {
+      const checkVal = (val, label) => {
+        if (typeof val !== "string" || val.length < 200 || emittedGlobalKeys.has(label)) return;
+        let b64 = "";
+        if (val.startsWith("Z2xURg")) {
+          b64 = val;
+        } else {
+          const m = /^data:[^;]*;base64,(Z2xURg[A-Za-z0-9+/=\s]+)/.exec(val);
+          if (m) b64 = m[1];
+        }
+        if (!b64) return;
+        emittedGlobalKeys.add(label);
+        const cleanB64 = b64.replace(/\s+/g, "");
+        const approxBytes = Math.floor((cleanB64.length * 3) / 4);
+        window.dispatchEvent(new CustomEvent("__stylepeek_3d_model_detected", {
+          detail: {
+            url: `embedded://glb/${label.replace(/[^a-zA-Z0-9._-]/g, "_")}.glb`,
+            format: "glb",
+            contentType: "model/gltf-binary",
+            size: approxBytes,
+            dataUrl: `data:model/gltf-binary;base64,${cleanB64}`
+          }
+        }));
+      };
+
+      for (const key of Object.keys(window)) {
+        if (key.startsWith("__stylepeek") || key.startsWith("webkit")) continue;
+        let v;
+        try { v = window[key]; } catch { continue; }
+        if (typeof v === "string") {
+          checkVal(v, key);
+        } else if (v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Node) && !(v instanceof Window)) {
+          let subKeys;
+          try { subKeys = Object.keys(v).slice(0, 24); } catch { continue; }
+          for (const sk of subKeys) {
+            try {
+              if (typeof v[sk] === "string") checkVal(v[sk], `${key}_${sk}`);
+            } catch {}
+          }
+        }
+      }
+    } catch {}
+  }
+
+  window.addEventListener("load", () => setTimeout(scanGlobalEmbedded3DModels, 800), { once: true });
+  window.addEventListener("__stylepeek_rescan_3d_globals", scanGlobalEmbedded3DModels);
 
   try {
     const origXhrOpen = XMLHttpRequest.prototype.open;

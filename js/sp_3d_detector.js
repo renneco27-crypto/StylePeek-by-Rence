@@ -56,12 +56,15 @@
     return false;
   }
 
-  function register3DModel(url, formatHint = "", sizeHint = 0) {
+  function register3DModel(url, formatHint = "", sizeHint = 0, dataUrl = "") {
     if (!url || typeof url !== "string") return;
-    if (url.startsWith("data:") || url.startsWith("blob:")) return;
+    const isEmbedded = url.startsWith("embedded://");
+    if (!isEmbedded && (url.startsWith("data:") || url.startsWith("blob:"))) return;
     let absUrl = url;
-    try { absUrl = new URL(url, window.location.href).href; } catch {}
-    if (!absUrl.startsWith("http://") && !absUrl.startsWith("https://") && !absUrl.startsWith("file://")) return;
+    if (!isEmbedded) {
+      try { absUrl = new URL(url, window.location.href).href; } catch {}
+      if (!absUrl.startsWith("http://") && !absUrl.startsWith("https://") && !absUrl.startsWith("file://")) return;
+    }
 
     const extMatch = absUrl.match(MODEL_3D_RE);
     const format = (formatHint || (extMatch ? extMatch[1] : "")).toLowerCase();
@@ -70,15 +73,19 @@
     const existing = detectedModels.get(absUrl);
     if (existing) {
       if (sizeHint > 0 && !existing.size) existing.size = sizeHint;
+      if (dataUrl && !existing.dataUrl) existing.dataUrl = dataUrl;
       return;
     }
 
-    const filename = deriveFilename(absUrl, format);
+    const filename = isEmbedded
+      ? (absUrl.split("/").pop() || `model_${Date.now()}.${format}`)
+      : deriveFilename(absUrl, format);
     detectedModels.set(absUrl, {
       url: absUrl,
       filename,
       format: format.toUpperCase(),
-      size: sizeHint || 0
+      size: sizeHint || 0,
+      dataUrl: dataUrl || ""
     });
 
     SP.detected3DModels = Array.from(detectedModels.values());
@@ -109,6 +116,19 @@
     }
 
     try {
+      // 0. Prefer embedded dataUrl captured directly from base64/blob/data: 3D payload
+      if (model.dataUrl) {
+        const a = document.createElement("a");
+        a.href = model.dataUrl;
+        a.download = model.filename;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        if (window.showToast) window.showToast(`Downloaded 3D model: ${model.filename}`);
+        return;
+      }
+
       // 1. Prefer already-captured binary from SP.liveNetworkAssets (zero extra network hit!)
       const cached = SP.liveNetworkAssets && SP.liveNetworkAssets.get(model.url);
       if (cached && cached.dataUrl) {
@@ -254,22 +274,25 @@
     } catch {}
   }
 
-  // 1. Listen to MAIN-world 3D model detections (including magic-byte sniffed extensionless URLs)
+  // 1. Listen to MAIN-world 3D model detections (including magic-byte sniffed, blob:, data:, and global base64 GLBs)
   window.addEventListener("__stylepeek_3d_model_detected", (e) => {
     const d = e && e.detail;
-    if (d && d.url) register3DModel(d.url, d.format || "", d.size || 0);
+    if (d && d.url) register3DModel(d.url, d.format || "", d.size || 0, d.dataUrl || "");
   });
 
   // Global 3D toast stays active; re-scan if Studio is launched
   window.addEventListener("stylepeek:launched", () => {
     dismissedByUser = false;
+    window.dispatchEvent(new CustomEvent("__stylepeek_rescan_3d_globals"));
     scanExistingResourcesAndTags();
     scheduleToastCheck();
   });
 
   window.spExportRendered3D = async function () {
     dismissedByUser = false;
+    window.dispatchEvent(new CustomEvent("__stylepeek_rescan_3d_globals"));
     scanExistingResourcesAndTags();
+    await new Promise((r) => setTimeout(r, 150));
     const list = Array.from(detectedModels.values());
     if (list.length === 0) {
       return { ok: false, count: 0, message: "No rendered 3D model (.glb/.gltf/.obj/.stl/.usdz/.fbx/.splinecode) detected on this page." };
