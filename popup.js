@@ -1096,6 +1096,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   } catch {}
 
   // Wire compact Studio Navbar inside Popup & Side Panel
+  let popupMobileOn = false;
   document.querySelectorAll("#popupStudioNavbar .sp-nav-mini").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const tool = btn.dataset.spTool;
@@ -1103,6 +1104,18 @@ document.addEventListener("DOMContentLoaded", async () => {
       try {
         const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
         if (!tab?.id) return;
+        if (act === "mobile") {
+          popupMobileOn = !popupMobileOn;
+          const resp = await chrome.runtime.sendMessage({
+            action: "setNativeMobileEmulation",
+            tabId: tab.id,
+            enable: popupMobileOn,
+            width: 393,
+            height: 852
+          });
+          setStatus(resp?.ok ? (popupMobileOn ? "Native Phone View ON (393×852)" : "Returned to Desktop") : (resp?.error || "Close DevTools first to toggle"), resp?.ok ? "ok" : "err");
+          return;
+        }
         await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           func: (t, a) => {
@@ -1112,6 +1125,10 @@ document.addEventListener("DOMContentLoaded", async () => {
             }
             if (a === "undo") {
               if (typeof window.performUndo === "function") window.performUndo();
+              return;
+            }
+            if (a === "redo") {
+              if (typeof window.performRedo === "function") window.performRedo();
               return;
             }
             if (a === "pinpoint") {
