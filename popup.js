@@ -1919,4 +1919,287 @@ document.addEventListener("DOMContentLoaded", async () => {
   document.getElementById("btnDownloadLottie")?.addEventListener("click", () =>
     runPageToolkitFn("spDownloadLottieRive", "Checked Lottie / Rive assets")
   );
+
+  /* ── Shared Page Code Collector (for .env Audit & SQL/GET/POST Schema Extractor) ── */
+  async function collectPageCodeSources(tabId) {
+    const [{ result } = {}] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: async () => {
+        const sources = [{ label: location.href, code: document.documentElement.outerHTML }];
+        const scripts = Array.from(document.querySelectorAll("script[src]"))
+          .map((s) => s.src)
+          .filter(Boolean)
+          .slice(0, 20);
+        for (const src of scripts) {
+          try {
+            const u = new URL(src, location.href);
+            if (u.origin === location.origin || u.protocol === "file:") {
+              const r = await fetch(u.href);
+              if (r.ok) {
+                const txt = await r.text();
+                if (txt.length < 600000) sources.push({ label: u.pathname || u.href, code: txt });
+              }
+            }
+          } catch {}
+        }
+        const forms = Array.from(document.querySelectorAll("form")).map((f) => ({
+          method: (f.getAttribute("method") || "GET").toUpperCase(),
+          action: f.getAttribute("action") || location.pathname,
+          fields: Array.from(f.querySelectorAll("input[name], select[name], textarea[name]")).map((el) => el.getAttribute("name"))
+        }));
+        return { url: location.href, sources, forms };
+      }
+    });
+    return result || { url: "", sources: [], forms: [] };
+  }
+
+  /* ── Export: Download .env & Secret Leak Audit (Render.com Ready) ── */
+  document.getElementById("btnExportEnvFile")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error("No active tab");
+      setStatus("Scanning page & scripts for .env keys and env.js leaks...");
+      const { url, sources } = await collectPageCodeSources(tab.id);
+
+      const envKeys = new Set();
+      const leakAlerts = [];
+      const envJsFiles = [];
+      const SECRET_PATTERNS = [
+        { name: "Supabase Service/Anon JWT", re: /eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[A-Za-z0-9_-]{20,}/g },
+        { name: "AWS Access Key", re: /AKIA[0-9A-Z]{16}/g },
+        { name: "OpenAI / Stripe Secret Key", re: /\b(sk-(?:live|proj|test)?-?[A-Za-z0-9_-]{20,})\b/g },
+        { name: "Google / Firebase API Key", re: /AIza[0-9A-Za-z_-]{35}/g },
+        { name: "Private Key Block", re: /-----BEGIN (?:RSA |EC )?PRIVATE KEY-----/g },
+        { name: "Database Connection String", re: /(?:postgres|postgresql|mongodb\+srv|mysql):\/\/[^/\s]+:[^@\s]+@/gi }
+      ];
+
+      for (const { label, code } of sources) {
+        if (/(^|\/)(env|config|secrets)\.m?js(\?|$)/i.test(label)) envJsFiles.push(label);
+        const keyRe = /(?:process\.env\.|import\.meta\.env\.|window\.__ENV__\.)([A-Z][A-Z0-9_]{2,})/g;
+        let km;
+        while ((km = keyRe.exec(code)) !== null) envKeys.add(km[1]);
+        const prefixRe = /\b((?:NEXT_PUBLIC|VITE|REACT_APP|SUPABASE|FIREBASE|ONESIGNAL|CLOUDFLARE|GEMINI|DATABASE|STRIPE)_[A-Z0-9_]{2,})\b/g;
+        let pm;
+        while ((pm = prefixRe.exec(code)) !== null) envKeys.add(pm[1]);
+
+        for (const { name, re } of SECRET_PATTERNS) {
+          const hits = code.match(re);
+          if (hits && hits.length) {
+            leakAlerts.push(`# [CRITICAL] ${name} found in ${label} (${hits.length} match${hits.length > 1 ? "es" : ""}) — move to server env!`);
+          }
+        }
+      }
+
+      const lines = [
+        `# ============================================================================`,
+        `# StylePeek Auto-Extracted .env Template & Security Audit`,
+        `# Source: ${url}`,
+        `# Generated: ${new Date().toISOString()}`,
+        `# Copy these KEY=VALUE pairs into Render.com -> Service -> Environment`,
+        `# ============================================================================`,
+        ``
+      ];
+
+      if (envJsFiles.length) {
+        lines.push(`# [WARN] Client-side env/config JS files loaded by this page:`);
+        envJsFiles.forEach((f) => lines.push(`#   - ${f}`));
+        lines.push(``);
+      }
+
+      if (leakAlerts.length) {
+        lines.push(`# --- SECURITY VULNERABILITY ALERTS ---`);
+        leakAlerts.forEach((a) => lines.push(a));
+        lines.push(``);
+      } else {
+        lines.push(`# [OK] No hardcoded high-risk secret patterns detected in loaded client scripts.`);
+        lines.push(``);
+      }
+
+      lines.push(`# --- DETECTED ENVIRONMENT VARIABLES ---`);
+      if (envKeys.size > 0) {
+        Array.from(envKeys).sort().forEach((k) => lines.push(`${k}=`));
+      } else {
+        lines.push(`# (No env variable references detected in client bundle; standard starter keys below)`);
+        lines.push(`NEXT_PUBLIC_SUPABASE_URL=`);
+        lines.push(`NEXT_PUBLIC_SUPABASE_ANON_KEY=`);
+        lines.push(`SUPABASE_SERVICE_ROLE_KEY=`);
+        lines.push(`FIREBASE_PROJECT_ID=`);
+        lines.push(`ONESIGNAL_APP_ID=`);
+        lines.push(`CLOUDFLARE_TURNSTILE_SITE_KEY=`);
+        lines.push(`CLOUDFLARE_TURNSTILE_SECRET_KEY=`);
+      }
+
+      lines.push(``);
+      lines.push(`# --- PRE-PUBLISH CLOUDFLARE SECURITY CHECKLIST ---`);
+      lines.push(`# 1. Enable Cloudflare Turnstile anti-bot on login, signup, and public POST endpoints.`);
+      lines.push(`# 2. Keep .env and google-services.json in .gitignore (never commit secrets).`);
+      lines.push(`# 3. Enable Cloudflare WAF Managed Ruleset + Rate Limiting on /api/*.`);
+
+      const slug = toFolderName(tab.url || "site");
+      const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+      await downloadBlobOrDataUrl(blob, `${slug}.env`);
+      setStatus(`Downloaded ${slug}.env (${envKeys.size} keys, ${leakAlerts.length} alerts)`, leakAlerts.length ? "err" : "ok");
+    } catch (e) {
+      setStatus(`.env export failed: ${e.message || e}`, "err");
+    }
+  });
+
+  /* ── Export: Download SQL Schema & GET/POST Queries (.md) ── */
+  document.getElementById("btnExportSqlMd")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error("No active tab");
+      setStatus("Extracting SQL tables, Supabase calls & GET/POST schemas...");
+      const { url, sources, forms } = await collectPageCodeSources(tab.id);
+
+      const tables = new Map(); // tableName -> Set(ops/cols)
+      const boolColumns = []; // { table, col }
+      const endpoints = new Map(); // "METHOD /path" -> { method, path, fields: Set }
+
+      const addTable = (name, detail) => {
+        if (!name || name.length > 64) return;
+        if (!tables.has(name)) tables.set(name, new Set());
+        if (detail) tables.get(name).add(detail);
+      };
+      const addEndpoint = (method, path, fields = []) => {
+        const key = `${method.toUpperCase()} ${path}`;
+        if (!endpoints.has(key)) endpoints.set(key, { method: method.toUpperCase(), path, fields: new Set() });
+        fields.forEach((f) => f && endpoints.get(key).fields.add(f));
+      };
+
+      for (const f of forms) {
+        addEndpoint(f.method, f.action, f.fields);
+      }
+
+      for (const { code } of sources) {
+        // 1. SQL CREATE TABLE statements
+        const createRe = /create\s+table\s+(?:if\s+not\s+exists\s+)?(?:["`]?[\w]+["`]?\.)?["`]?([\w]+)["`]?\s*\(([\s\S]*?)\);/gi;
+        let cm;
+        while ((cm = createRe.exec(code)) !== null) {
+          const tName = cm[1];
+          addTable(tName, "DDL CREATE TABLE");
+          for (const line of cm[2].split(/\r?\n/)) {
+            const bm = /^\s*["`]?([\w]+)["`]?\s+(?:bool|boolean|tinyint\(1\))/i.exec(line);
+            if (bm) boolColumns.push({ table: tName, col: bm[1] });
+          }
+        }
+
+        // 2. Supabase .from('table').select/insert/update/delete
+        const sbRe = /\.from\(\s*['"`]([\w.-]+)['"`]\s*\)\s*\.\s*(select|insert|update|upsert|delete)\s*\(/gi;
+        let sm;
+        while ((sm = sbRe.exec(code)) !== null) {
+          addTable(sm[1], `Supabase .${sm[2]}()`);
+        }
+
+        // 3. Raw SQL SELECT/INSERT/UPDATE/DELETE references
+        const sqlOpRe = /\b(SELECT\s+[\w*,.\s]{1,40}\s+FROM|INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+["`]?([a-zA-Z_][\w]{1,40})["`]?/gi;
+        let om;
+        while ((om = sqlOpRe.exec(code)) !== null) {
+          const op = om[1].split(/\s+/)[0].toUpperCase();
+          addTable(om[2], `SQL ${op}`);
+        }
+
+        // 4. fetch('/api/...') & axios.get/post/put/delete(...)
+        const fetchRe = /fetch\(\s*['"`]([^'"`\s]+)['"`](?:\s*,\s*\{([\s\S]{0,400}?)\})?/gi;
+        let fm;
+        while ((fm = fetchRe.exec(code)) !== null) {
+          const ep = fm[1];
+          const opts = fm[2] || "";
+          const meth = /method\s*:\s*['"`](GET|POST|PUT|PATCH|DELETE)['"`]/i.exec(opts)?.[1] || "GET";
+          const bodyKeys = [];
+          const jsonKeyRe = /['"`]?([a-zA-Z_][\w]{1,32})['"`]?\s*:/g;
+          let jk;
+          while ((jk = jsonKeyRe.exec(opts)) !== null) {
+            if (!/^(method|headers|body|credentials|mode|cache|signal|Content|Accept|Authorization)$/i.test(jk[1])) {
+              bodyKeys.push(jk[1]);
+            }
+          }
+          addEndpoint(meth, ep, bodyKeys);
+        }
+
+        const axiosRe = /axios\.(get|post|put|patch|delete)\(\s*['"`]([^'"`\s]+)['"`]/gi;
+        let am;
+        while ((am = axiosRe.exec(code)) !== null) {
+          addEndpoint(am[1], am[2]);
+        }
+      }
+
+      const md = [
+        `# SQL Schema, GET/POST Endpoints & Admin Queries`,
+        `> Auto-extracted from \`${url}\` on ${new Date().toISOString()}`,
+        ``,
+        `## 1. Detected GET / POST Endpoints & Payload Schemas`,
+        ``
+      ];
+
+      if (endpoints.size > 0) {
+        md.push(`| Method | Endpoint / Route | Detected Fields / Keys |`);
+        md.push(`| :--- | :--- | :--- |`);
+        for (const ep of endpoints.values()) {
+          const fList = ep.fields.size ? Array.from(ep.fields).slice(0, 10).map((f) => `\`${f}\``).join(", ") : "—";
+          md.push(`| **${ep.method}** | \`${ep.path}\` | ${fList} |`);
+        }
+      } else {
+        md.push(`_No client-side \`fetch()\` / \`axios\` / HTML form endpoints detected on this page._`);
+      }
+
+      md.push(``, `## 2. Detected Database Tables (SQL & Supabase)`, ``);
+      if (tables.size > 0) {
+        md.push(`| Table | Detected Operations |`);
+        md.push(`| :--- | :--- |`);
+        for (const [t, ops] of tables.entries()) {
+          md.push(`| \`${t}\` | ${Array.from(ops).join(", ")} |`);
+        }
+      } else {
+        md.push(`_No direct SQL or Supabase \`.from()\` table references found in client scripts._`);
+      }
+
+      md.push(``, `## 3. Commented Boolean Admin & Role Queries (SQL)`, ``, "```sql");
+      if (boolColumns.length > 0) {
+        for (const { table, col } of boolColumns) {
+          md.push(`-- Enable ${col} on ${table}`);
+          md.push(`UPDATE ${table} SET ${col} = TRUE WHERE email = 'user@example.com';`);
+          md.push(`-- Disable ${col} on ${table}`);
+          md.push(`UPDATE ${table} SET ${col} = FALSE WHERE email = 'user@example.com';`);
+          md.push(`-- Toggle ${col} on ${table}`);
+          md.push(`UPDATE ${table} SET ${col} = NOT COALESCE(${col}, FALSE) WHERE email = 'user@example.com';\n`);
+        }
+      } else {
+        md.push(`-- Promote a user to admin`);
+        md.push(`UPDATE profiles SET is_admin = TRUE WHERE email = 'admin@example.com';`);
+        md.push(`-- Demote a user from admin`);
+        md.push(`UPDATE profiles SET is_admin = FALSE WHERE email = 'admin@example.com';`);
+        md.push(`-- List all active admins`);
+        md.push(`SELECT id, email, is_admin FROM profiles WHERE is_admin = TRUE LIMIT 100;`);
+      }
+      md.push("```", ``);
+
+      md.push(`## 4. Supabase -> Firebase Cloud Messaging (FCM) Phone Notification SQL`, ``, "```sql");
+      md.push(`-- Create notification queue table for Android push notifications`);
+      md.push(`CREATE TABLE IF NOT EXISTS app_notifications (`);
+      md.push(`  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),`);
+      md.push(`  user_id uuid NOT NULL,`);
+      md.push(`  title text NOT NULL,`);
+      md.push(`  body text NOT NULL,`);
+      md.push(`  is_read boolean NOT NULL DEFAULT FALSE,`);
+      md.push(`  is_sent boolean NOT NULL DEFAULT FALSE,`);
+      md.push(`  created_at timestamptz NOT NULL DEFAULT now()`);
+      md.push(`);`);
+      md.push(``);
+      md.push(`-- Queue a push notification to be dispatched to Firebase FCM`);
+      md.push(`INSERT INTO app_notifications (user_id, title, body)`);
+      md.push(`VALUES ('<TARGET_USER_UUID>', 'Update', 'Your account status was updated.');`);
+      md.push(``);
+      md.push(`-- Mark notifications as read`);
+      md.push(`UPDATE app_notifications SET is_read = TRUE WHERE user_id = '<TARGET_USER_UUID>' AND is_read = FALSE;`);
+      md.push("```");
+
+      const slug = toFolderName(tab.url || "site");
+      const blob = new Blob([md.join("\n")], { type: "text/markdown;charset=utf-8" });
+      await downloadBlobOrDataUrl(blob, `${slug}-SQL-SCHEMA.md`);
+      setStatus(`Downloaded ${slug}-SQL-SCHEMA.md (${tables.size} tables, ${endpoints.size} endpoints)`, "ok");
+    } catch (e) {
+      setStatus(`SQL export failed: ${e.message || e}`, "err");
+    }
+  });
 });

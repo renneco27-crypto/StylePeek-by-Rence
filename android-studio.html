@@ -267,17 +267,80 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: auto;
+      overflow: hidden;
       position: relative;
+      padding: 8px;
+    }
+    .phone-scale-box {
+      position: relative;
+      flex-shrink: 0;
+      transition: width 0.2s ease, height 0.2s ease;
     }
     .phone-bezel {
+      position: absolute;
+      top: 0;
+      left: 0;
+      flex-shrink: 0;
       background: #121216;
       border-radius: 44px;
       padding: 13px;
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28), inset 0 0 0 2px #32323A;
-      transition: width 0.2s ease, height 0.2s ease;
-      transform-origin: center center;
+      transition: width 0.2s ease, height 0.2s ease, border-radius 0.2s ease;
+      transform-origin: top left;
     }
+    .phone-bezel.landscape {
+      border-radius: 34px;
+    }
+    .phone-bezel.landscape .phone-screen {
+      border-radius: 24px;
+    }
+    .phone-bezel.landscape .phone-status-bar {
+      height: 26px;
+      padding: 0 24px;
+    }
+    .phone-bezel.landscape .phone-notch {
+      display: none;
+    }
+    .phone-bezel.landscape .phone-nav-bar {
+      height: 18px;
+    }
+    .audit-reminder {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      background: #FEF3C7;
+      border: 1px solid #F59E0B;
+      color: #78350F;
+      border-radius: 10px;
+      padding: 12px 14px;
+      margin-bottom: 14px;
+      font-size: 12px;
+      line-height: 1.45;
+    }
+    .audit-reminder strong { display: block; font-size: 12.5px; margin-bottom: 2px; }
+    .audit-reminder button {
+      background: transparent;
+      border: none;
+      color: #92400E;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+      line-height: 1;
+      padding: 2px 4px;
+    }
+    .local-url-notice {
+      display: none;
+      margin-top: 8px;
+      padding: 9px 11px;
+      border-radius: 8px;
+      background: #EFF6FF;
+      border: 1px solid #93C5FD;
+      color: #1E3A8A;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .local-url-notice.show { display: block; }
     .phone-screen {
       position: relative;
       width: 100%;
@@ -388,10 +451,6 @@
           <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           Build &amp; ADB Deploy
         </button>
-        <button class="nav-item" data-sec="devtools">
-          <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
-          SQL &amp; .env Security
-        </button>
       </nav>
 
       <div class="sidebar-footer">
@@ -406,6 +465,14 @@
         <h1 class="section-title">App Overview</h1>
         <p class="section-desc">Configure your website as a native Android APK with automatic safe areas, zero scrollbars, and your site's favicon as the launcher icon.</p>
 
+        <div id="securityAuditReminder" class="audit-reminder">
+          <div>
+            <strong>Pre-Publish Security Audit Reminder</strong>
+            Before publishing your app, run a Cloudflare Security Audit (enable Turnstile anti-bot + WAF rate limits) and verify no private keys are exposed in client-side <code>env.js</code>. Use StylePeek Popup &rarr; Export to download your <code>.env</code> audit &amp; SQL schema.
+          </div>
+          <button type="button" id="btnDismissAuditReminder" title="Dismiss reminder">&times;</button>
+        </div>
+
         <div class="field-group">
           <div class="field">
             <label for="cfgAppName">App Name</label>
@@ -418,12 +485,15 @@
           <div class="field">
             <label for="cfgTargetUrl">Website URL</label>
             <input type="url" id="cfgTargetUrl" placeholder="https://example.com">
+            <div id="localFileNotice" class="local-url-notice">
+              <strong>Local PC file detected (<code>file://</code>).</strong> Android phones cannot read computer paths like <code>C:/Users/...</code>. StylePeek automatically switched to <strong>Offline Bundled Mode</strong> (PNPMAndroid pattern) so your site is packaged inside <code>android/app/src/main/assets/public/</code> and served at <code>https://appassets.androidplatform.net/index.html</code>.
+            </div>
           </div>
           <div class="field">
             <label for="cfgMode">App Packaging Mode</label>
             <select id="cfgMode">
               <option value="live">Live URL Wrapper (Fastest, always up-to-date, Median.co style)</option>
-              <option value="offline">Offline Bundled Snapshot (Captures active tab into APK assets)</option>
+              <option value="offline">Offline Bundled Snapshot (PNPMAndroid Standalone — bundles site inside APK assets)</option>
             </select>
           </div>
         </div>
@@ -552,11 +622,19 @@
             <input type="checkbox" id="cfgExternalBrowser" checked>
           </label>
           <label class="toggle-row">
-            <div><div class="toggle-title">Camera Permission</div><div class="toggle-sub">Required for camera capture &amp; QR scanning.</div></div>
+            <div><div class="toggle-title">Files, Downloads &amp; Storage Access</div><div class="toggle-sub">Enables &lt;input type="file"&gt; picker, document uploads, and saving files to Downloads.</div></div>
+            <input type="checkbox" id="permStorage" checked>
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Photos, Videos &amp; Media Gallery</div><div class="toggle-sub">Adds READ_MEDIA_IMAGES, READ_MEDIA_VIDEO &amp; READ_MEDIA_AUDIO (Android 13+).</div></div>
+            <input type="checkbox" id="permMedia" checked>
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Camera Permission</div><div class="toggle-sub">Required for camera capture, photo uploads &amp; QR scanning.</div></div>
             <input type="checkbox" id="permCamera">
           </label>
           <label class="toggle-row">
-            <div><div class="toggle-title">Microphone Permission</div><div class="toggle-sub">For voice input or WebRTC audio.</div></div>
+            <div><div class="toggle-title">Microphone Permission</div><div class="toggle-sub">For voice input, speech recognition, or WebRTC audio.</div></div>
             <input type="checkbox" id="permMic">
           </label>
           <label class="toggle-row">
@@ -566,6 +644,26 @@
           <label class="toggle-row">
             <div><div class="toggle-title">Push Notifications (Android 13+)</div><div class="toggle-sub">Adds POST_NOTIFICATIONS permission.</div></div>
             <input type="checkbox" id="permNotifications" checked>
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Contacts Access</div><div class="toggle-sub">Adds READ_CONTACTS for invite/contact pickers.</div></div>
+            <input type="checkbox" id="permContacts">
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Bluetooth Devices</div><div class="toggle-sub">Adds BLUETOOTH_CONNECT &amp; BLUETOOTH_SCAN for BLE peripherals.</div></div>
+            <input type="checkbox" id="permBluetooth">
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Biometric Auth (Fingerprint / Face)</div><div class="toggle-sub">Adds USE_BIOMETRIC for secure local sign-in.</div></div>
+            <input type="checkbox" id="permBiometric">
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Vibration / Haptics</div><div class="toggle-sub">Adds VIBRATE permission for tactile feedback.</div></div>
+            <input type="checkbox" id="permVibrate" checked>
+          </label>
+          <label class="toggle-row">
+            <div><div class="toggle-title">Wake Lock (Keep Awake)</div><div class="toggle-sub">Adds WAKE_LOCK for background audio, timers, or kiosk displays.</div></div>
+            <input type="checkbox" id="permWakeLock">
           </label>
         </div>
       </section>
@@ -632,6 +730,30 @@
         </div>
 
         <div class="field-group">
+          <h3>Plugin Tokens &amp; API Keys (Optional)</h3>
+          <div class="field-row">
+            <div class="field">
+              <label for="cfgOneSignalAppId">OneSignal App ID</label>
+              <input type="text" id="cfgOneSignalAppId" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx">
+            </div>
+            <div class="field">
+              <label for="cfgFcmSenderId">Firebase FCM Sender ID / Push Token</label>
+              <input type="text" id="cfgFcmSenderId" placeholder="123456789012 or VAPID / FCM token">
+            </div>
+          </div>
+          <div class="field-row" style="margin-top:10px;">
+            <div class="field">
+              <label for="cfgFirebaseMeasurementId">Firebase Analytics Measurement ID</label>
+              <input type="text" id="cfgFirebaseMeasurementId" placeholder="G-XXXXXXXXXX">
+            </div>
+            <div class="field">
+              <label for="cfgCustomPluginToken">Custom API / Relay Token (XOR-Masked)</label>
+              <input type="text" id="cfgCustomPluginToken" placeholder="Optional receiver-only public key / token">
+            </div>
+          </div>
+        </div>
+
+        <div class="field-group">
           <h3>Firebase <code>google-services.json</code> (Optional)</h3>
           <div class="field">
             <label for="cfgGoogleServices">Paste JSON or upload file to auto-bundle into <code>android/app/google-services.json</code></label>
@@ -679,41 +801,6 @@
         </button>
         <div id="buildStatus" class="status-pill"></div>
       </section>
-
-      <!-- 8. SQL & .ENV SECURITY DEV TOOLS -->
-      <section id="sec-devtools" class="section-panel">
-        <h1 class="section-title">SQL Schema &amp; .env Security Tools</h1>
-        <p class="section-desc">Auto-generate commented SQL boolean/admin &amp; notification queries from any schema, and audit `.env` / `env.js` leaks before publishing.</p>
-
-        <div class="field-group">
-          <h3>1. Auto SQL Boolean-Logic &amp; Notification Query Generator</h3>
-          <div class="field">
-            <label for="sqlSchemaInput">Paste or load your SQL / Supabase schema (<code>CREATE TABLE ...</code>)</label>
-            <textarea id="sqlSchemaInput" placeholder="CREATE TABLE profiles (id uuid primary key, email text, is_admin boolean default false, is_verified boolean default false);"></textarea>
-          </div>
-          <div style="display:flex;gap:8px;margin-bottom:10px;">
-            <button type="button" id="btnLoadSqlFile" class="btn-secondary">Load .sql File</button>
-            <button type="button" id="btnGenerateSql" class="btn-secondary" style="background:#18181B;color:#FFF;border-color:#18181B;">Generate Boolean &amp; Notify Queries</button>
-            <button type="button" id="btnDownloadSql" class="btn-secondary">Download .sql</button>
-            <input type="file" id="sqlFileInput" accept=".sql,.txt" style="display:none;">
-          </div>
-          <textarea id="sqlGeneratedOut" class="code-output" readonly placeholder="Generated commented SQL queries will appear here..."></textarea>
-        </div>
-
-        <div class="field-group">
-          <h3>2. .env / env.js Vulnerability Scanner &amp; Pre-Publish Cloudflare Check</h3>
-          <div class="field">
-            <label for="envScanInput">Paste code / <code>env.js</code> / <code>.env</code> or select a project folder to check for leaked keys &amp; untracked <code>.env</code> paths for Render.com</label>
-            <textarea id="envScanInput" placeholder="Paste env.js or .env content, or click 'Scan Project Folder' below..."></textarea>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-            <button type="button" id="btnScanFolderEnv" class="btn-secondary">Scan Project Folder (.env &amp; env.js)</button>
-            <button type="button" id="btnRunEnvAudit" class="btn-secondary" style="background:#18181B;color:#FFF;border-color:#18181B;">Run Security &amp; Cloudflare Audit</button>
-            <input type="file" id="envFolderInput" webkitdirectory directory multiple style="display:none;">
-          </div>
-          <textarea id="envAuditOut" class="code-output" readonly placeholder="Audit report, Render.com .env paths, and Cloudflare Turnstile/WAF pre-publish checklist will appear here..."></textarea>
-        </div>
-      </section>
     </main>
 
     <!-- Right Live Phone Preview Simulator -->
@@ -736,18 +823,20 @@
       </div>
 
       <div class="sim-stage" id="simStage">
-        <div class="phone-bezel" id="phoneBezel">
-          <div class="phone-screen" id="phoneScreen">
-            <div class="phone-status-bar" id="phoneStatusBar">
-              <span>9:41</span>
-              <div class="phone-notch"></div>
-              <span>5G 100%</span>
-            </div>
-            <div class="phone-iframe-wrap">
-              <iframe id="simIframe" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
-            </div>
-            <div class="phone-nav-bar" id="phoneNavBar">
-              <div class="phone-home-pill"></div>
+        <div class="phone-scale-box" id="phoneScaleBox">
+          <div class="phone-bezel" id="phoneBezel">
+            <div class="phone-screen" id="phoneScreen">
+              <div class="phone-status-bar" id="phoneStatusBar">
+                <span>9:41</span>
+                <div class="phone-notch"></div>
+                <span>5G 100%</span>
+              </div>
+              <div class="phone-iframe-wrap">
+                <iframe id="simIframe" sandbox="allow-scripts allow-same-origin allow-forms allow-popups"></iframe>
+              </div>
+              <div class="phone-nav-bar" id="phoneNavBar">
+                <div class="phone-home-pill"></div>
+              </div>
             </div>
           </div>
         </div>

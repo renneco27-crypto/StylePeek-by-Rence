@@ -263,8 +263,10 @@ public class OfflineResourceInterceptor {
   }
 
   function buildMainActivityJava(pkgId, cfg) {
-    const startUrl = cfg.mode === "live" && cfg.targetUrl
-      ? escapeJava(cfg.targetUrl)
+    const isHttpTarget = Boolean(cfg.targetUrl && /^https?:\/\//i.test(cfg.targetUrl.trim()));
+    // PNPMAndroid Standalone Invariant: never embed file:///C:/Users/... computer paths into the APK!
+    const startUrl = (cfg.mode === "live" && isHttpTarget)
+      ? escapeJava(cfg.targetUrl.trim())
       : "https://appassets.androidplatform.net/index.html";
     const statusBg = escapeJava(cfg.statusBarBg || "#0F172A");
     const navBg = escapeJava(cfg.navBarBg || "#0F172A");
@@ -289,6 +291,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -305,6 +308,8 @@ import androidx.core.view.WindowInsetsControllerCompat;
 
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
+    private ValueCallback<Uri[]> filePathCallback;
+    private static final int FILE_CHOOSER_REQ = 1001;
     private static final String START_URL = "${startUrl}";
     private static final String INJECTED_CSS = "${injectedCss}";
     private static final String CUSTOM_JS = "${customJs}";
@@ -390,8 +395,23 @@ public class MainActivity extends AppCompatActivity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         ${customUa ? `settings.setUserAgentString("${customUa}");` : ""}
 
+        WebView.setWebContentsDebuggingEnabled(true);
         webView.addJavascriptInterface(new StylePeekNativeBridge(), "StylePeekNative");
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = callback;
+                try {
+                    Intent intent = params.createIntent();
+                    startActivityForResult(intent, FILE_CHOOSER_REQ);
+                    return true;
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    return false;
+                }
+            }
+        });
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
@@ -445,6 +465,17 @@ public class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
+            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
+    }
+
+    @Override
     public void onBackPressed() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
@@ -457,21 +488,36 @@ public class MainActivity extends AppCompatActivity {
   }
 
   function buildAndroidManifestXml(pkgId, cfg) {
-    const perms = [
+    const perms = new Set([
       "android.permission.INTERNET",
       "android.permission.ACCESS_NETWORK_STATE"
-    ];
-    if (cfg.permissions?.camera || cfg.plugins?.qrScanner) perms.push("android.permission.CAMERA");
-    if (cfg.permissions?.microphone) perms.push("android.permission.RECORD_AUDIO");
+    ]);
+    if (cfg.permissions?.storage) {
+      perms.add("android.permission.READ_EXTERNAL_STORAGE");
+      perms.add("android.permission.WRITE_EXTERNAL_STORAGE");
+    }
+    if (cfg.permissions?.media) {
+      perms.add("android.permission.READ_MEDIA_IMAGES");
+      perms.add("android.permission.READ_MEDIA_VIDEO");
+      perms.add("android.permission.READ_MEDIA_AUDIO");
+    }
+    if (cfg.permissions?.camera || cfg.plugins?.qrScanner) perms.add("android.permission.CAMERA");
+    if (cfg.permissions?.microphone) perms.add("android.permission.RECORD_AUDIO");
     if (cfg.permissions?.location) {
-      perms.push("android.permission.ACCESS_FINE_LOCATION");
-      perms.push("android.permission.ACCESS_COARSE_LOCATION");
+      perms.add("android.permission.ACCESS_FINE_LOCATION");
+      perms.add("android.permission.ACCESS_COARSE_LOCATION");
     }
     if (cfg.permissions?.notifications || cfg.plugins?.fcm || cfg.plugins?.oneSignal) {
-      perms.push("android.permission.POST_NOTIFICATIONS");
+      perms.add("android.permission.POST_NOTIFICATIONS");
     }
-    if (cfg.plugins?.haptics) perms.push("android.permission.VIBRATE");
-    if (cfg.plugins?.biometric) perms.push("android.permission.USE_BIOMETRIC");
+    if (cfg.permissions?.contacts) perms.add("android.permission.READ_CONTACTS");
+    if (cfg.permissions?.bluetooth) {
+      perms.add("android.permission.BLUETOOTH_CONNECT");
+      perms.add("android.permission.BLUETOOTH_SCAN");
+    }
+    if (cfg.permissions?.vibrate || cfg.plugins?.haptics) perms.add("android.permission.VIBRATE");
+    if (cfg.permissions?.biometric || cfg.plugins?.biometric) perms.add("android.permission.USE_BIOMETRIC");
+    if (cfg.permissions?.wakeLock || cfg.keepScreenOn) perms.add("android.permission.WAKE_LOCK");
 
     const orientationAttr = cfg.orientation === "portrait"
       ? '\n            android:screenOrientation="portrait"'
@@ -483,7 +529,7 @@ public class MainActivity extends AppCompatActivity {
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="${escapeXml(pkgId)}">
 
-${perms.map(p => `    <uses-permission android:name="${p}" />`).join("\n")}
+${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join("\n")}
 
     <application
         android:allowBackup="true"
@@ -542,6 +588,17 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+        }
+    }
+
+    aaptOptions {
+        // PNPMAndroid invariant: preserve _next/ folders while excluding .env files from APK
+        ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:.env*:.env'
+    }
+
+    packagingOptions {
+        resources {
+            excludes += ['**/.env*', '**/*.env', '**/META-INF/.env*']
         }
     }
 }
@@ -746,6 +803,40 @@ pause
 
     if (cfg.googleServicesJson && cfg.googleServicesJson.trim()) {
       outZip.file("android/app/google-services.json", cfg.googleServicesJson.trim());
+    }
+
+    // 3b. Median.co / PNPMAndroid declarative appConfig.json + XOR-masked ObfuscatedConfig.java
+    const appConfigJson = {
+      general: {
+        appName: cleanAppName,
+        packageId: pkgId,
+        screenOrientation: { androidPhone: cfg.orientation || "auto", androidTablet: cfg.orientation || "auto" },
+        keepScreenOn: Boolean(cfg.keepScreenOn)
+      },
+      styling: {
+        androidStatusBarStyle: cfg.statusBarStyle || "dark",
+        androidStatusBarBackgroundColor: cfg.statusBarBg || "#0F172A",
+        androidSystemNavBarColor: cfg.navBarBg || "#0F172A"
+      },
+      services: {
+        firebaseMessaging: { active: Boolean(cfg.plugins?.fcm), senderId: cfg.pluginTokens?.fcmSenderId || "" },
+        firebaseAnalytics: { active: Boolean(cfg.plugins?.firebaseAnalytics), measurementId: cfg.pluginTokens?.firebaseMeasurementId || "" },
+        oneSignalV5: { active: Boolean(cfg.plugins?.oneSignal), applicationId: cfg.pluginTokens?.oneSignalAppId || "" },
+        haptics: { active: Boolean(cfg.plugins?.haptics) },
+        biometric: { active: Boolean(cfg.plugins?.biometric) },
+        barcode: { active: Boolean(cfg.plugins?.qrScanner) },
+        share: { active: Boolean(cfg.plugins?.share) }
+      }
+    };
+    outZip.file("android/app/src/main/assets/appConfig.json", JSON.stringify(appConfigJson, null, 2));
+
+    if (cfg.pluginTokens?.customPluginToken) {
+      const xorKey = 0x5A;
+      const bytes = Array.from(new TextEncoder().encode(cfg.pluginTokens.customPluginToken)).map(b => `0x${(b ^ xorKey).toString(16).padStart(2, "0")}`);
+      outZip.file(
+        `android/app/src/main/java/${pkgPath}/ObfuscatedConfig.java`,
+        `package ${pkgId};\n\npublic class ObfuscatedConfig {\n    private static final byte[] MASKED_TOKEN = new byte[] { ${bytes.join(", ")} };\n    private static final byte XOR_KEY = 0x5A;\n    public static String getToken() {\n        byte[] decoded = new byte[MASKED_TOKEN.length];\n        for (int i = 0; i < MASKED_TOKEN.length; i++) decoded[i] = (byte) (MASKED_TOKEN[i] ^ XOR_KEY);\n        return new String(decoded);\n    }\n}\n`
+      );
     }
 
     // 4. Save stylepeek-app-config.json so user can re-import/edit later
