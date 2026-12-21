@@ -551,14 +551,27 @@
       }, { passive: false, capture: true });
     });
 
-    // Mouse move & up (passes Shift key for aspect-ratio-locked uniform resizing)
+    // Mouse & Touch move/up (passes Shift key for aspect-ratio-locked uniform resizing)
     window.addEventListener("mousemove", e => {
       handleResizeMove(e.clientX, e.clientY, e.shiftKey);
     }, true);
 
+    window.addEventListener("touchmove", e => {
+      if (!isResizing) return;
+      const t = e.touches && e.touches[0];
+      if (t) {
+        if (e.cancelable) e.preventDefault();
+        handleResizeMove(t.clientX, t.clientY, false);
+      }
+    }, { capture: true, passive: false });
+
     window.addEventListener("mouseup", () => {
       handleResizeEnd();
-    });
+    }, true);
+
+    window.addEventListener("touchend", () => {
+      handleResizeEnd();
+    }, true);
 
     // Touch move & end for mobile view
     window.addEventListener("touchmove", e => {
