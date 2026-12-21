@@ -74,6 +74,11 @@
     const el = $("securityAuditReminder");
     if (el) el.style.display = "none";
   });
+  $("btnReceiverHelp")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    $("receiverHelpPopover")?.classList.toggle("open");
+  });
 
   async function hydrateFavicon(url, faviconUrl) {
     const candidates = [faviconUrl];
@@ -463,6 +468,7 @@
         devCountry: ($("cfgDevCountry")?.value.trim() || "US").toUpperCase().slice(0, 2),
         versionName: $("cfgVersionName")?.value.trim() || "1.0.0",
         versionCode: Math.max(1, Number($("cfgVersionCode")?.value) || 1),
+        playAdiSnippet: $("cfgPlayAdiSnippet")?.value.trim() || "",
         enableR8: $("cfgEnableR8")?.checked !== false,
         enableWasmEncrypt: $("cfgEnableWasmEncrypt")?.checked !== false,
         zeroEnvHardening: $("cfgZeroEnvHardening")?.checked !== false

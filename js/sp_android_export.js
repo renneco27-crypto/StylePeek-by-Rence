@@ -278,9 +278,11 @@ public class OfflineResourceInterceptor {
 
     return `package ${pkgId};
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -290,7 +292,9 @@ import android.os.Vibrator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -300,11 +304,16 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
@@ -386,6 +395,7 @@ public class MainActivity extends AppCompatActivity {
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
+        settings.setGeolocationEnabled(true);
         settings.setAllowFileAccess(true);
         settings.setAllowContentAccess(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
@@ -394,6 +404,8 @@ public class MainActivity extends AppCompatActivity {
         settings.setDisplayZoomControls(false);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         ${customUa ? `settings.setUserAgentString("${customUa}");` : ""}
+
+        requestDeclaredRuntimePermissions();
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         webView.addJavascriptInterface(new StylePeekNativeBridge(), "StylePeekNative");
@@ -410,6 +422,16 @@ public class MainActivity extends AppCompatActivity {
                     filePathCallback = null;
                     return false;
                 }
+            }
+
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> request.grant(request.getResources()));
+            }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                callback.invoke(origin, true, false);
             }
         });
         webView.setWebViewClient(new WebViewClient() {
@@ -462,6 +484,17 @@ public class MainActivity extends AppCompatActivity {
         });
 
         webView.loadUrl(START_URL);
+    }
+
+    private void requestDeclaredRuntimePermissions() {
+        List<String> needed = new ArrayList<>();
+        ${cfg.permissions?.camera || cfg.plugins?.qrScanner ? `if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.CAMERA);` : ""}
+        ${cfg.permissions?.microphone ? `if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO);` : ""}
+        ${cfg.permissions?.location ? `if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.ACCESS_FINE_LOCATION);` : ""}
+        ${cfg.permissions?.notifications || cfg.plugins?.fcm || cfg.plugins?.oneSignal ? `if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.POST_NOTIFICATIONS);` : ""}
+        if (!needed.isEmpty()) {
+            ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), 2001);
+        }
     }
 
     @Override
@@ -549,7 +582,7 @@ ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
         <meta-data android:name="com.stylepeek.publisher" android:value="${publisher}" />
         <meta-data android:name="com.stylepeek.release_version" android:value="${versionName}" />
-        <meta-data android:name="com.stylepeek.hardened" android:value="${hardened ? "true" : "false"}" />
+        <meta-data android:name="com.stylepeek.hardened" android:value="${hardened ? "true" : "false"}" />${sec.playAdiSnippet ? `\n        <meta-data android:name="com.google.android.play.adi_registration" android:value="${escapeXml(sec.playAdiSnippet.slice(0, 240))}" />` : ""}
         <activity
             android:name=".MainActivity"
             android:exported="true"${orientationAttr}
@@ -564,7 +597,12 @@ ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join
 `;
   }
 
-  function buildNetworkSecurityConfigXml() {
+  function buildNetworkSecurityConfigXml(cfg = {}) {
+    let lanHost = "";
+    try {
+      const h = new URL(cfg.targetUrl || "").hostname;
+      if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(h)) lanHost = h;
+    } catch {}
     return `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
@@ -575,7 +613,7 @@ ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">localhost</domain>
         <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">appassets.androidplatform.net</domain>
+        <domain includeSubdomains="false">appassets.androidplatform.net</domain>${lanHost ? `\n        <domain includeSubdomains="false">${escapeXml(lanHost)}</domain>` : ""}
     </domain-config>
 </network-security-config>
 `;
@@ -1017,13 +1055,16 @@ pause
     outZip.file("android/build.gradle", rootGradle);
     outZip.file("android/app/build.gradle", appGradle);
     outZip.file("android/app/proguard-rules.pro", buildProguardRules(pkgId));
-    outZip.file("android/app/src/main/res/xml/network_security_config.xml", buildNetworkSecurityConfigXml());
+    outZip.file("android/app/src/main/res/xml/network_security_config.xml", buildNetworkSecurityConfigXml(cfg));
     outZip.file("android/.gitignore", "keystore.properties\n*.jks\n*.keystore\n.env\n.env.*\n.gradle/\nbuild/\napp/build/\n");
     outZip.file("android/settings.gradle", `rootProject.name = "${escapeJava(fileSlug)}"\ninclude ':app'\n`);
     outZip.file("android/gradle.properties", "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n");
 
     if (cfg.googleServicesJson && cfg.googleServicesJson.trim()) {
       outZip.file("android/app/google-services.json", cfg.googleServicesJson.trim());
+    }
+    if (cfg.security?.playAdiSnippet && cfg.security.playAdiSnippet.trim()) {
+      outZip.file("android/app/src/main/assets/adi-registration.properties", cfg.security.playAdiSnippet.trim() + "\n");
     }
 
     // 3b. Median.co / PNPMAndroid declarative appConfig.json + AES-256-GCM ObfuscatedConfig.java + WebAssembly Guard

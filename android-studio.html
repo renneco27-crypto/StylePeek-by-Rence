@@ -341,6 +341,37 @@
       line-height: 1.45;
     }
     .local-url-notice.show { display: block; }
+    .sp-help-circle {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 17px;
+      height: 17px;
+      border-radius: 50%;
+      border: 1px solid #A1A1AA;
+      background: #F4F3EE;
+      color: #52525B;
+      font-size: 11px;
+      font-weight: 800;
+      cursor: pointer;
+      position: relative;
+      vertical-align: middle;
+      margin-left: 5px;
+      user-select: none;
+    }
+    .sp-help-circle:hover { background: #18181B; color: #FFFFFF; border-color: #18181B; }
+    .sp-help-popover {
+      display: none;
+      margin-top: 8px;
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: #18181B;
+      color: #F4F4F5;
+      font-size: 11.5px;
+      line-height: 1.5;
+      border: 1px solid #2E2E36;
+    }
+    .sp-help-popover.open { display: block; }
     .phone-screen {
       position: relative;
       width: 100%;
@@ -831,6 +862,10 @@
               <input type="number" id="cfgVersionCode" value="1" min="1">
             </div>
           </div>
+          <div class="field" style="margin-top:10px;">
+            <label for="cfgPlayAdiSnippet">Google Play Console Developer ADI / Verification Code (Optional)</label>
+            <textarea id="cfgPlayAdiSnippet" style="min-height:56px;" placeholder="Paste your Google Play Console App Device Integrity (ADI) registration snippet or verified developer ID so Play Protect recognizes your verified publisher account..."></textarea>
+          </div>
           <div style="margin-top:12px;">
             <label class="toggle-row">
               <div>
@@ -848,11 +883,20 @@
             </label>
             <label class="toggle-row">
               <div>
-                <div class="toggle-title">Zero-<code>.env</code> APK Guard &amp; Strict Manifest Metadata</div>
+                <div class="toggle-title">
+                  Zero-<code>.env</code> APK Guard &amp; Receiver-Only Mode
+                  <span id="btnReceiverHelp" class="sp-help-circle" title="How Receiver-Only security works">?</span>
+                </div>
                 <div class="toggle-sub">Purges any <code>.env*</code> / <code>*.jks</code> at build time, sets <code>allowBackup="false"</code> &amp; HTTPS-only network policy.</div>
               </div>
               <input type="checkbox" id="cfgZeroEnvHardening" checked>
             </label>
+            <div id="receiverHelpPopover" class="sp-help-popover">
+              <strong>Receiver-Only Security Model (Why no <code>.env</code> is inside the APK):</strong><br>
+              &bull; Your mobile app acts as a <strong>receiver</strong> — it reads public/user data from your server and never holds private admin keys.<br>
+              &bull; If a user needs to <strong>send/write data</strong>, the device must be authenticated (e.g., <strong>Google / Firebase Auth JWT</strong>) and your backend server (Render.com or local LAN server) verifies that token before writing to the database.<br>
+              &bull; Unauthenticated devices can only receive allowed data — they cannot modify your web app or database even if someone decompiles the APK.
+            </div>
           </div>
           <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#F4F3EE;border:1px solid #E2DFD5;font-size:11px;color:#52525B;line-height:1.45;">
             <strong>Keystore &amp; Secret Safety:</strong> Your release signing key (<code>release-key.jks</code> + <code>keystore.properties</code>) is generated locally on your PC and automatically excluded from the APK and Git. Private backend keys (Service Role / DB passwords) should always stay on your server (Render.com), never inside any APK.
