@@ -160,7 +160,8 @@
   }
 
   function runDetection() {
-    if (!location.href.startsWith("http") && !location.href.startsWith("file:")) return;
+    // Only auto-show the "Run Dev Server" toast on local files (file:///) — never on live public websites
+    if (location.protocol !== "file:") return;
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
       chrome.runtime.sendMessage({ action: "getTabHeaders" }, (resp) => {
         if (chrome.runtime.lastError) return;
