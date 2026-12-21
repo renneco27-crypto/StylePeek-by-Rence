@@ -316,12 +316,14 @@
               </div>
 
               <div class="sp-visbug-align-bar">
-                <span class="sp-color-label">Alignment</span>
+                <span class="sp-color-label">Page Alignment</span>
                 <div class="sp-visbug-align-actions">
-                  <button type="button" class="sp-text-arrow-btn" data-vb-align="left">Left →</button>
-                  <button type="button" class="sp-text-arrow-btn" data-vb-align="center">Center →</button>
-                  <button type="button" class="sp-text-arrow-btn" data-vb-align="right">Right →</button>
-                  <button type="button" class="sp-text-arrow-btn" data-vb-align="between">Distribute →</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="left">Left</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="center">Center</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="right">Right</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="top">Top</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="middle">Middle</button>
+                  <button type="button" class="sp-text-arrow-btn" data-vb-align="bottom">Bottom</button>
                 </div>
               </div>
 

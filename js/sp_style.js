@@ -402,7 +402,7 @@
       });
     });
 
-    // Alignment buttons
+    // Page / Viewport Alignment buttons (Left, Center, Right, Top, Middle, Bottom)
     drawer.querySelectorAll("[data-vb-align]").forEach(btn => {
       btn.addEventListener("click", () => {
         if (!state.selectedEl) {
@@ -410,41 +410,35 @@
           return;
         }
         if (window.spPlayKeyClick) window.spPlayKeyClick(175);
+        const el = state.selectedEl;
         const mode = btn.getAttribute("data-vb-align");
-        const cs = window.getComputedStyle(state.selectedEl);
+        const curT = window.getElementTranslate ? window.getElementTranslate(el) : { x: 0, y: 0 };
         state.undoStack.push({
-          type: "align",
-          node: state.selectedEl,
-          oldDisplay: state.selectedEl.style.display,
-          oldJustify: state.selectedEl.style.justifyContent,
-          oldAlign: state.selectedEl.style.alignItems,
-          oldTextAlign: state.selectedEl.style.textAlign
+          type: "move",
+          node: el,
+          oldTranslate: { x: curT.x, y: curT.y }
         });
 
-        const hasElementChildren = state.selectedEl.children && state.selectedEl.children.length > 0;
-        if (hasElementChildren || cs.display.includes("flex") || cs.display.includes("grid")) {
-          if (!cs.display.includes("flex") && !cs.display.includes("grid")) {
-            state.selectedEl.style.setProperty("display", "flex", "important");
-          }
-          state.selectedEl.style.setProperty("align-items", "center", "important");
-          if (mode === "left") {
-            state.selectedEl.style.setProperty("justify-content", "flex-start", "important");
-            state.selectedEl.style.setProperty("text-align", "left", "important");
-          } else if (mode === "center") {
-            state.selectedEl.style.setProperty("justify-content", "center", "important");
-            state.selectedEl.style.setProperty("text-align", "center", "important");
-          } else if (mode === "right") {
-            state.selectedEl.style.setProperty("justify-content", "flex-end", "important");
-            state.selectedEl.style.setProperty("text-align", "right", "important");
-          } else if (mode === "between") {
-            state.selectedEl.style.setProperty("justify-content", "space-between", "important");
-          }
-        } else {
-          if (mode === "left") state.selectedEl.style.setProperty("text-align", "left", "important");
-          else if (mode === "center") state.selectedEl.style.setProperty("text-align", "center", "important");
-          else if (mode === "right") state.selectedEl.style.setProperty("text-align", "right", "important");
+        const r = el.getBoundingClientRect();
+        const vw = document.documentElement.clientWidth || window.innerWidth || 1280;
+        const vh = window.innerHeight || 800;
+        const pad = 16;
+        let dx = 0;
+        let dy = 0;
+
+        if (mode === "left") dx = pad - r.left;
+        else if (mode === "center") dx = (vw - r.width) / 2 - r.left;
+        else if (mode === "right") dx = (vw - pad - r.width) - r.left;
+        else if (mode === "top") dy = pad - r.top;
+        else if (mode === "middle") dy = (vh - r.height) / 2 - r.top;
+        else if (mode === "bottom") dy = (vh - pad - r.height) - r.top;
+
+        if (window.ensurePositioned) window.ensurePositioned(el);
+        if (window.setElementTranslate) {
+          window.setElementTranslate(el, curT.x + dx, curT.y + dy);
         }
-        if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
+        if (typeof window.updateSelectBox === "function") window.updateSelectBox(el);
+        if (window.showToast) window.showToast(`Aligned to page ${mode}`);
       });
     });
 
