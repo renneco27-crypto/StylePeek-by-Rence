@@ -1693,37 +1693,145 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Mode 3C: Export HTML (Shares the EXACT same captureVisibleViewport function as on-canvas capture)
+  // Shared High-Fidelity Capture + Relative 3D Model (.GLB) ZIP Bundler
+  async function exportSiteWithRelative3D(tab, forceZip = false) {
+    const captureOpts = {
+      keepScripts: keepScriptsToggle?.checked ?? true,
+      autoScroll: autoScrollToggle?.checked ?? true,
+      returnHtmlOnly: true
+    };
+    let res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
+    if (!res?.success || !res?.html) {
+      const spContentFiles = [
+        "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js", "js/sp_deep_layers.js",
+        "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js", "js/sp_inspect.js",
+        "js/sp_tech_capture.js", "content.js"
+      ];
+      await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: spContentFiles }).catch(() => {});
+      res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
+    }
+    if (!res?.success || !res?.html) {
+      throw new Error(res?.error || "Capture failed. Make sure page is loaded.");
+    }
+
+    // Collect any detected 3D models (.glb/.gltf/.obj/.stl/.usdz/.splinecode) from tab + background webRequest
+    const modelsMap = new Map();
+    try {
+      const [{ result: tabModels } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: () => {
+          if (window.StylePeek?.detector3D?.scanExistingResourcesAndTags) {
+            window.StylePeek.detector3D.scanExistingResourcesAndTags();
+          }
+          return window.StylePeek?.detector3D?.getDetectedModels ? window.StylePeek.detector3D.getDetectedModels() : [];
+        }
+      });
+      for (const m of tabModels || []) {
+        if (m && m.url) modelsMap.set(m.url, m);
+      }
+    } catch {}
+    try {
+      const bgRes = await chrome.runtime.sendMessage({ action: "getDetected3DModels", tabId: tab.id }).catch(() => null);
+      for (const m of bgRes?.models || []) {
+        if (m && m.url && !modelsMap.has(m.url)) {
+          const rawName = (m.url.split("/").pop() || `model.${m.format || "glb"}`).split("?")[0];
+          const fname = rawName.includes(".") ? rawName : `${rawName}.${m.format || "glb"}`;
+          modelsMap.set(m.url, { url: m.url, filename: fname, format: (m.format || "GLB").toUpperCase() });
+        }
+      }
+    } catch {}
+
+    const detectedModels = Array.from(modelsMap.values());
+    const websiteName = toFolderName(tab.url || "website");
+
+    // If no 3D models and user clicked "Download Site as .HTML", save standalone .html directly
+    if (!forceZip && detectedModels.length === 0) {
+      const fname = res.filename || `${websiteName}.html`;
+      const htmlBlob = new Blob([res.html], { type: "text/html;charset=utf-8" });
+      await downloadBlobOrDataUrl(htmlBlob, fname);
+      return { filename: fname, modelCount: 0, isZip: false };
+    }
+
+    // Bundle index.html + all 3D models into a .zip with 100% relative ./assets/models/ paths!
+    const zip = new JSZip();
+    let htmlOut = res.html;
+    const relativeMap = {};
+    let bundledCount = 0;
+
+    for (const m of detectedModels) {
+      try {
+        let bytes = null;
+        if (m.dataUrl && m.dataUrl.startsWith("data:")) {
+          const r = await fetch(m.dataUrl);
+          if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
+        } else if (/^https?:\/\//i.test(m.url)) {
+          const b64Res = await chrome.runtime.sendMessage({ action: "fetchAsset", url: m.url }).catch(() => null);
+          if (b64Res?.ok && b64Res.base64) {
+            const bin = atob(b64Res.base64);
+            bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+          } else {
+            const r = await fetch(m.url);
+            if (r.ok) bytes = new Uint8Array(await r.arrayBuffer());
+          }
+        }
+        if (!bytes || bytes.byteLength < 16) continue;
+        const safeName = (m.filename || `model_${bundledCount + 1}.glb`).replace(/[^a-zA-Z0-9._-]+/g, "_");
+        const relPath = `./assets/models/${safeName}`;
+        zip.file(`assets/models/${safeName}`, bytes);
+        bundledCount++;
+
+        // Rewrite matching URLs in HTML + record for runtime relative fetch/XHR redirector
+        if (/^https?:\/\//i.test(m.url)) {
+          htmlOut = htmlOut.split(m.url).join(relPath);
+          relativeMap[m.url] = relPath;
+          try {
+            const u = new URL(m.url);
+            if (u.pathname && u.pathname.length > 4) {
+              relativeMap[u.pathname] = relPath;
+              htmlOut = htmlOut.split(u.pathname).join(relPath);
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+
+    // Inject tiny relative-path runtime redirector so JS fetch()/XHR for 3D models always resolve locally!
+    if (Object.keys(relativeMap).length > 0) {
+      const redirectScript = `<script id="sp-relative-3d-map">(function(){var M=${JSON.stringify(relativeMap)};function r(u){if(typeof u!=="string")return u;if(M[u])return M[u];try{var p=new URL(u,location.href).pathname;if(M[p])return M[p];}catch(e){}return u;}var f=window.fetch;if(f){window.fetch=function(a,b){if(typeof a==="string")a=r(a);else if(a&&a.url){var nu=r(a.url);if(nu!==a.url)a=new Request(nu,a);}return f.call(this,a,b);};}var xo=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=r(u);return xo.apply(this,arguments);};})();</script>`;
+      if (/<head[^>]*>/i.test(htmlOut)) {
+        htmlOut = htmlOut.replace(/<head[^>]*>/i, `$&\n${redirectScript}`);
+      } else {
+        htmlOut = redirectScript + "\n" + htmlOut;
+      }
+    }
+
+    zip.file("index.html", htmlOut);
+    zip.file(
+      "start_live_server.bat",
+      `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://127.0.0.1:8080/index.html\r\npython -m http.server 8080 || npx --yes serve -l 8080 .\r\npause\r\n`
+    );
+    const content = await zip.generateAsync({ type: "blob" });
+    const zipName = `${websiteName}.zip`;
+    await downloadBlobOrDataUrl(content, zipName);
+    return { filename: zipName, modelCount: bundledCount, isZip: true };
+  }
+
+  // Mode 3C: Export HTML (Auto-bundles into .ZIP with relative ./assets/models/*.glb if 3D models are present!)
   btnExportHtml?.addEventListener("click", async () => {
     btnExportHtml.disabled = true;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab || !tab.id) throw new Error("No active tab");
-      setStatus("Scrolling down panel & saving HTML...");
-
-      // Send captureViewport with full frontend script/3D preservation options
-      const captureOpts = {
-        keepScripts: keepScriptsToggle?.checked ?? true,
-        autoScroll: autoScrollToggle?.checked ?? true
-      };
-      let res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
-      if (!res?.success) {
-        // If content script wasn't active on tab, inject content scripts and run
-        const spContentFiles = [
-          "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js", "js/sp_deep_layers.js",
-          "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js", "js/sp_inspect.js",
-          "js/sp_tech_capture.js", "content.js"
-        ];
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: spContentFiles }).catch(() => {});
-        res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
-      }
-
-      if (res?.success) {
-        setStatus(`Saved ${res.filename || "page.html"}`, "ok");
-        setTimeout(() => window.close(), 600);
-      } else {
-        throw new Error(res?.error || "Capture failed. Make sure page is loaded.");
-      }
+      setStatus("Capturing site & relative 3D assets...");
+      const out = await exportSiteWithRelative3D(tab, false);
+      setStatus(
+        out.modelCount > 0
+          ? `Saved ${out.filename} (HTML + ${out.modelCount} relative 3D model${out.modelCount > 1 ? "s" : ""})`
+          : `Saved ${out.filename}`,
+        "ok"
+      );
+      setTimeout(() => window.close(), 700);
     } catch (err) {
       setStatus(`Export failed: ${err.message || err}`, "err");
     } finally {
@@ -1736,38 +1844,14 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab || !tab.id) throw new Error("No active tab");
-      setStatus("Capturing complete site (same engine as Download .HTML)...");
-
-      const captureOpts = {
-        keepScripts: keepScriptsToggle?.checked ?? true,
-        autoScroll: autoScrollToggle?.checked ?? true,
-        returnHtmlOnly: true
-      };
-      let res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
-      if (!res?.success || !res?.html) {
-        const spContentFiles = [
-          "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js", "js/sp_deep_layers.js",
-          "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js", "js/sp_inspect.js",
-          "js/sp_tech_capture.js", "content.js"
-        ];
-        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: spContentFiles }).catch(() => {});
-        res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
-      }
-
-      if (!res?.success || !res?.html) {
-        throw new Error(res?.error || "Capture failed. Make sure page is loaded.");
-      }
-
-      const websiteName = toFolderName(tab.url || "website");
-      const zip = new JSZip();
-      zip.file("index.html", res.html);
-      zip.file(
-        "start_live_server.bat",
-        `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://127.0.0.1:8080/index.html\r\npython -m http.server 8080 || npx --yes serve -l 8080 .\r\npause\r\n`
+      setStatus("Bundling complete site + relative 3D models into .zip...");
+      const out = await exportSiteWithRelative3D(tab, true);
+      setStatus(
+        out.modelCount > 0
+          ? `Saved ${out.filename} (+ ${out.modelCount} relative 3D model${out.modelCount > 1 ? "s" : ""})`
+          : `Saved ${out.filename}`,
+        "ok"
       );
-      const content = await zip.generateAsync({ type: "blob" });
-      await downloadBlobOrDataUrl(content, `${websiteName}.zip`);
-      setStatus(`Saved ${websiteName}.zip`, "ok");
     } catch (err) {
       setStatus(`Zip error: ${err.message || err}`, "err");
     } finally {
