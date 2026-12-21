@@ -560,6 +560,8 @@ public class MainActivity extends AppCompatActivity {
 
     const sec = cfg.security || {};
     const hardened = sec.zeroEnvHardening !== false;
+    const isLocalHttpLan = /^http:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.|localhost|127\.0\.0\.1)/i.test((cfg.targetUrl || "").trim());
+    const allowCleartext = !hardened || isLocalHttpLan;
     const publisher = escapeXml(sec.devName || "StylePeek Developer");
     const versionName = escapeXml(sec.versionName || "1.0.0");
 
@@ -576,7 +578,7 @@ ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join
         android:label="${escapeXml(cfg.appName || "StylePeekApp")}"
         android:supportsRtl="true"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:usesCleartextTraffic="${hardened ? "false" : "true"}"
+        android:usesCleartextTraffic="${allowCleartext ? "true" : "false"}"
         android:theme="@style/Theme.AppCompat.DayNight.NoActionBar">
         <meta-data android:name="com.stylepeek.publisher" android:value="${publisher}" />
         <meta-data android:name="com.stylepeek.release_version" android:value="${versionName}" />
@@ -596,6 +598,7 @@ ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join
   }
 
   function buildNetworkSecurityConfigXml(cfg = {}) {
+    const isLocalHttpLan = /^http:\/\/(192\.168\.|10\.|172\.(1[6-9]|2\d|3[0-1])\.|localhost|127\.0\.0\.1)/i.test((cfg.targetUrl || "").trim());
     let lanHost = "";
     try {
       const h = new URL(cfg.targetUrl || "").hostname;
@@ -603,7 +606,7 @@ ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join
     } catch {}
     return `<?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="${isLocalHttpLan ? "true" : "false"}">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
