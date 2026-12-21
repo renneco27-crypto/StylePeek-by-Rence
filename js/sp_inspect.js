@@ -513,7 +513,8 @@
     if (isResizing && state.selectedEl) {
       isResizing = false;
       justFinishedDrag = true;
-      setTimeout(() => { justFinishedDrag = false; }, 250);
+      SP.justFinishedDrag = true;
+      setTimeout(() => { justFinishedDrag = false; SP.justFinishedDrag = false; }, 260);
       // If container-locked, re-bake final resized geometry into exact % + cqw
       if (state.selectedEl.getAttribute("data-sp-container-locked") === "true" && SP.containerLock) {
         SP.containerLock.lockElementToContainer(state.selectedEl).then(() => updateSelectBox(state.selectedEl));
@@ -675,8 +676,9 @@
       e.stopImmediatePropagation();
 
       closeContextMenu();
-      if (justFinishedDrag) {
+      if (justFinishedDrag || SP.justFinishedDrag) {
         justFinishedDrag = false;
+        SP.justFinishedDrag = false;
         return;
       }
 

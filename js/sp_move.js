@@ -410,7 +410,8 @@
           }
         }
         justFinishedDrag = true;
-        setTimeout(() => { justFinishedDrag = false; }, 250);
+        SP.justFinishedDrag = true;
+        setTimeout(() => { justFinishedDrag = false; SP.justFinishedDrag = false; }, 260);
       }
       isDragging = false;
       isDragCandidate = false;
@@ -427,7 +428,7 @@
       if (!state.activeToolMode || state.activeToolMode === "off") return;
       if (e.button !== 0) return;
 
-      if (state.activeToolMode === "delete" || state.activeToolMode === "resize") return;
+      if (state.activeToolMode === "delete" || state.activeToolMode === "resize" || state.activeToolMode === "add") return;
 
       const pick = visbugPickElement(e.clientX, e.clientY) || e.target;
       if (isPageRootOrFullWrapper(pick)) return;
