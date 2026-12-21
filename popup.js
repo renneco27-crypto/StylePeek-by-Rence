@@ -1735,14 +1735,36 @@ document.addEventListener("DOMContentLoaded", async () => {
     btnExportZip.disabled = true;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab) throw new Error("No active tab");
-      setStatus("Creating website .zip...");
-      const { zip, websiteName } = await buildWebsiteZipFromTab(tab, {
+      if (!tab || !tab.id) throw new Error("No active tab");
+      setStatus("Capturing complete site (same engine as Download .HTML)...");
+
+      const captureOpts = {
+        keepScripts: keepScriptsToggle?.checked ?? true,
         autoScroll: autoScrollToggle?.checked ?? true,
-        treeCrawl: treeCrawlToggle?.checked ?? true,
-        scrapeLinks: scrapeLinksToggle?.checked ?? false,
-        keepScripts: keepScriptsToggle?.checked ?? true
-      });
+        returnHtmlOnly: true
+      };
+      let res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
+      if (!res?.success || !res?.html) {
+        const spContentFiles = [
+          "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js", "js/sp_deep_layers.js",
+          "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js", "js/sp_inspect.js",
+          "js/sp_tech_capture.js", "content.js"
+        ];
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: spContentFiles }).catch(() => {});
+        res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
+      }
+
+      if (!res?.success || !res?.html) {
+        throw new Error(res?.error || "Capture failed. Make sure page is loaded.");
+      }
+
+      const websiteName = toFolderName(tab.url || "website");
+      const zip = new JSZip();
+      zip.file("index.html", res.html);
+      zip.file(
+        "start_live_server.bat",
+        `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://127.0.0.1:8080/index.html\r\npython -m http.server 8080 || npx --yes serve -l 8080 .\r\npause\r\n`
+      );
       const content = await zip.generateAsync({ type: "blob" });
       await downloadBlobOrDataUrl(content, `${websiteName}.zip`);
       setStatus(`Saved ${websiteName}.zip`, "ok");
@@ -1880,29 +1902,38 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btnExportFullSpecMd")?.addEventListener("click", downloadFullSpecMarkdown);
 
-  // Open Live in Figma (Free-Form, Zero Auto-Layout — every element is an independent movable layer)
+  // Open Live in Figma (Free-Form, Zero Auto-Layout — inlines images, buttons & isolated 3D/GLB cutouts, then opens Figma!)
   document.getElementById("btnOpenFigmaFreeForm")?.addEventListener("click", async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id) throw new Error("No active tab");
-      setStatus("Flattening free-form Figma layers...");
+      setStatus("Capturing images, buttons & 3D/GLB cutouts for Figma...");
+
+      let tabScreenshot = "";
+      try {
+        tabScreenshot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+      } catch {}
+
       const [{ result } = {}] = await chrome.scripting.executeScript({
         target: { tabId: tab.id },
-        func: () => {
+        func: async (screenDataUrl) => {
           if (typeof window.spBuildFreeFormFigmaSvg !== "function") return { ok: false };
-          return { ok: true, ...window.spBuildFreeFormFigmaSvg() };
-        }
+          return { ok: true, ...(await window.spBuildFreeFormFigmaSvg(screenDataUrl)) };
+        },
+        args: [tabScreenshot]
       });
       if (!result || !result.ok || !result.svg) {
         setStatus("Refresh this page once after reloading StylePeek", "err");
         return;
       }
-      // Copy directly to clipboard (paste straight into Figma with Ctrl+V!) + download .svg backup
+
+      // Copy directly to clipboard (paste straight into Figma with Ctrl+V!) + download .svg backup + open Figma!
       try { await navigator.clipboard.writeText(result.svg); } catch {}
       const slug = toFolderName(tab.url || "page");
       const blob = new Blob([result.svg], { type: "image/svg+xml;charset=utf-8" });
       await downloadBlobOrDataUrl(blob, `${slug}-figma-freeform.svg`);
-      setStatus(`Copied ${result.layerCount} free-form layers! Paste (Ctrl+V) in Figma`, "ok");
+      await chrome.tabs.create({ url: "https://www.figma.com/design/new" });
+      setStatus(`Copied ${result.layerCount} layers & opened Figma — press Ctrl+V!`, "ok");
     } catch (e) {
       setStatus(`Figma export error: ${e.message || e}`, "err");
     }

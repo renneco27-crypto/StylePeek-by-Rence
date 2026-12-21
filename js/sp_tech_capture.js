@@ -1034,6 +1034,10 @@
       const rawTitle = (document.title || window.location.hostname || "website").trim().replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 35) || "page";
       const filename = `${rawTitle}.html`;
 
+      if (options.returnHtmlOnly) {
+        return { filename, html: finalHtml };
+      }
+
       const blob = new Blob([finalHtml], { type: "text/html;charset=utf-8" });
       const blobUrl = URL.createObjectURL(blob);
 
@@ -1126,8 +1130,12 @@
         } else if (msg.action === "getStatus") {
           res({ active: state.isEnabled, mode: state.activeToolMode, hasSelection: !!state.selectedEl });
         } else if (msg.action === "captureViewport") {
-          captureVisibleViewport(msg.options || {}).then(filename => {
-            res({ success: true, filename });
+          captureVisibleViewport(msg.options || {}).then(out => {
+            if (out && typeof out === "object" && out.html) {
+              res({ success: true, filename: out.filename, html: out.html });
+            } else {
+              res({ success: true, filename: out });
+            }
           }).catch(err => {
             res({ success: false, error: err?.message || String(err) });
           });
