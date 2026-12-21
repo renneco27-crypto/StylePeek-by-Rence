@@ -111,10 +111,8 @@
     $("sidebarAppName").textContent = val;
   });
 
-  /* ── Custom Icon Upload ── */
-  $("btnUploadIcon").addEventListener("click", () => $("iconFileInput").click());
-  $("iconFileInput").addEventListener("change", (e) => {
-    const file = e.target.files?.[0];
+  /* ── Custom Icon Upload + Drag & Drop ── */
+  function applyCustomIconFile(file) {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
@@ -123,6 +121,61 @@
       $("brandingIconPreview").src = currentIconDataUrl;
     };
     reader.readAsDataURL(file);
+  }
+
+  $("btnUploadIcon").addEventListener("click", () => $("iconFileInput").click());
+  $("iconFileInput").addEventListener("change", (e) => {
+    applyCustomIconFile(e.target.files?.[0]);
+  });
+
+  const iconDropZone = $("iconDropZone");
+  const btnUploadIcon = $("btnUploadIcon");
+  [iconDropZone, btnUploadIcon].filter(Boolean).forEach((el) => {
+    el.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (iconDropZone) {
+        iconDropZone.style.borderColor = "#C84B44";
+        iconDropZone.style.background = "#FEF2F2";
+      }
+    });
+    el.addEventListener("dragleave", (e) => {
+      e.preventDefault();
+      if (iconDropZone && !iconDropZone.contains(e.relatedTarget)) {
+        iconDropZone.style.borderColor = "";
+        iconDropZone.style.background = "";
+      }
+    });
+    el.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (iconDropZone) {
+        iconDropZone.style.borderColor = "";
+        iconDropZone.style.background = "";
+      }
+      const file = e.dataTransfer?.files?.[0];
+      if (file && (file.type.startsWith("image/") || /\.(png|jpe?g|webp|gif|svg|ico|bmp|avif)$/i.test(file.name))) {
+        applyCustomIconFile(file);
+        return;
+      }
+      // Fallback: dragged image URL or HTML <img> from another tab
+      let imgUrl = e.dataTransfer?.getData("text/uri-list") || e.dataTransfer?.getData("text/plain") || "";
+      if (!imgUrl) {
+        const html = e.dataTransfer?.getData("text/html") || "";
+        const m = /<img[^>]+src=["']([^"']+)["']/i.exec(html);
+        if (m) imgUrl = m[1];
+      }
+      imgUrl = imgUrl.trim().split(/\r?\n/)[0];
+      if (imgUrl) {
+        if (imgUrl.startsWith("data:image/")) {
+          currentIconDataUrl = imgUrl;
+          $("sidebarAppIcon").src = imgUrl;
+          $("brandingIconPreview").src = imgUrl;
+        } else {
+          await hydrateFavicon(imgUrl, imgUrl);
+        }
+      }
+    });
   });
 
   /* ── Color Input Sync ── */

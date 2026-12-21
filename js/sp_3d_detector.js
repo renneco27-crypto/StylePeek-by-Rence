@@ -61,7 +61,7 @@
     if (url.startsWith("data:") || url.startsWith("blob:")) return;
     let absUrl = url;
     try { absUrl = new URL(url, window.location.href).href; } catch {}
-    if (!absUrl.startsWith("http://") && !absUrl.startsWith("https://")) return;
+    if (!absUrl.startsWith("http://") && !absUrl.startsWith("https://") && !absUrl.startsWith("file://")) return;
 
     const extMatch = absUrl.match(MODEL_3D_RE);
     const format = (formatHint || (extMatch ? extMatch[1] : "")).toLowerCase();
@@ -86,16 +86,14 @@
   }
 
   function scheduleToastCheck() {
-    if (!SP.state || !SP.state.isEnabled) return;
     if (dismissedByUser || detectedModels.size === 0) return;
     if (renderCheckTimer) clearTimeout(renderCheckTimer);
     renderCheckTimer = setTimeout(() => {
       renderCheckTimer = null;
-      if (!SP.state || !SP.state.isEnabled) return;
       if (dismissedByUser || detectedModels.size === 0) return;
       if (!document.body) return;
-      // Show toast when a 3D surface is rendered on screen (or explicit <model-viewer>/<spline-viewer> exists)
-      if (hasRendered3DSurface() || document.querySelector("model-viewer, spline-viewer")) {
+      // Show toast globally whenever a public 3D model is rendered on screen
+      if (hasRendered3DSurface() || document.querySelector("model-viewer, spline-viewer, a-scene")) {
         render3DToast();
       }
     }, 450);
@@ -176,6 +174,7 @@
     if (!toastEl || !document.contains(toastEl)) {
       toastEl = document.createElement("div");
       toastEl.id = "sp-3d-toast";
+      toastEl.setAttribute("data-sp-ui", "true");
       toastEl.style.cssText = [
         "position:fixed !important",
         "right:18px !important",
@@ -261,16 +260,24 @@
     if (d && d.url) register3DModel(d.url, d.format || "", d.size || 0);
   });
 
-  // Only surface 3D toast once Studio is launched; hide when Studio closes
+  // Global 3D toast stays active; re-scan if Studio is launched
   window.addEventListener("stylepeek:launched", () => {
     dismissedByUser = false;
     scanExistingResourcesAndTags();
     scheduleToastCheck();
   });
-  window.addEventListener("stylepeek:closed", () => {
-    if (toastEl) toastEl.remove();
-    toastEl = null;
-  });
+
+  window.spExportRendered3D = async function () {
+    dismissedByUser = false;
+    scanExistingResourcesAndTags();
+    const list = Array.from(detectedModels.values());
+    if (list.length === 0) {
+      return { ok: false, count: 0, message: "No rendered 3D model (.glb/.gltf/.obj/.stl/.usdz/.fbx/.splinecode) detected on this page." };
+    }
+    render3DToast();
+    await download3DModel(list[0]);
+    return { ok: true, count: list.length, filename: list[0].filename, formats: list.map((m) => m.format) };
+  };
 
   // 2. Watch all PerformanceObserver resource entries globally
   if (typeof PerformanceObserver === "function") {

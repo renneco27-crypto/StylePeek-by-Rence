@@ -1920,6 +1920,129 @@ document.addEventListener("DOMContentLoaded", async () => {
     runPageToolkitFn("spDownloadLottieRive", "Checked Lottie / Rive assets")
   );
 
+  /* ── Export Rendered 3D Model (.GLB / .GLTF / .OBJ / .STL / .USDZ / .SPLINECODE) ── */
+  document.getElementById("btnExport3D")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) throw new Error("No active tab");
+      setStatus("Scanning page for rendered 3D models...");
+      const [{ result } = {}] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        func: async () => {
+          if (typeof window.spExportRendered3D === "function") {
+            return await window.spExportRendered3D();
+          }
+          return { ok: false, count: 0, message: "Refresh this page once after reloading StylePeek." };
+        }
+      });
+      if (result?.ok) {
+        setStatus(`Exported 3D: ${result.filename} (${result.count} found)`, "ok");
+      } else {
+        setStatus(result?.message || "No rendered 3D models detected on this page", "err");
+      }
+    } catch (e) {
+      setStatus(`3D export failed: ${e.message || e}`, "err");
+    }
+  });
+
+  /* ── Open Live Server (Auto-Detect package.json / Python / PHP / Static HTML) ── */
+  document.getElementById("btnOpenLiveServer")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab) throw new Error("No active tab");
+      const rawUrl = tab.url || "";
+      let localDir = "";
+      let entryFile = "";
+
+      if (rawUrl.startsWith("file:///")) {
+        const decoded = decodeURIComponent(rawUrl.replace(/^file:\/\/\//i, "")).replace(/\//g, "\\");
+        const lastSlash = decoded.lastIndexOf("\\");
+        if (lastSlash > 0) {
+          localDir = decoded.slice(0, lastSlash);
+          entryFile = decoded.slice(lastSlash + 1);
+        }
+      }
+
+      setStatus("Connecting to StylePeek Live Server bridge...");
+      try {
+        const res = await fetch("http://127.0.0.1:47821/launch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd: localDir, entryFile, url: rawUrl, autoDetect: true })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          setStatus(`Started ${data.framework || "Live Server"} -> ${data.url}`, "ok");
+          return;
+        }
+      } catch {}
+
+      // Daemon not running: generate a 1-click auto-detecting start_live_server.bat for this folder!
+      const cdLine = localDir ? `cd /d "${localDir}"` : `cd /d "%~dp0"`;
+      const openTarget = entryFile ? `http://127.0.0.1:8080/${encodeURIComponent(entryFile)}` : `http://127.0.0.1:8080/`;
+      const bat = `@echo off
+title StylePeek Auto-Detect Live Server
+${cdLine}
+echo ========================================================
+echo   StylePeek Auto-Detect Live Server
+echo   Folder: %CD%
+echo ========================================================
+
+if exist "package.json" (
+  echo [Detected] Node.js project ^(package.json^) - starting with pnpm...
+  start "" http://127.0.0.1:5173
+  pnpm dev || pnpm start
+  goto :eof
+)
+if exist "manage.py" (
+  echo [Detected] Django project - starting server...
+  start "" http://127.0.0.1:8000
+  python manage.py runserver
+  goto :eof
+)
+if exist "requirements.txt" if exist "main.py" (
+  echo [Detected] FastAPI / Python project - starting uvicorn...
+  start "" http://127.0.0.1:8000
+  uvicorn main:app --reload || python main.py
+  goto :eof
+)
+if exist "app.py" (
+  echo [Detected] Python app ^(app.py^) - starting...
+  start "" http://127.0.0.1:5000
+  python app.py
+  goto :eof
+)
+if exist "index.php" (
+  echo [Detected] PHP project - starting PHP dev server...
+  start "" http://127.0.0.1:8080
+  php -S 127.0.0.1:8080
+  goto :eof
+)
+if exist "docker-compose.yml" (
+  echo [Detected] Docker Compose - starting...
+  docker compose up
+  goto :eof
+)
+if exist "compose.yaml" (
+  echo [Detected] Docker Compose ^(compose.yaml^) - starting...
+  docker compose up
+  goto :eof
+)
+
+echo [Detected] Static HTML site - starting live HTTP server on :8080...
+start "" "${openTarget}"
+python -m http.server 8080 || npx --yes serve -l 8080 .
+pause
+`;
+      const slug = toFolderName(rawUrl || "project");
+      const blob = new Blob([bat], { type: "text/plain;charset=utf-8" });
+      await downloadBlobOrDataUrl(blob, `start_live_server_${slug}.bat`);
+      setStatus(`Downloaded start_live_server_${slug}.bat — double-click to boot!`, "ok");
+    } catch (e) {
+      setStatus(`Live server error: ${e.message || e}`, "err");
+    }
+  });
+
   /* ── Shared Page Code Collector (for .env Audit & SQL/GET/POST Schema Extractor) ── */
   async function collectPageCodeSources(tabId) {
     const [{ result } = {}] = await chrome.scripting.executeScript({

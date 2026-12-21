@@ -504,14 +504,14 @@
         <h1 class="section-title">Branding &amp; App Icon</h1>
         <p class="section-desc">Your website's favicon is automatically used as the Android launcher icon (mdpi to xxxhdpi + 512px store icon). Upload a custom PNG/JPG anytime.</p>
 
-        <div class="field-group">
+        <div class="field-group" id="iconDropZone" style="transition:border-color 0.15s,background 0.15s;">
           <h3>Launcher Icon</h3>
           <div style="display:flex;align-items:center;gap:14px;">
             <img id="brandingIconPreview" style="width:64px;height:64px;border-radius:14px;border:1px solid #D4D1C7;object-fit:contain;background:#FFF;padding:6px;" alt="Icon Preview">
             <div style="display:flex;flex-direction:column;gap:6px;">
-              <button type="button" id="btnUploadIcon" class="btn-secondary">Upload Custom Icon (PNG/JPG)</button>
+              <button type="button" id="btnUploadIcon" class="btn-secondary">Upload or Drop Custom Icon (PNG/JPG)</button>
               <input type="file" id="iconFileInput" accept="image/*" style="display:none;">
-              <span style="font-size:11px;color:#71717A;">Auto-generated into mipmap-mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi</span>
+              <span style="font-size:11px;color:#71717A;">Click or drag &amp; drop any image here · Auto-generated into mipmap-mdpi/hdpi/xhdpi/xxhdpi/xxxhdpi</span>
             </div>
           </div>
         </div>

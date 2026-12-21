@@ -160,12 +160,10 @@
   }
 
   function runDetection() {
-    if (!SP.state || !SP.state.isEnabled) return;
     if (!location.href.startsWith("http") && !location.href.startsWith("file:")) return;
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
       chrome.runtime.sendMessage({ action: "getTabHeaders" }, (resp) => {
         if (chrome.runtime.lastError) return;
-        if (!SP.state || !SP.state.isEnabled) return;
         const info = detectRuntime(resp?.headers || {});
         if (info) showRuntimeToast(info);
       });
@@ -176,9 +174,11 @@
   }
 
   SP.runtimeBridge = { detectRuntime, showRuntimeToast, runDetection };
-  // Stay 100% dormant until the user explicitly launches StylePeek Studio
+  // Auto-detect dynamic runtimes (Vite/Next/Astro/Flask/FastAPI/PHP); pure static sites stay 100% silent
+  if (document.readyState === "complete") {
+    setTimeout(runDetection, 900);
+  } else {
+    window.addEventListener("load", () => setTimeout(runDetection, 900), { once: true });
+  }
   window.addEventListener("stylepeek:launched", () => setTimeout(runDetection, 250));
-  window.addEventListener("stylepeek:closed", () => {
-    document.getElementById("sp-runtime-toast")?.remove();
-  });
 })();
