@@ -564,15 +564,13 @@ public class MainActivity extends AppCompatActivity {
     const versionName = escapeXml(sec.versionName || "1.0.0");
 
     return `<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="${escapeXml(pkgId)}">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
 ${Array.from(perms).map(p => `    <uses-permission android:name="${p}" />`).join("\n")}
 
     <application
         android:allowBackup="${hardened ? "false" : "true"}"
         android:fullBackupContent="false"
-        android:extractNativeLibs="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:label="${escapeXml(cfg.appName || "StylePeekApp")}"
@@ -740,6 +738,7 @@ public final class ObfuscatedConfig {
   function buildGradleFiles(pkgId, cfg) {
     const hasFirebase = Boolean(cfg.plugins?.fcm || cfg.plugins?.firebaseAnalytics);
     const deps = [
+      `    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.22')`,
       `    implementation 'androidx.appcompat:appcompat:1.6.1'`,
       `    implementation 'androidx.core:core:1.12.0'`,
       `    implementation 'androidx.webkit:webkit:1.11.0'`
