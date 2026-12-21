@@ -550,8 +550,8 @@
           <div class="field">
             <label for="cfgMode">App Packaging Mode</label>
             <select id="cfgMode">
-              <option value="live">Live URL Wrapper (Fastest, always up-to-date, Median.co style)</option>
-              <option value="offline">Offline Bundled Snapshot (PNPMAndroid Standalone — bundles site inside APK assets)</option>
+              <option value="offline" selected>Offline Bundled App (Default — HTML/CSS/JS inside APK, HTTPS-only backend APIs)</option>
+              <option value="live">Live HTTPS URL Wrapper (Median.co style, requires internet)</option>
             </select>
           </div>
         </div>
