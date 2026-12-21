@@ -1446,6 +1446,66 @@ document.addEventListener("DOMContentLoaded", async () => {
   btnExportPptx?.addEventListener("click", () => triggerPptxExport(false));
   btnSendLivePptx?.addEventListener("click", () => triggerPptxExport(true));
 
+  // Mode 3C: Spawn floating red Record HTML button on the active site (records interactions & assets, saves .HTML on press)
+  const btnRecordSite = document.getElementById("btnRecordSite");
+  btnRecordSite?.addEventListener("click", async () => {
+    btnRecordSite.disabled = true;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab || !tab.id) throw new Error("No active tab");
+      if (tab.url?.startsWith("chrome://") || tab.url?.startsWith("edge://") || tab.url?.startsWith("about:")) {
+        throw new Error("Cannot record browser system pages");
+      }
+
+      let res = await chrome.tabs.sendMessage(tab.id, { action: "spawnHtmlRecorder" }).catch(() => null);
+      if (!res?.ok) {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["js/sp_recorder.js"] }).catch(() => {});
+        res = await chrome.tabs.sendMessage(tab.id, { action: "spawnHtmlRecorder" }).catch(() => null);
+      }
+
+      if (res?.ok) {
+        setStatus("HTML Recorder active — press the red button on the page to save .HTML", "ok");
+        setTimeout(() => window.close(), 180);
+      } else {
+        throw new Error(res?.error || "Could not start HTML recorder on this tab");
+      }
+    } catch (err) {
+      setStatus(`Record error: ${err.message || err}`, "err");
+      btnRecordSite.disabled = false;
+    }
+  });
+
+  // Mode 3D: Zero-AI 10-Section DESIGN.md Generator (downloads .md + copies to clipboard)
+  async function triggerDesignMdExport(btnEl) {
+    if (btnEl) btnEl.disabled = true;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab || !tab.id) throw new Error("No active tab");
+      if (tab.url?.startsWith("chrome://") || tab.url?.startsWith("edge://") || tab.url?.startsWith("about:")) {
+        throw new Error("Cannot inspect browser system pages");
+      }
+      setStatus("Extracting DESIGN.md tokens...");
+      let res = await chrome.tabs.sendMessage(tab.id, { action: "generateDesignMd" }).catch(() => null);
+      if (!res?.ok) {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["js/sp_design_md.js"] }).catch(() => {});
+        res = await chrome.tabs.sendMessage(tab.id, { action: "generateDesignMd" }).catch(() => null);
+      }
+      if (res?.ok) {
+        setStatus(`Saved ${res.filename} (${res.customPropCount || 0} CSS vars)`, "ok");
+      } else {
+        throw new Error(res?.error || "Could not generate DESIGN.md on this page");
+      }
+    } catch (err) {
+      setStatus(`DESIGN.md error: ${err.message || err}`, "err");
+    } finally {
+      if (btnEl) btnEl.disabled = false;
+    }
+  }
+  const btnGenerateDesignMd = document.getElementById("btnGenerateDesignMd");
+  const btnExportDesignMd = document.getElementById("btnExportDesignMd");
+  btnGenerateDesignMd?.addEventListener("click", () => triggerDesignMdExport(btnGenerateDesignMd));
+  btnExportDesignMd?.addEventListener("click", () => triggerDesignMdExport(btnExportDesignMd));
+
   // Mode 3B: Round-Trip PPTX -> Enhanced Original Website .HTML
   btnImportPptxToHtml?.addEventListener("click", () => {
     if (pptxFileInput) {

@@ -76,11 +76,34 @@
   } catch {}
 
   // 4. Intercept fetch & XHR to record dynamic 3D assets, shaders, WASM decoders, textures & JSON
-  const INTERESTING_ASSET_RE = /\.(glb|gltf|bin|hdr|exr|ktx2|dds|wasm|splinecode|draco|obj|mtl|fbx|usdz|json|glsl|vert|frag|png|jpe?g|webp|avif|gif|svg|woff2?|ttf|otf)(\?|#|$)/i;
-  const MAX_SINGLE_ASSET_BYTES = 18 * 1024 * 1024;
-  const MAX_TOTAL_MAIN_BYTES = 48 * 1024 * 1024;
+  const MODEL_3D_EXT_RE = /\.(glb|gltf|obj|mtl|fbx|stl|usdz|usd|usda|usdc|dae|3ds|ply|3mf|amf|step|stp|iges|igs|babylon|splinecode|splat|ksplat|spz|vrm|bvh|abc|x3d|wrl|off)(\?|#|$)/i;
+  const INTERESTING_ASSET_RE = /\.(glb|gltf|bin|hdr|exr|ktx2|dds|wasm|splinecode|draco|obj|mtl|fbx|stl|usdz|usd|usda|usdc|dae|3ds|ply|3mf|amf|step|stp|iges|igs|babylon|splat|ksplat|spz|vrm|bvh|abc|x3d|wrl|off|json|glsl|vert|frag|png|jpe?g|webp|avif|gif|svg|woff2?|ttf|otf)(\?|#|$)/i;
+  const MAX_SINGLE_ASSET_BYTES = 28 * 1024 * 1024;
+  const MAX_TOTAL_MAIN_BYTES = 56 * 1024 * 1024;
   let totalCapturedBytes = 0;
   const capturedUrls = new Set();
+
+  // Sniff binary magic headers so even extensionless CDN URLs serving 3D models are detected!
+  const sniff3DFormatFromBytes = (buf) => {
+    try {
+      if (!buf || buf.byteLength < 12) return null;
+      const b = new Uint8Array(buf, 0, Math.min(32, buf.byteLength));
+      // GLB binary glTF: "glTF" (0x67 0x6C 0x54 0x46)
+      if (b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54 && b[3] === 0x46) return "glb";
+      // FBX Binary: "Kaydara FBX Binary"
+      const headAscii = String.fromCharCode.apply(null, b);
+      if (headAscii.startsWith("Kaydara FBX")) return "fbx";
+      // PLY: "ply\n" or "ply\r\n"
+      if (headAscii.startsWith("ply\n") || headAscii.startsWith("ply\r")) return "ply";
+      // ASCII STL: "solid "
+      if (headAscii.startsWith("solid ") && buf.byteLength > 84) return "stl";
+      // Collada / X3D XML
+      if (headAscii.includes("<COLLADA")) return "dae";
+      // Draco compressed geometry: "DRACO"
+      if (headAscii.startsWith("DRACO")) return "drc";
+    } catch {}
+    return null;
+  };
 
   const arrayBufferToBase64 = (buffer) => {
     const bytes = new Uint8Array(buffer);
@@ -95,11 +118,23 @@
   const emitCapturedNetworkAsset = (url, contentType, status, buf) => {
     try {
       if (!url || !buf || buf.byteLength === 0 || buf.byteLength > MAX_SINGLE_ASSET_BYTES) return;
-      if (totalCapturedBytes + buf.byteLength > MAX_TOTAL_MAIN_BYTES) return;
       const absUrl = new URL(url, window.location.href).href;
-      if (capturedUrls.has(absUrl)) return;
       const ct = String(contentType || "application/octet-stream").split(";")[0].trim();
+      const sniffed3D = sniff3DFormatFromBytes(buf);
+      const extMatch = absUrl.match(MODEL_3D_EXT_RE);
+      const is3DModel = Boolean(extMatch || sniffed3D || /model\/(gltf|obj|stl|vnd\.usdz|3mf)/i.test(ct));
+
+      if (is3DModel) {
+        const format = (extMatch ? extMatch[1] : (sniffed3D || "glb")).toLowerCase();
+        window.dispatchEvent(new CustomEvent("__stylepeek_3d_model_detected", {
+          detail: { url: absUrl, format, contentType: ct, size: buf.byteLength }
+        }));
+      }
+
+      if (totalCapturedBytes + buf.byteLength > MAX_TOTAL_MAIN_BYTES) return;
+      if (capturedUrls.has(absUrl)) return;
       const isInteresting =
+        is3DModel ||
         INTERESTING_ASSET_RE.test(absUrl) ||
         /octet-stream|gltf|wasm|image\/|font\/|json/i.test(ct);
       if (!isInteresting) return;

@@ -1,0 +1,289 @@
+/**
+ * StylePeek Studio — Global Public 3D Model Detector & Downloader Toast
+ * js/sp_3d_detector.js
+ *
+ * Runs globally on every page (ISOLATED world at document_start):
+ * - Detects ALL common 3D formats (.glb, .gltf, .obj, .mtl, .fbx, .stl, .usdz, .usd, .dae,
+ *   .3ds, .ply, .3mf, .amf, .step, .stp, .iges, .babylon, .splinecode, .splat, .ksplat, .spz, .vrm, .bvh, .x3d)
+ *   via MAIN-world fetch/XHR/magic-byte hooks, PerformanceObserver, and <model-viewer>/<spline-viewer> tags.
+ * - When a public 3D model is rendered on screen, shows a compact bottom-right toast
+ *   with 1-click Download (using cached bytes or CORS-free background fetch).
+ */
+(function () {
+  if (window.__sp3DDetectorInit) return;
+  window.__sp3DDetectorInit = true;
+
+  window.StylePeek = window.StylePeek || {};
+  const SP = window.StylePeek;
+
+  const MODEL_3D_RE = /\.(glb|gltf|obj|mtl|fbx|stl|usdz|usd|usda|usdc|dae|3ds|ply|3mf|amf|step|stp|iges|igs|babylon|splinecode|splat|ksplat|spz|vrm|bvh|abc|x3d|wrl|off|drc)(\?|#|$)/i;
+
+  const detectedModels = new Map(); // absUrl -> { url, filename, format, size }
+  let toastEl = null;
+  let dismissedByUser = false;
+  let renderCheckTimer = null;
+
+  function formatBytes(bytes) {
+    if (!bytes || bytes <= 0) return "";
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function deriveFilename(url, format) {
+    try {
+      const u = new URL(url, window.location.href);
+      const rawSeg = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() || "");
+      const clean = rawSeg.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 64);
+      if (clean && clean.includes(".")) return clean;
+      if (clean) return `${clean}.${format || "glb"}`;
+    } catch {}
+    return `model_${Date.now()}.${format || "glb"}`;
+  }
+
+  function hasRendered3DSurface() {
+    try {
+      if (document.querySelector("model-viewer, spline-viewer, a-scene")) return true;
+      const canvases = document.querySelectorAll("canvas");
+      for (const cv of canvases) {
+        const r = cv.getBoundingClientRect();
+        if (r.width >= 60 && r.height >= 60) {
+          const is3D = cv.hasAttribute("data-stylepeek-3d-context") || cv.hasAttribute("data-engine") || (r.width >= 160 && r.height >= 120);
+          if (is3D) return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  function register3DModel(url, formatHint = "", sizeHint = 0) {
+    if (!url || typeof url !== "string") return;
+    if (url.startsWith("data:") || url.startsWith("blob:")) return;
+    let absUrl = url;
+    try { absUrl = new URL(url, window.location.href).href; } catch {}
+    if (!absUrl.startsWith("http://") && !absUrl.startsWith("https://")) return;
+
+    const extMatch = absUrl.match(MODEL_3D_RE);
+    const format = (formatHint || (extMatch ? extMatch[1] : "")).toLowerCase();
+    if (!format) return;
+
+    const existing = detectedModels.get(absUrl);
+    if (existing) {
+      if (sizeHint > 0 && !existing.size) existing.size = sizeHint;
+      return;
+    }
+
+    const filename = deriveFilename(absUrl, format);
+    detectedModels.set(absUrl, {
+      url: absUrl,
+      filename,
+      format: format.toUpperCase(),
+      size: sizeHint || 0
+    });
+
+    SP.detected3DModels = Array.from(detectedModels.values());
+    scheduleToastCheck();
+  }
+
+  function scheduleToastCheck() {
+    if (dismissedByUser || detectedModels.size === 0) return;
+    if (renderCheckTimer) clearTimeout(renderCheckTimer);
+    renderCheckTimer = setTimeout(() => {
+      renderCheckTimer = null;
+      if (dismissedByUser || detectedModels.size === 0) return;
+      if (!document.body) return;
+      // Show toast when a 3D surface is rendered on screen (or explicit <model-viewer>/<spline-viewer> exists)
+      if (hasRendered3DSurface() || document.querySelector("model-viewer, spline-viewer")) {
+        render3DToast();
+      }
+    }, 450);
+  }
+
+  async function download3DModel(model) {
+    if (!model || !model.url) return;
+    const btn = toastEl && toastEl.querySelector("#sp-3d-dl-btn");
+    const origText = btn ? btn.textContent : "Download";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Saving...";
+    }
+
+    try {
+      // 1. Prefer already-captured binary from SP.liveNetworkAssets (zero extra network hit!)
+      const cached = SP.liveNetworkAssets && SP.liveNetworkAssets.get(model.url);
+      if (cached && cached.dataUrl) {
+        const a = document.createElement("a");
+        a.href = cached.dataUrl;
+        a.download = model.filename;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        if (window.showToast) window.showToast(`Downloaded 3D model: ${model.filename}`);
+        return;
+      }
+
+      // 2. Use MV3 background.js chrome.downloads (bypasses page CORS cleanly)
+      if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+        const ok = await new Promise((resolve) => {
+          try {
+            chrome.runtime.sendMessage(
+              { action: "downloadFile", url: model.url, filename: model.filename },
+              (resp) => {
+                if (chrome.runtime.lastError || !resp || (!resp.ok && !resp.success)) resolve(false);
+                else resolve(true);
+              }
+            );
+            setTimeout(() => resolve(false), 6000);
+          } catch {
+            resolve(false);
+          }
+        });
+        if (ok) {
+          if (window.showToast) window.showToast(`Downloading 3D model: ${model.filename}`);
+          return;
+        }
+      }
+
+      // 3. Direct fetch -> Blob fallback
+      const r = await fetch(model.url);
+      if (r.ok) {
+        const blob = await r.blob();
+        const bu = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = bu;
+        a.download = model.filename;
+        a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(bu), 12000);
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = origText;
+      }
+    }
+  }
+
+  function render3DToast() {
+    if (!document.body || detectedModels.size === 0 || dismissedByUser) return;
+    const list = Array.from(detectedModels.values());
+
+    if (!toastEl || !document.contains(toastEl)) {
+      toastEl = document.createElement("div");
+      toastEl.id = "sp-3d-toast";
+      toastEl.style.cssText = [
+        "position:fixed !important",
+        "right:18px !important",
+        "bottom:18px !important",
+        "z-index:2147483646 !important",
+        "background:#1C1C1E !important",
+        "color:#F4F3EE !important",
+        "border:1px solid #3A3A3F !important",
+        "border-radius:12px !important",
+        "padding:10px 12px !important",
+        "box-shadow:0 12px 32px rgba(0,0,0,0.45) !important",
+        "font:600 12px/1.35 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif !important",
+        "display:flex !important",
+        "align-items:center !important",
+        "gap:10px !important",
+        "max-width:390px !important",
+        "pointer-events:auto !important",
+        "user-select:none !important"
+      ].join(";");
+      document.body.appendChild(toastEl);
+    }
+
+    const activeIdx = Math.min(Number(toastEl.dataset.selectedIdx || 0), list.length - 1);
+    const active = list[activeIdx];
+    const sizeStr = formatBytes(active.size);
+
+    const selectorHtml = list.length > 1
+      ? `<select id="sp-3d-select" style="background:#2A2A2E !important;color:#F4F3EE !important;border:1px solid #4A4A52 !important;border-radius:6px !important;padding:3px 6px !important;font:600 11px/1.2 monospace !important;max-width:170px !important;cursor:pointer !important;">${list.map((m, i) => `<option value="${i}" ${i === activeIdx ? "selected" : ""}>${m.filename}${m.size ? ` (${formatBytes(m.size)})` : ""}</option>`).join("")}</select>`
+      : `<div style="min-width:0 !important;overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;max-width:180px !important;" title="${active.url}">${active.filename}${sizeStr ? ` <span style="color:#A8A29E !important;font-weight:500 !important;">(${sizeStr})</span>` : ""}</div>`;
+
+    toastEl.innerHTML = `
+      <span style="background:#7CE0D3 !important;color:#103833 !important;font:800 10px/1 monospace !important;padding:4px 6px !important;border-radius:5px !important;flex-shrink:0 !important;">${active.format}</span>
+      <div style="display:flex !important;flex-direction:column !important;gap:2px !important;min-width:0 !important;">
+        <span style="font-size:10px !important;color:#A8A29E !important;text-transform:uppercase !important;letter-spacing:0.05em !important;">3D Model Rendered${list.length > 1 ? ` (${list.length})` : ""}</span>
+        ${selectorHtml}
+      </div>
+      <button type="button" id="sp-3d-dl-btn" style="background:#C84B44 !important;color:#FFFFFF !important;border:none !important;border-radius:7px !important;padding:6px 11px !important;font:700 11px/1 sans-serif !important;cursor:pointer !important;flex-shrink:0 !important;">Download</button>
+      <button type="button" id="sp-3d-close-btn" title="Dismiss" style="background:transparent !important;color:#A8A29E !important;border:none !important;font:700 14px/1 sans-serif !important;cursor:pointer !important;padding:2px 4px !important;flex-shrink:0 !important;">×</button>
+    `;
+
+    toastEl.querySelector("#sp-3d-select")?.addEventListener("change", (ev) => {
+      toastEl.dataset.selectedIdx = String(ev.target.value || 0);
+      render3DToast();
+    });
+    toastEl.querySelector("#sp-3d-dl-btn")?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const idx = Math.min(Number(toastEl.dataset.selectedIdx || 0), list.length - 1);
+      download3DModel(list[idx]);
+    });
+    toastEl.querySelector("#sp-3d-close-btn")?.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      dismissedByUser = true;
+      if (toastEl) toastEl.remove();
+      toastEl = null;
+    });
+  }
+
+  function scanExistingResourcesAndTags() {
+    try {
+      const perf = performance.getEntriesByType ? performance.getEntriesByType("resource") : [];
+      for (const pe of perf) {
+        if (pe && pe.name && MODEL_3D_RE.test(pe.name)) {
+          register3DModel(pe.name, "", pe.transferSize || pe.encodedBodySize || 0);
+        }
+      }
+    } catch {}
+    try {
+      document.querySelectorAll("model-viewer[src], spline-viewer[url], a-asset-item[src]").forEach((el) => {
+        const ref = el.getAttribute("src") || el.getAttribute("url") || "";
+        if (ref) {
+          const hint = el.tagName.toLowerCase() === "spline-viewer" ? "splinecode" : "glb";
+          register3DModel(ref, hint, 0);
+        }
+      });
+    } catch {}
+  }
+
+  // 1. Listen to MAIN-world 3D model detections (including magic-byte sniffed extensionless URLs)
+  window.addEventListener("__stylepeek_3d_model_detected", (e) => {
+    const d = e && e.detail;
+    if (d && d.url) register3DModel(d.url, d.format || "", d.size || 0);
+  });
+
+  // 2. Watch all PerformanceObserver resource entries globally
+  if (typeof PerformanceObserver === "function") {
+    try {
+      const po = new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) {
+          if (entry && entry.name && MODEL_3D_RE.test(entry.name)) {
+            register3DModel(entry.name, "", entry.transferSize || entry.encodedBodySize || 0);
+          }
+        }
+      });
+      po.observe({ entryTypes: ["resource"] });
+    } catch {}
+  }
+
+  // 3. Scan DOM & existing resources once page loads
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => setTimeout(scanExistingResourcesAndTags, 600), { once: true });
+  } else {
+    setTimeout(scanExistingResourcesAndTags, 600);
+  }
+  window.addEventListener("load", () => setTimeout(scanExistingResourcesAndTags, 1200), { once: true });
+
+  SP.detector3D = {
+    getDetectedModels: () => Array.from(detectedModels.values()),
+    download3DModel,
+    scanExistingResourcesAndTags
+  };
+})();

@@ -42,7 +42,7 @@
     },
     {
       "matches": ["<all_urls>"],
-      "js": ["js/sp_occlusion_guard.js"],
+      "js": ["js/sp_occlusion_guard.js", "js/sp_3d_detector.js"],
       "run_at": "document_start",
       "world": "ISOLATED"
     },
@@ -61,6 +61,8 @@
         "js/sp_transform.js",
         "js/sp_inspect.js",
         "js/sp_scroll_pinpoint.js",
+        "js/sp_recorder.js",
+        "js/sp_design_md.js",
         "js/sp_tech_capture.js",
         "js/sp_crawler.js",
         "dist/jszip.min.js",

@@ -372,7 +372,7 @@
 
       // 4. Purge ONLY StylePeek UI overlays, suppressed popup overlays, and ad/tracker frames — KEEP all frontend scripts & 3D/animations!
       docClone.querySelectorAll(
-        "[data-stylepeek-suppressed-overlay='true'], #sp-root, #sp-panel, #sp-toast, #sp-scroll-pinpoint, #sp-select-box, #sp-hover-box, #sp-hover-label, #sp-dock, #sp-sidebar-dock, #sp-drawer, #sp-context-menu, #sp-code-modal, #sp-palette-modal, #sp-h2d-interactive-modal, #sp-snap-guide-h, #sp-snap-guide-v, #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, figma-html-to-design-toolbar, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], amp-ad"
+        "[data-stylepeek-suppressed-overlay='true'], #sp-root, #sp-panel, #sp-toast, #sp-scroll-pinpoint, #sp-record-btn, #sp-recorder-styles, #sp-3d-toast, #sp-select-box, #sp-hover-box, #sp-hover-label, #sp-dock, #sp-sidebar-dock, #sp-drawer, #sp-context-menu, #sp-code-modal, #sp-palette-modal, #sp-h2d-interactive-modal, #sp-snap-guide-h, #sp-snap-guide-v, #__figma_h2d_chrome_extension_toolbar__, #__figma_html_to_design_toolbar_host__, figma-html-to-design-toolbar, ins.adsbygoogle, [id^='google_ads'], iframe#google_esf, [data-ad-client], [data-ad-slot], amp-ad"
       ).forEach(e => e.remove());
 
       docClone.querySelectorAll("iframe").forEach(f => {

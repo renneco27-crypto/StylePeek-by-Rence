@@ -525,8 +525,8 @@
     </div>
 
     <div class="secondary-actions">
-      <button id="btnOpenFullPaletteStudio" class="action-link">
-        <span>Launch Full Palette Studio</span>
+      <button id="btnGenerateDesignMd" class="action-link">
+        <span>Generate DESIGN.md</span>
         <span class="arrow">&rarr;</span>
       </button>
       <button id="btnCopyPaletteCss" class="action-link">
@@ -537,43 +537,66 @@
         <span>Copy as Tailwind Config</span>
         <span class="arrow">&rarr;</span>
       </button>
+      <button id="btnOpenFullPaletteStudio" class="action-link">
+        <span>Open Full Palette Studio</span>
+        <span class="arrow">&rarr;</span>
+      </button>
     </div>
   </div>
 
-  <!-- TAB 4: EXPORT (Full Site & Apps) -->
+  <!-- TAB 4: EXPORT (1 Button = 1 Task, Hick's Law & Progressive Disclosure) -->
   <div id="view-export" class="view-panel">
-    <!-- One Obvious Primary CTA -->
+    <!-- Single Priority CTA (Von Restorff + Fitts's Law) -->
     <button id="btnExportHtml" class="btn-primary">
       <svg class="ico" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
       Download Site as .HTML
     </button>
 
+    <!-- Core Single-Task Actions (Chunked to 3 items — Miller's & Hick's Law) -->
     <div class="secondary-actions">
       <button id="btnExportPptx" class="action-link">
         <span>Download Site as .PPTX</span>
         <span class="arrow">&rarr;</span>
       </button>
-      <button id="btnImportPptxToHtml" class="action-link">
-        <span>PPTX to Enhanced .HTML</span>
+      <button id="btnRecordSite" class="action-link" title="Spawn floating red button on the site to record HTML as you interact, then press it to save .HTML">
+        <span style="display:inline-flex;align-items:center;gap:7px;">
+          <span style="width:8px;height:8px;border-radius:50%;background:#DC2626;display:inline-block;"></span>
+          <span>Record Site as .HTML</span>
+        </span>
         <span class="arrow">&rarr;</span>
       </button>
-      <button id="btnSendLivePptx" class="action-link">
-        <span>Open Live in PowerPoint Studio</span>
-        <span class="arrow">&rarr;</span>
-      </button>
-      <button id="btnExportZip" class="action-link">
-        <span>Download Full Site .ZIP</span>
-        <span class="arrow">&rarr;</span>
-      </button>
-      <button id="btnDetectTech" class="action-link">
-        <span>Detect Tech Stack</span>
-        <span class="arrow">&rarr;</span>
-      </button>
-      <button id="btnBuildAndroid" class="action-link">
-        <span>Create Offline Android App</span>
+      <button id="btnExportDesignMd" class="action-link" title="Extract colors, fonts, spacing, shadows & CSS variables into a 10-section DESIGN.md">
+        <span>Generate DESIGN.md</span>
         <span class="arrow">&rarr;</span>
       </button>
     </div>
+
+    <!-- Progressive Disclosure: Advanced Export Tools (Occam's Razor & Cognitive Load) -->
+    <details>
+      <summary><span>More Export Tools</span></summary>
+      <div class="secondary-actions" style="margin-top:8px;">
+        <button id="btnImportPptxToHtml" class="action-link">
+          <span>PPTX to Enhanced .HTML</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+        <button id="btnSendLivePptx" class="action-link">
+          <span>Open Live in PowerPoint Studio</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+        <button id="btnExportZip" class="action-link">
+          <span>Download Full Site .ZIP</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+        <button id="btnDetectTech" class="action-link">
+          <span>Detect Tech Stack</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+        <button id="btnBuildAndroid" class="action-link">
+          <span>Create Offline Android App</span>
+          <span class="arrow">&rarr;</span>
+        </button>
+      </div>
+    </details>
 
     <!-- Progressive Disclosure for Advanced Export Options (Law 6 & Part 2 Rule 3) -->
     <details>
