@@ -15,6 +15,7 @@
     multiSelectedEls: new Set(),
     hoveredEl: null,
     undoStack: [],
+    redoStack: [],
     isTargetLocked: false,
     unlockPending: false,
 

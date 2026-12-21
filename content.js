@@ -677,6 +677,18 @@
       return;
     }
 
+    const isRedoKey = (e.ctrlKey || e.metaKey) && !e.altKey && (
+      (!e.shiftKey && (e.code === "KeyY" || (e.key && e.key.toLowerCase() === "y"))) ||
+      (e.shiftKey && (e.code === "KeyZ" || (e.key && e.key.toLowerCase() === "z")))
+    );
+    if (isRedoKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (typeof window.performRedo === "function") window.performRedo();
+      return;
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
       e.preventDefault();
       if (typeof window.selectAllElements === "function") window.selectAllElements();

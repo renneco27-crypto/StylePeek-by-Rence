@@ -819,6 +819,24 @@
       return;
     }
     const action = state.undoStack.pop();
+    state.redoStack = state.redoStack || [];
+
+    // Capture current post-edit state so Ctrl+Y can redo cleanly
+    if (action.type === "style" && action.node) {
+      action.redoStyle = action.node.getAttribute("style") || "";
+    } else if (action.type === "text" && action.node) {
+      action.redoHtml = action.node.innerHTML;
+      action.redoText = action.node.innerText;
+    } else if (action.type === "move" && action.node) {
+      action.redoTranslate = window.getElementTranslate ? { ...window.getElementTranslate(action.node) } : { x: 0, y: 0 };
+    } else if (action.type === "resize" && action.node) {
+      action.redoW = action.node.style.width;
+      action.redoH = action.node.style.height;
+      action.redoTranslate = window.getElementTranslate ? { ...window.getElementTranslate(action.node) } : { x: 0, y: 0 };
+    } else if (action.type === "attr" && action.node) {
+      action.redoVal = action.node.getAttribute(action.attr);
+    }
+    state.redoStack.push(action);
 
     if (action.type === "insert") {
       if (action.node && action.node.parentNode) {
@@ -935,6 +953,82 @@
       }
       if (state.selectedEl && typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
       if (window.showToast) window.showToast("Restored layer order");
+    }
+  }
+
+  /* ── Redo Stack Engine (Ctrl+Y / Ctrl+Shift+Z) ── */
+  function performRedo() {
+    if (window.spPlayKeyClick) window.spPlayKeyClick(185);
+    state.redoStack = state.redoStack || [];
+    if (!state.redoStack.length) {
+      if (window.showToast) window.showToast("Nothing to redo");
+      return;
+    }
+    const action = state.redoStack.pop();
+    state.undoStack.push(action);
+
+    if (action.type === "delete" && action.node) {
+      action.node.remove();
+      if (state.selectedEl === action.node) {
+        state.selectedEl = null;
+        const sb = document.getElementById("sp-select-box");
+        if (sb) sb.style.setProperty("display", "none", "important");
+      }
+      if (window.showToast) window.showToast("Redid delete/cut");
+    } else if (action.type === "insert" && action.node) {
+      const parent = (action.parent && action.parent.isConnected) ? action.parent : document.body;
+      if (parent) parent.appendChild(action.node);
+      if (state.isEnabled && typeof window.selectElement === "function") window.selectElement(action.node, false, false);
+      if (window.showToast) window.showToast("Redid insert");
+    } else if (action.type === "style" && action.node) {
+      if (action.redoStyle) action.node.setAttribute("style", action.redoStyle);
+      else action.node.removeAttribute("style");
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
+      if (window.showToast) window.showToast("Redid style change");
+    } else if (action.type === "text" && action.node) {
+      if (action.redoHtml !== undefined) action.node.innerHTML = action.redoHtml;
+      else if (action.redoText !== undefined) action.node.innerText = action.redoText;
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
+      if (window.showToast) window.showToast("Redid text edit");
+    } else if (action.type === "move" && action.node) {
+      const nextT = action.redoTranslate || { x: 0, y: 0 };
+      if (window.setElementTranslate) window.setElementTranslate(action.node, nextT.x, nextT.y);
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
+      if (window.showToast) window.showToast("Redid move");
+    } else if (action.type === "resize" && action.node) {
+      if (action.redoW !== undefined) action.node.style.width = action.redoW;
+      if (action.redoH !== undefined) action.node.style.height = action.redoH;
+      if (action.redoTranslate && window.setElementTranslate) {
+        window.setElementTranslate(action.node, action.redoTranslate.x, action.redoTranslate.y);
+      }
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
+      if (window.showToast) window.showToast("Redid resize");
+    } else if (action.type === "attr" && action.node) {
+      if (action.redoVal === null || action.redoVal === undefined) action.node.removeAttribute(action.attr);
+      else action.node.setAttribute(action.attr, action.redoVal);
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
+      if (window.showToast) window.showToast("Redid attribute change");
+    } else if ((action.type === "html" || action.type === "transform") && action.parent && action.newEl) {
+      if (action.oldEl && action.oldEl.parentElement === action.parent) {
+        action.parent.replaceChild(action.newEl, action.oldEl);
+      } else {
+        action.parent.appendChild(action.newEl);
+      }
+      if (typeof window.selectElement === "function") window.selectElement(action.newEl);
+      if (window.showToast) window.showToast("Redid code transform");
+    } else if (action.type === "smart-cut" && action.cloneEl && action.originalEl) {
+      if (action.maskEl) {
+        const defs = document.getElementById("sp-smartcut-svg-defs");
+        if (defs) defs.appendChild(action.maskEl);
+        const mid = action.maskEl.getAttribute("id");
+        if (mid) {
+          action.originalEl.style.setProperty("mask", `url(#${mid})`, "important");
+          action.originalEl.style.setProperty("-webkit-mask", `url(#${mid})`, "important");
+        }
+      }
+      document.body.appendChild(action.cloneEl);
+      if (typeof window.selectElement === "function") window.selectElement(action.cloneEl, false, false);
+      if (window.showToast) window.showToast("Redid Smart Cut");
     }
   }
 
@@ -1055,6 +1149,7 @@
     sendElementToBack,
     bringElementToFront,
     performUndo,
+    performRedo,
     hasPersistedDeletes,
     clearPersistedDeletesForPage,
     hydratePersistedDeletesOnLoad
@@ -1077,6 +1172,7 @@
   window.sendElementToBack = sendElementToBack;
   window.bringElementToFront = bringElementToFront;
   window.performUndo = performUndo;
+  window.performRedo = performRedo;
   window.hasPersistedDeletes = hasPersistedDeletes;
   window.clearPersistedDeletesForPage = clearPersistedDeletesForPage;
   window.hydratePersistedDeletesOnLoad = hydratePersistedDeletesOnLoad;
