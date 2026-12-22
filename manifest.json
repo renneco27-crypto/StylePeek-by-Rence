@@ -66,6 +66,8 @@
       "matches": ["<all_urls>", "file:///*"],
       "js": ["dist/meshopt_decoder.js", "js/sp_glb_normalizer.js", "js/sp_occlusion_guard.js", "js/sp_3d_detector.js", "js/sp_redirect_guard.js"],
       "css": ["css/sp_cosmetic_block.css", "css/sp_cosmetic_upstream.css"],
+      "all_frames": true,
+      "match_about_blank": true,
       "run_at": "document_start",
       "world": "ISOLATED"
     },

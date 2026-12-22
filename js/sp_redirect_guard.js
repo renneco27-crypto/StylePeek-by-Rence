@@ -128,4 +128,56 @@
 
   window.addEventListener("pointerdown", handleOverlayClick, true);
   window.addEventListener("click", handleOverlayClick, true);
+
+  // 3. Universal behavioral observer for dynamically injected ad interstitials & fake in-page push popups
+  //    (runs automatically at document_start — zero popup/navbar interaction needed, zero prototype patching)
+  function isDynamicAdOverlay(el) {
+    if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement) return false;
+    if (el.id && el.id.startsWith("sp-")) return false;
+    try {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return false;
+      if (cs.position !== "fixed" && cs.position !== "absolute") return false;
+      const z = parseInt(cs.zIndex, 10);
+      if (Number.isNaN(z) || z < 900) return false;
+
+      // Sandboxed ad containers (__clb-*) or iframes pointing to ad domains
+      if (el.id && el.id.startsWith("__clb-")) return true;
+      const text = (el.innerText || "").trim();
+      if (text.length > 0 && text.length < 350) {
+        const hasAdBadge = /(^|\n)\s*(Ad|Sponsored|Advertisement)\s*(\n|$)/i.test(text);
+        const hasCloseAd = /\bClose\s+Ad\b/i.test(text);
+        const hasPushBait = /\b(Are you 18\+|Click to get for free|CLICK HERE To continue watching)\b/i.test(text);
+        if ((hasAdBadge && (hasCloseAd || hasPushBait)) || (hasCloseAd && hasPushBait)) {
+          return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  let sweepScheduled = false;
+  function sweepDynamicAdOverlays() {
+    sweepScheduled = false;
+    const root = document.body || document.documentElement;
+    if (!root) return;
+    try {
+      const candidates = root.querySelectorAll("div, section, aside, iframe");
+      for (let i = 0; i < candidates.length; i++) {
+        const el = candidates[i];
+        if (isDynamicAdOverlay(el)) {
+          el.style.setProperty("display", "none", "important");
+          el.style.setProperty("pointer-events", "none", "important");
+        }
+      }
+    } catch {}
+  }
+
+  const mo = new MutationObserver(() => {
+    if (!sweepScheduled) {
+      sweepScheduled = true;
+      requestAnimationFrame(sweepDynamicAdOverlays);
+    }
+  });
+  mo.observe(document.documentElement, { childList: true, subtree: true });
 })();

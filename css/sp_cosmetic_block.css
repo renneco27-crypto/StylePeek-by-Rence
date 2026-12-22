@@ -114,7 +114,8 @@ yt-mealbar-promo-renderer,
 .interads-cnt,
 .an-advert-banner,
 .an-sponsored,
-[class*="sg-popup-overlay"] {
+[class*="sg-popup-overlay"],
+[id^="__clb-"] {
   display: none !important;
   visibility: hidden !important;
   height: 0 !important;

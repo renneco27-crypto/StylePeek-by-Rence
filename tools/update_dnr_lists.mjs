@@ -158,7 +158,15 @@ async function buildRulesets() {
     { id: 7, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/ptracking", resourceTypes: ALL_SUB_TYPES } },
     { id: 8, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/get_midroll_info", resourceTypes: ALL_SUB_TYPES } },
     { id: 9, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtubei.googleapis.com/youtubei/v1/player/ad_break", resourceTypes: ALL_SUB_TYPES } },
-    { id: 10, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/wp-content/plugins/interstitial-ads/*", resourceTypes: ALL_SUB_TYPES } }
+    { id: 10, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/wp-content/plugins/interstitial-ads/*", resourceTypes: ALL_SUB_TYPES } },
+    // Universal anti-adblock / rotating-DGA ad-delivery path patterns (domain-agnostic)
+    { id: 11, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/adx/get/*", resourceTypes: ALL_SUB_TYPES } },
+    { id: 12, priority: 3, action: { type: "block" }, condition: { urlFilter: "||adsco.re^", resourceTypes: ALL_SUB_TYPES } },
+    { id: 13, priority: 3, action: { type: "block" }, condition: { urlFilter: "||antiadblocksystems.com^", resourceTypes: ALL_SUB_TYPES } },
+    { id: 14, priority: 3, action: { type: "block" }, condition: { urlFilter: "||bncloudfl.com^", resourceTypes: ALL_SUB_TYPES } },
+    { id: 15, priority: 3, action: { type: "block" }, condition: { urlFilter: "||pncloudfl.com^", resourceTypes: ALL_SUB_TYPES } },
+    { id: 16, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/chicken.gif*", resourceTypes: ["image", "xmlhttprequest", "other"] } },
+    { id: 17, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/whob.gif*", resourceTypes: ["image", "xmlhttprequest", "other"] } }
   ];
   let nextId = 20;
   for (const host of adDomains) {
