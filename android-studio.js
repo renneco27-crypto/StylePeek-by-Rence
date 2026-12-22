@@ -234,6 +234,7 @@
 
     const bezelW = w + 26;
     const bezelH = h + 26;
+    if (stage) stage.classList.toggle("sim-expanded-landscape", isSimExpanded && w > h);
     const maxW = Math.max(240, (stage.clientWidth || 460) - 24);
     const maxH = Math.max(240, (stage.clientHeight || 680) - 24);
     const scale = Math.min(1, maxW / bezelW, maxH / bezelH);
@@ -327,6 +328,58 @@
     }
   }
 
+  let isSimExpanded = false;
+  let simServerPollTimer = null;
+
+  function setSimExpanded(expanded) {
+    const stage = $("simStage");
+    if (!stage || isSimExpanded === expanded) return;
+    isSimExpanded = expanded;
+    stage.classList.toggle("sim-expanded", expanded);
+    requestAnimationFrame(() => updatePhoneSimulator());
+  }
+
+  $("simStage")?.addEventListener("mouseenter", () => {
+    if (!isSimExpanded) setSimExpanded(true);
+  });
+  document.addEventListener("pointerdown", (e) => {
+    if (!isSimExpanded) return;
+    const stage = $("simStage");
+    if (stage && !stage.contains(e.target)) {
+      setSimExpanded(false);
+    }
+  }, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && isSimExpanded) setSimExpanded(false);
+  });
+
+  function waitForLocalServerAndReload(liveUrl) {
+    if (simServerPollTimer) clearInterval(simServerPollTimer);
+    let attempts = 0;
+    const probe = async () => {
+      attempts++;
+      if (attempts > 30) {
+        clearInterval(simServerPollTimer);
+        simServerPollTimer = null;
+        return;
+      }
+      try {
+        await fetch(liveUrl, { mode: "no-cors", cache: "no-store" });
+        // Server is up! Auto-reload the phone preview iframe cleanly
+        clearInterval(simServerPollTimer);
+        simServerPollTimer = null;
+        const iframe = $("simIframe");
+        if (iframe) {
+          iframe.removeAttribute("srcdoc");
+          const sep = liveUrl.includes("?") ? "&" : "?";
+          iframe.src = `${liveUrl}${sep}_sp_r=${Date.now()}`;
+        }
+      } catch {}
+    };
+    simServerPollTimer = setInterval(probe, 600);
+    probe();
+  }
+
   async function loadSimUrl() {
     syncLocalUrlNotice();
     const url = ($("cfgTargetUrl").value || "").trim();
@@ -337,6 +390,7 @@
       activeLiveSimUrl = url;
       iframe.removeAttribute("srcdoc");
       iframe.src = url;
+      if (isLocalSiteUrl(url)) waitForLocalServerAndReload(url);
       return;
     }
 
@@ -347,6 +401,8 @@
         activeLiveSimUrl = liveUrl;
         iframe.removeAttribute("srcdoc");
         iframe.src = liveUrl;
+        // Auto-reload iframe the instant the Python/Node local server finishes binding its port!
+        waitForLocalServerAndReload(liveUrl);
         return;
       }
     }
@@ -517,6 +573,17 @@
       new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
     ]);
   }
+
+  /* ── Remember Auto-run on USB plug-in preference ── */
+  try {
+    const savedAutoBuild = localStorage.getItem("sp_android_auto_build");
+    if (savedAutoBuild !== null && $("cfgAutoBuild")) {
+      $("cfgAutoBuild").checked = savedAutoBuild === "true";
+    }
+    $("cfgAutoBuild")?.addEventListener("change", () => {
+      try { localStorage.setItem("sp_android_auto_build", String($("cfgAutoBuild").checked)); } catch {}
+    });
+  } catch {}
 
   let buildInFlight = false;
   let statusPollTimer = null;
