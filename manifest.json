@@ -117,6 +117,8 @@
         "dist/*",
         "js/*",
         "rules/noop_ads.js",
+        "rules/noop_img.png",
+        "rules/noop_frame.html",
         "tokens.css",
         "technologies.js"
       ],

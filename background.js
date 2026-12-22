@@ -843,8 +843,14 @@ function ensureImagePromptContextMenu() {
   } catch {}
 }
 
-chrome.runtime.onInstalled.addListener(ensureImagePromptContextMenu);
-chrome.runtime.onStartup?.addListener(ensureImagePromptContextMenu);
+chrome.runtime.onInstalled.addListener(() => {
+  ensureImagePromptContextMenu();
+  initGlobalStealth();
+});
+chrome.runtime.onStartup?.addListener(() => {
+  ensureImagePromptContextMenu();
+  initGlobalStealth();
+});
 
 chrome.contextMenus?.onClicked.addListener((info, tab) => {
   if (info.menuItemId === "sp-image-to-prompt" && tab?.id && info.srcUrl) {
@@ -1081,7 +1087,6 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
   tabDetected3DModels.delete(tabId);
   tabDetectedVideos.delete(tabId);
   lockedRedirectTabs.delete(tabId);
-  stealthAdTabs.delete(tabId);
   tabBlockedRedirectCount.delete(tabId);
   recentSpawnedTabs.delete(tabId);
 });
@@ -1093,7 +1098,7 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
    - Per-tab Strict "Lock Redirects" state machine + session DNR CSP option
    ────────────────────────────────────────────────────────── */
 const lockedRedirectTabs = new Set();        // tabIds with strict anti-redirect lock ON
-const stealthAdTabs = new Set();             // tabIds with Anti-Adblock Stealth (1s render & purge + noop stub) ON
+let adStealthGlobalEnabled = true;             // Global Anti-Adblock Stealth (1s render & purge + inert surrogates), ON by default
 const tabBlockedRedirectCount = new Map();   // tabId -> count of blocked redirects/pop-unders
 const recentSpawnedTabs = new Map();         // spawnedTabId -> { sourceTabId, ts } (3.5s window)
 
@@ -1190,64 +1195,87 @@ async function syncTabSessionDnrRule(tabId, locked) {
   } catch {}
 }
 
-async function syncTabStealthDnrRule(tabId, enabled) {
+const STEALTH_RULE_IDS = [95001, 95002, 95003, 95004];
+const STEALTH_DOMAINS = [
+  "googlesyndication.com",
+  "doubleclick.net",
+  "googletagmanager.com",
+  "google-analytics.com",
+  "googleadservices.com",
+  "adservice.google.com",
+  "amazon-adsystem.com",
+  "criteo.com",
+  "taboola.com",
+  "outbrain.com"
+];
+
+async function syncGlobalStealthDnrRules(enabled) {
   if (!chrome.declarativeNetRequest?.updateSessionRules) return;
-  const baseId = 95000 + (Number(tabId) % 4000);
-  const ruleIds = [baseId, baseId + 1, baseId + 2, baseId + 3];
   try {
     if (enabled) {
-      const stealthTypes = ["script", "xmlhttprequest", "image", "sub_frame", "other"];
       await chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: ruleIds,
+        removeRuleIds: STEALTH_RULE_IDS,
         addRules: [
           {
-            id: baseId,
+            id: 95001,
             priority: 10,
             action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
-            condition: { tabIds: [tabId], urlFilter: "||googlesyndication.com^", resourceTypes: stealthTypes }
+            condition: { requestDomains: STEALTH_DOMAINS, resourceTypes: ["script", "xmlhttprequest", "other"] }
           },
           {
-            id: baseId + 1,
+            id: 95002,
             priority: 10,
             action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
-            condition: { tabIds: [tabId], urlFilter: "*/ads.js*", resourceTypes: stealthTypes }
+            condition: { urlFilter: "*/ads.js*", resourceTypes: ["script", "xmlhttprequest", "other"] }
           },
           {
-            id: baseId + 2,
+            id: 95003,
             priority: 10,
-            action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
-            condition: { tabIds: [tabId], urlFilter: "||doubleclick.net^", resourceTypes: stealthTypes }
+            action: { type: "redirect", redirect: { extensionPath: "/rules/noop_img.png" } },
+            condition: { requestDomains: STEALTH_DOMAINS, resourceTypes: ["image"] }
           },
           {
-            id: baseId + 3,
+            id: 95004,
             priority: 10,
-            action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
-            condition: { tabIds: [tabId], urlFilter: "||googletagmanager.com^", resourceTypes: stealthTypes }
+            action: { type: "redirect", redirect: { extensionPath: "/rules/noop_frame.html" } },
+            condition: { requestDomains: STEALTH_DOMAINS, resourceTypes: ["sub_frame"] }
           }
         ]
       });
     } else {
-      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: ruleIds });
+      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: STEALTH_RULE_IDS });
     }
   } catch {}
 }
+
+async function initGlobalStealth() {
+  try {
+    const data = await chrome.storage.local.get("spAdStealthGlobal");
+    adStealthGlobalEnabled = data?.spAdStealthGlobal !== false;
+  } catch {
+    adStealthGlobalEnabled = true;
+  }
+  await syncGlobalStealthDnrRules(adStealthGlobalEnabled);
+}
+
+initGlobalStealth();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return false;
   if (msg.action === "toggleAdStealth") {
     const tabId = msg.tabId || sender?.tab?.id;
-    if (!tabId) { sendResponse({ ok: false }); return false; }
-    const nextStealth = typeof msg.stealth === "boolean" ? msg.stealth : !stealthAdTabs.has(tabId);
-    if (nextStealth) stealthAdTabs.add(tabId);
-    else stealthAdTabs.delete(tabId);
-    syncTabStealthDnrRule(tabId, nextStealth);
-    chrome.tabs.sendMessage(tabId, { action: "setAdStealthState", stealth: nextStealth }).catch(() => {});
+    const nextStealth = typeof msg.stealth === "boolean" ? msg.stealth : !adStealthGlobalEnabled;
+    adStealthGlobalEnabled = nextStealth;
+    chrome.storage.local.set({ spAdStealthGlobal: nextStealth }).catch(() => {});
+    syncGlobalStealthDnrRules(nextStealth);
+    if (tabId) {
+      chrome.tabs.sendMessage(tabId, { action: "setAdStealthState", stealth: nextStealth }).catch(() => {});
+    }
     sendResponse({ ok: true, stealth: nextStealth });
     return false;
   }
   if (msg.action === "getAdStealthStatus") {
-    const tabId = msg.tabId || sender?.tab?.id;
-    sendResponse({ ok: true, stealth: Boolean(tabId && stealthAdTabs.has(tabId)) });
+    sendResponse({ ok: true, stealth: adStealthGlobalEnabled });
     return false;
   }
   if (msg.action === "toggleRedirectLock") {

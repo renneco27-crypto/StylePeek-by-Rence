@@ -39,33 +39,36 @@
     }
   }
 
-  // Hydrate initial per-tab lock & stealth state from service worker
+  // Hydrate initial global stealth state synchronously at document_start (1s purge)
   let stealthTimer = null;
+  let stealthGraceStarted = false;
   function applyAdStealthGrace(enabled) {
     const docEl = document.documentElement;
     if (!docEl) return;
     try {
-      if (enabled) sessionStorage.setItem("sp_ad_stealth", "1");
-      else sessionStorage.removeItem("sp_ad_stealth");
+      sessionStorage.setItem("sp_ad_stealth", enabled ? "1" : "0");
     } catch {}
-    clearTimeout(stealthTimer);
     if (!enabled) {
+      clearTimeout(stealthTimer);
+      stealthGraceStarted = false;
       delete docEl.dataset.spAdStealth;
       document.getElementById("sp-stealth-css")?.remove();
       return;
     }
-    // Leave bait elements unhidden in normal layout flow for 1.5s so offsetParent & bounding rect checks pass,
+    if (stealthGraceStarted) return;
+    stealthGraceStarted = true;
+    // Leave bait elements unhidden in normal layout flow for 1s so offsetParent & bounding rect checks pass,
     // then remove data-sp-ad-stealth so all 2,500+ cosmetic rules collapse them immediately!
     docEl.dataset.spAdStealth = "1";
     document.getElementById("sp-stealth-css")?.remove();
     stealthTimer = setTimeout(() => {
       delete docEl.dataset.spAdStealth;
-    }, 1500);
+    }, 1000);
   }
 
-  // Synchronous document_start hydration (zero async race with site's 1ms anti-adblock check)
+  // Synchronous document_start hydration (ON by default unless explicitly toggled OFF)
   try {
-    if (sessionStorage.getItem("sp_ad_stealth") === "1") {
+    if (sessionStorage.getItem("sp_ad_stealth") !== "0") {
       applyAdStealthGrace(true);
     }
   } catch {}
@@ -78,8 +81,8 @@
         }
       });
       chrome.runtime.sendMessage({ action: "getAdStealthStatus" }, (resp) => {
-        if (!chrome.runtime.lastError && resp && resp.stealth) {
-          applyAdStealthGrace(true);
+        if (!chrome.runtime.lastError && resp) {
+          applyAdStealthGrace(resp.stealth !== false);
         }
       });
       chrome.runtime.onMessage.addListener((msg, _, res) => {
