@@ -418,7 +418,9 @@ const server = http.createServer((req, res) => {
         child.unref();
 
         const entryPath = parsed.entryFile ? `/${encodeURIComponent(parsed.entryFile)}` : "";
-        const openUrl = `http://127.0.0.1:${Number(port) || 8080}${entryPath}`;
+        const rawSlug = (parsed.entryFile ? parsed.entryFile.replace(/\.[^.]+$/, "") : path.basename(targetDir)) || "site";
+        const hostSlug = rawSlug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "site";
+        const openUrl = `http://${hostSlug}.localhost:${Number(port) || 8080}${entryPath}`;
         if (!parsed.noBrowserOpen) {
           setTimeout(() => openBrowser(openUrl), 1600);
         }

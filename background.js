@@ -1674,9 +1674,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
           zip.file("index.html", htmlOut);
           const randomPort = 8100 + Math.floor(Math.random() * 800);
+          const hostSlug = (slug || "site").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "site";
           zip.file(
             "start_live_server.bat",
-            `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://127.0.0.1:${randomPort}/index.html\r\npython -m http.server ${randomPort} || npx --yes serve -l ${randomPort} .\r\npause\r\n`
+            `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://${hostSlug}.localhost:${randomPort}/index.html\r\npython -m http.server ${randomPort} || npx --yes serve -l ${randomPort} .\r\npause\r\n`
           );
           const b64 = await zip.generateAsync({ type: "base64" });
           return { ok: true, b64, filename: `${slug}.zip`, bundledCount };

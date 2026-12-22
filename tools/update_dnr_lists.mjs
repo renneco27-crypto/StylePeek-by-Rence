@@ -61,6 +61,13 @@ const PRIORITY_TRACKER_HOSTS = [
   "newrelic.com", "nr-data.net", "cloudflareinsights.com"
 ];
 
+const FIRST_PARTY_PROTECTED_HOSTS = new Set([
+  "youtube.com", "youtu.be", "google.com", "reddit.com", "facebook.com", "instagram.com",
+  "twitter.com", "x.com", "tiktok.com", "linkedin.com", "github.com", "amazon.com",
+  "vimeo.com", "twitch.tv", "spotify.com", "discord.com", "pinterest.com", "netflix.com",
+  "cloudflare.com", "microsoft.com", "apple.com", "whatsapp.com", "messenger.com", "threads.net"
+]);
+
 async function fetchText(url) {
   const res = await fetch(url, { headers: { "User-Agent": "StylePeek-DNR-Compiler/1.0" } });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
@@ -78,7 +85,7 @@ function parseDomainsFromFilterList(text, isHostsFormat = false) {
     if (isHostsFormat) {
       const parts = line.split(/\s+/);
       const host = (parts.length >= 2 ? parts[1] : parts[0]).toLowerCase();
-      if (domainRe.test(host) && host !== "localhost") domains.add(host);
+      if (domainRe.test(host) && host !== "localhost" && !FIRST_PARTY_PROTECTED_HOSTS.has(host)) domains.add(host);
       continue;
     }
 
@@ -89,7 +96,7 @@ function parseDomainsFromFilterList(text, isHostsFormat = false) {
     const opts = (m[2] || "").toLowerCase();
     // Skip rules with complex domain= exceptions or document/elemhide flags
     if (opts.includes("domain=") || opts.includes("popup") || opts.includes("elemhide") || opts.includes("csp=")) continue;
-    if (!domainRe.test(host)) continue;
+    if (!domainRe.test(host) || FIRST_PARTY_PROTECTED_HOSTS.has(host)) continue;
     domains.add(host);
   }
   return Array.from(domains);

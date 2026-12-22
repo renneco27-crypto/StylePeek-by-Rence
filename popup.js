@@ -1956,9 +1956,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
 
     zip.file("index.html", htmlOut);
+    const hostSlug = (websiteName || "site").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "site";
     zip.file(
       "start_live_server.bat",
-      `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://127.0.0.1:8080/index.html\r\npython -m http.server 8080 || npx --yes serve -l 8080 .\r\npause\r\n`
+      `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://${hostSlug}.localhost:8080/index.html\r\npython -m http.server 8080 || npx --yes serve -l 8080 .\r\npause\r\n`
     );
     const content = await zip.generateAsync({ type: "blob" });
     const zipName = `${websiteName}.zip`;
