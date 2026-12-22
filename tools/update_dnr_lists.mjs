@@ -93,6 +93,21 @@ function parseDomainsFromFilterList(text, isHostsFormat = false) {
   return Array.from(domains);
 }
 
+function parseGenericPathRules(text, outSet) {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const l = rawLine.trim();
+    if (!l.startsWith("/") || l.startsWith("//") || l.startsWith("/^")) continue;
+    if (l.includes("$domain=") || l.includes("third-party") || l.includes("elemhide") || l.includes("popup")) continue;
+    const clean = l.split("$")[0];
+    if (clean.length < 5 || clean.length > 42) continue;
+    if (/^\/[a-z0-9._/*^-]+$/i.test(clean) && /(ad|banner|sponsor|promo|vast|preroll)/i.test(clean)) {
+      // Prefix with * so DNR urlFilter matches the path on any host cleanly
+      const uf = clean.startsWith("*") ? clean : `*${clean}`;
+      outSet.add(uf);
+    }
+  }
+}
+
 // Automatically extract generic CSS cosmetic hiding selectors (##.class / ###id / ##[attr]) from upstream EasyList/uAssets
 function parseGenericCosmeticSelectors(text, outSet) {
   for (const rawLine of text.split(/\r?\n/)) {
@@ -112,16 +127,20 @@ function parseGenericCosmeticSelectors(text, outSet) {
 async function buildRulesets() {
   fs.mkdirSync(RULES_DIR, { recursive: true });
 
-  // 1. Compile Priority Ad Networks + Peter Lowe + EasyList Ads ruleset + Upstream Cosmetic CSS
+  // 1. Compile Priority Ad Networks + Peter Lowe + EasyList Ads ruleset + Upstream Cosmetic CSS + Generic Path Rules
   const adDomains = new Set(PRIORITY_AD_HOSTS);
   const genericSelectors = new Set();
+  const genericPaths = new Set();
   for (const url of SOURCES.ads) {
     try {
       const txt = await fetchText(url);
       const isHosts = url.includes("hostformat=hosts");
       for (const d of parseDomainsFromFilterList(txt, isHosts)) adDomains.add(d);
-      if (!isHosts) parseGenericCosmeticSelectors(txt, genericSelectors);
-      console.log(`[DNR] Loaded ${url} -> total ad domains: ${adDomains.size}, cosmetic selectors: ${genericSelectors.size}`);
+      if (!isHosts) {
+        parseGenericCosmeticSelectors(txt, genericSelectors);
+        parseGenericPathRules(txt, genericPaths);
+      }
+      console.log(`[DNR] Loaded ${url} -> total ad domains: ${adDomains.size}, cosmetic: ${genericSelectors.size}, paths: ${genericPaths.size}`);
     } catch (err) {
       console.warn(`[DNR] Failed ${url}: ${err.message}`);
     }
@@ -168,7 +187,19 @@ async function buildRulesets() {
     { id: 16, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/chicken.gif*", resourceTypes: ["image", "xmlhttprequest", "other"] } },
     { id: 17, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/whob.gif*", resourceTypes: ["image", "xmlhttprequest", "other"] } }
   ];
-  let nextId = 20;
+  let nextId = 25;
+  for (const uf of Array.from(genericPaths).slice(0, 400)) {
+    if (adRules.length >= MAX_RULES_PER_SET) break;
+    adRules.push({
+      id: nextId++,
+      priority: 2,
+      action: { type: "block" },
+      condition: {
+        urlFilter: uf,
+        resourceTypes: ["script", "image", "sub_frame", "xmlhttprequest", "other"]
+      }
+    });
+  }
   for (const host of adDomains) {
     if (adRules.length >= MAX_RULES_PER_SET) break;
     const isPop = popunderHosts.has(host);
