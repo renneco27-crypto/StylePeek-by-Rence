@@ -264,9 +264,32 @@
     }
 
     const baseName = `${getSiteSlug()}_video_${Date.now()}`;
+    const directUrl = video ? getVideoPrimaryUrl(video) : "";
+    const sniffed = await querySniffedNetworkVideos();
+    const bestDirect = sniffed.find((v) => !v.isManifest && /^https?:\/\//i.test(v.url));
+    const bestManifest = sniffed.find((v) => v.isManifest && /^https?:\/\//i.test(v.url));
+
+    // Tier 0 (Best): Local yt-dlp + ffmpeg daemon (lossless MP4 + audio on 1,800+ sites: Instagram, TikTok, X, YouTube, Reddit, HLS/DASH)
+    try {
+      if (window.showToast) window.showToast("Downloading lossless MP4 via yt-dlp + ffmpeg...");
+      const res = await fetch("http://127.0.0.1:47821/download-video", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pageUrl: location.href,
+          directUrl: (/^https?:\/\//i.test(directUrl) ? directUrl : (bestDirect?.url || "")),
+          manifestUrl: bestManifest?.url || "",
+          title: getSiteSlug()
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        if (window.showToast) window.showToast(data.message || "Saved lossless MP4 to Downloads\\StylePeek-Videos!");
+        return;
+      }
+    } catch {}
 
     // Tier 1: Direct http(s) <video> URL (lossless original)
-    const directUrl = video ? getVideoPrimaryUrl(video) : "";
     if (directUrl && /^https?:\/\//i.test(directUrl)) {
       const ext = /\.webm(\?|$)/i.test(directUrl) ? "webm" : "mp4";
       const ok = await triggerExtensionDownload(directUrl, `${baseName}.${ext}`);
@@ -277,8 +300,6 @@
     }
 
     // Tier 2: Network MIME Sniffer (chrome.webRequest.onHeadersReceived in background.js — zero DOM/React hacks!)
-    const sniffed = await querySniffedNetworkVideos();
-    const bestDirect = sniffed.find((v) => !v.isManifest && /^https?:\/\//i.test(v.url));
     if (bestDirect) {
       const ext = /webm/i.test(bestDirect.mime) ? "webm" : "mp4";
       const ok = await triggerExtensionDownload(bestDirect.url, `${baseName}.${ext}`);

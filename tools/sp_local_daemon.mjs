@@ -144,6 +144,87 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/download-video") {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      try {
+        const { pageUrl, directUrl, manifestUrl, title } = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        const targetUrl = manifestUrl || directUrl || pageUrl;
+        if (!targetUrl || !/^https?:\/\//i.test(targetUrl)) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "No valid http(s) video URL" }));
+          return;
+        }
+        const outDir = path.join(os.homedir(), "Downloads", "StylePeek-Videos");
+        fs.mkdirSync(outDir, { recursive: true });
+        const safeTitle = String(title || "video").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48) || "video";
+        const outTpl = path.join(outDir, `${safeTitle}_%(id)s.%(ext)s`);
+
+        // Prefer pageUrl for yt-dlp (supports 1,800+ sites: Instagram, TikTok, X, YouTube, Reddit, Vimeo)
+        const ytdlpUrl = (pageUrl && /^https?:\/\//i.test(pageUrl)) ? pageUrl : targetUrl;
+        const baseArgs = [
+          "-m", "yt_dlp",
+          "-f", "bv*+ba/b",
+          "--merge-output-format", "mp4",
+          "--no-playlist",
+          "-o", outTpl,
+          ytdlpUrl
+        ];
+
+        const runYtDlp = (extraArgs = []) => new Promise((resolve) => {
+          const p = spawn("python", [...baseArgs.slice(0, -1), ...extraArgs, ytdlpUrl], {
+            cwd: outDir,
+            windowsHide: true
+          });
+          let out = "", err = "";
+          p.stdout.on("data", (d) => { out += d.toString("utf8"); });
+          p.stderr.on("data", (d) => { err += d.toString("utf8"); });
+          p.on("close", (code) => resolve({ code, out, err }));
+          p.on("error", (e) => resolve({ code: 1, out: "", err: e.message }));
+        });
+
+        (async () => {
+          let r = await runYtDlp([]);
+          // If site requires login (e.g. Instagram / X), retry using Edge browser cookies automatically
+          if (r.code !== 0 && /login|cookies|sign in|403|401|private/i.test(r.err)) {
+            r = await runYtDlp(["--cookies-from-browser", "edge"]);
+          }
+          if (r.code === 0) {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: true, outDir, engine: "yt-dlp", message: `Saved MP4 to Downloads\\StylePeek-Videos` }));
+            return;
+          }
+          // Fallback: if a direct/manifest URL was sniffed, try yt-dlp directly on that URL
+          if (targetUrl !== ytdlpUrl) {
+            const p2 = spawn("python", ["-m", "yt_dlp", "-f", "bv*+ba/b", "--merge-output-format", "mp4", "--no-playlist", "-o", outTpl, targetUrl], {
+              cwd: outDir,
+              windowsHide: true
+            });
+            let err2 = "";
+            p2.stderr.on("data", (d) => { err2 += d.toString("utf8"); });
+            p2.on("close", (code2) => {
+              if (code2 === 0) {
+                res.writeHead(200, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ ok: true, outDir, engine: "yt-dlp-direct", message: `Saved MP4 to Downloads\\StylePeek-Videos` }));
+              } else {
+                res.writeHead(500, { "Content-Type": "application/json" });
+                res.end(JSON.stringify({ ok: false, error: (err2 || r.err || "yt-dlp failed").slice(0, 220) }));
+              }
+            });
+            return;
+          }
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: (r.err || "yt-dlp failed").slice(0, 220) }));
+        })();
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/curator-brick") {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
