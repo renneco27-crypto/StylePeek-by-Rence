@@ -1,0 +1,754 @@
+/**
+ * StylePeek Studio — Pick & Record Media (.HTML) Sub-Mode
+ * js/sp_media_curator.js
+ *
+ * Sibling sub-mode to Record Site as .HTML (never overwrites sp_recorder.js):
+ * 1. Directional Low-RAM Virtualizer: tracks scroll direction, keeps only on-screen + incoming
+ *    media alive, freezes off-screen <video> into static posters (hard-evicting GPU decoders),
+ *    and swaps far off-screen <img> to size-locked 1px placeholders so heavy sites never lag/crash.
+ * 2. Client-Side Click-to-Pick: capture-phase click interception prevents site popups/navigation;
+ *    clicking an image or video ONLY picks/unpicks it client-side.
+ * 3. Brick-by-Brick Live HTML Builder: constructs & persists each picked item immediately as a
+ *    brick on every click (streaming to local disk via 127.0.0.1:47821 when available, plus
+ *    instant standalone .HTML download with built-in 60fps virtualized playback).
+ */
+(function () {
+  window.StylePeek = window.StylePeek || {};
+  const SP = window.StylePeek;
+
+  const BLANK_GIF = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+  const MAX_ACTIVE_VIDEOS = 2;
+
+  let active = false;
+  let pickPaused = false;
+  let barEl = null;
+  let hoverRingEl = null;
+  let hoveredMedia = null;
+  let lastScrollY = window.scrollY || 0;
+  let scrollDir = 1; // 1 = scrolling down, -1 = scrolling up
+  let scrollRaf = 0;
+  let scrollIdleTimer = null;
+  let domObserver = null;
+  let evictedCount = 0;
+  let diskSavePath = "";
+
+  const bricks = []; // ordered list of { id, type, src, poster, alt, width, height, pageUrl, brickHtml }
+  const pickedElToId = new WeakMap();
+  const idToEl = new Map();
+  const idToBadge = new Map();
+  let brickSeq = 0;
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function getSiteSlug() {
+    const raw = (document.title || location.hostname || "curated-media")
+      .trim()
+      .replace(/[^a-zA-Z0-9_-]+/g, "_")
+      .replace(/^_+|_+$/g, "")
+      .slice(0, 36);
+    return `${raw || "curated"}_media_record`;
+  }
+
+  function ensureStyles() {
+    if (document.getElementById("sp-curator-styles")) return;
+    const st = document.createElement("style");
+    st.id = "sp-curator-styles";
+    st.textContent = `
+      #sp-curator-bar {
+        position: fixed !important;
+        top: 16px !important;
+        right: 16px !important;
+        z-index: 2147483647 !important;
+        display: flex !important;
+        align-items: center !important;
+        gap: 8px !important;
+        padding: 8px 12px !important;
+        background: #111318 !important;
+        color: #F4F4F5 !important;
+        border: 1.5px solid #10B981 !important;
+        border-radius: 999px !important;
+        font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42) !important;
+        user-select: none !important;
+        pointer-events: auto !important;
+      }
+      #sp-curator-bar .sp-cur-dot {
+        width: 9px !important;
+        height: 9px !important;
+        border-radius: 50% !important;
+        background: #10B981 !important;
+        flex-shrink: 0 !important;
+      }
+      #sp-curator-bar .sp-cur-meta {
+        font-size: 11px !important;
+        color: #A1A1AA !important;
+        font-variant-numeric: tabular-nums !important;
+      }
+      #sp-curator-bar button {
+        border: none !important;
+        border-radius: 999px !important;
+        padding: 5px 10px !important;
+        font: 700 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+        cursor: pointer !important;
+        transition: opacity 0.12s ease !important;
+      }
+      #sp-curator-bar button:hover { opacity: 0.88 !important; }
+      #sp-curator-pause { background: #27272A !important; color: #E4E4E7 !important; }
+      #sp-curator-pause.paused { background: #F59E0B !important; color: #111318 !important; }
+      #sp-curator-save { background: #10B981 !important; color: #052E16 !important; }
+      #sp-curator-close { background: #3F3F46 !important; color: #FAFAFA !important; padding: 5px 8px !important; }
+      #sp-curator-hover-ring {
+        position: fixed !important;
+        z-index: 2147483645 !important;
+        pointer-events: none !important;
+        border: 2.5px solid #10B981 !important;
+        border-radius: 8px !important;
+        box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25) !important;
+        display: none !important;
+        box-sizing: border-box !important;
+      }
+      .sp-cur-picked-badge {
+        position: fixed !important;
+        z-index: 2147483646 !important;
+        pointer-events: none !important;
+        background: #10B981 !important;
+        color: #052E16 !important;
+        font: 800 11px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+        padding: 4px 8px !important;
+        border-radius: 999px !important;
+        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35) !important;
+      }
+      [data-sp-cur-picked="true"] {
+        outline: 3px solid #10B981 !important;
+        outline-offset: -3px !important;
+      }
+    `;
+    (document.head || document.documentElement).appendChild(st);
+  }
+
+  /* ── 1. Directional Low-RAM Virtualizer (Video-to-Poster Freeze + Off-Screen Eviction) ── */
+  function captureVideoPosterQuick(video) {
+    if (video.poster) return video.poster;
+    if (video.dataset.spCurPoster) return video.dataset.spCurPoster;
+    try {
+      if (video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0) {
+        const c = document.createElement("canvas");
+        const scale = Math.min(1, 360 / video.videoWidth);
+        c.width = Math.max(1, Math.round(video.videoWidth * scale));
+        c.height = Math.max(1, Math.round(video.videoHeight * scale));
+        const ctx = c.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(video, 0, 0, c.width, c.height);
+          const dataUrl = c.toDataURL("image/webp", 0.65);
+          if (dataUrl && dataUrl.length > 80) {
+            video.dataset.spCurPoster = dataUrl;
+            return dataUrl;
+          }
+        }
+      }
+    } catch {}
+    return "";
+  }
+
+  function getVideoPrimaryUrl(video) {
+    if (video.dataset.spOrigVideoSrc) return video.dataset.spOrigVideoSrc;
+    const direct = video.currentSrc || video.getAttribute("src") || "";
+    if (direct && !direct.startsWith("blob:")) return direct;
+    const srcEl = video.querySelector("source[src]");
+    if (srcEl) {
+      const s = srcEl.getAttribute("src") || "";
+      if (s && !s.startsWith("blob:")) return s;
+    }
+    return direct || "";
+  }
+
+  function evictVideo(video) {
+    if (video.dataset.spEvicted === "1") return;
+    const url = getVideoPrimaryUrl(video);
+    const poster = captureVideoPosterQuick(video);
+    const r = video.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0 && !video.dataset.spOrigStyle) {
+      video.dataset.spOrigStyle = video.getAttribute("style") || "";
+      video.style.minWidth = `${Math.round(r.width)}px`;
+      video.style.minHeight = `${Math.round(r.height)}px`;
+    }
+    if (url) video.dataset.spOrigVideoSrc = url;
+    if (poster) {
+      video.dataset.spCurPoster = poster;
+      video.setAttribute("poster", poster);
+      video.style.backgroundImage = `url("${poster}")`;
+      video.style.backgroundSize = "cover";
+      video.style.backgroundPosition = "center";
+    }
+    try {
+      video.pause();
+      // Only strip non-blob src so MSE/blob streams aren't permanently broken; still pause + contentVisibility
+      if (url && !url.startsWith("blob:")) {
+        video.removeAttribute("src");
+        video.querySelectorAll("source").forEach((s) => s.remove());
+        video.load(); // Forces Chromium to free hardware GPU video decoder immediately
+      }
+    } catch {}
+    video.style.contentVisibility = "auto";
+    video.dataset.spEvicted = "1";
+    evictedCount++;
+  }
+
+  function restoreVideo(video, allowPlay) {
+    if (video.dataset.spEvicted === "1") {
+      const url = video.dataset.spOrigVideoSrc || "";
+      if (url && !url.startsWith("blob:") && !video.getAttribute("src")) {
+        video.setAttribute("src", url);
+        try { video.load(); } catch {}
+      }
+      video.dataset.spEvicted = "0";
+      evictedCount = Math.max(0, evictedCount - 1);
+    }
+    if (allowPlay) {
+      try {
+        video.muted = true;
+        video.play().catch(() => {});
+      } catch {}
+    }
+  }
+
+  function evictImage(img) {
+    if (img.dataset.spEvicted === "1") return;
+    const src = img.currentSrc || img.getAttribute("src") || "";
+    if (!src || src === BLANK_GIF || src.startsWith("data:image/svg")) return;
+    const r = img.getBoundingClientRect();
+    if (r.width < 48 || r.height < 48) return; // Don't bother evicting tiny UI icons
+    img.dataset.spOrigSrc = img.getAttribute("src") || src;
+    if (img.getAttribute("srcset")) {
+      img.dataset.spOrigSrcset = img.getAttribute("srcset");
+      img.removeAttribute("srcset");
+    }
+    img.dataset.spOrigStyle = img.getAttribute("style") || "";
+    img.style.width = `${Math.round(r.width)}px`;
+    img.style.height = `${Math.round(r.height)}px`;
+    img.style.background = "rgba(128,128,128,0.12)";
+    img.style.contentVisibility = "auto";
+    img.setAttribute("src", BLANK_GIF);
+    img.dataset.spEvicted = "1";
+    evictedCount++;
+  }
+
+  function restoreImage(img) {
+    if (img.dataset.spEvicted !== "1") return;
+    if (img.dataset.spOrigSrc) img.setAttribute("src", img.dataset.spOrigSrc);
+    if (img.dataset.spOrigSrcset) img.setAttribute("srcset", img.dataset.spOrigSrcset);
+    img.dataset.spEvicted = "0";
+    evictedCount = Math.max(0, evictedCount - 1);
+  }
+
+  function runDirectionalVirtualizer(isIdle = false) {
+    if (!active) return;
+    const vh = window.innerHeight || 800;
+    // Directional window: keep 0.5x screen behind, 1.6x screen ahead in swipe/scroll direction!
+    const topBound = scrollDir >= 0 ? -vh * 0.5 : -vh * 1.6;
+    const bottomBound = scrollDir >= 0 ? vh * 2.6 : vh * 1.5;
+
+    // 1. Virtualize images
+    const imgs = document.querySelectorAll("img");
+    for (let i = 0; i < imgs.length; i++) {
+      const img = imgs[i];
+      if (img.closest("#sp-curator-bar")) continue;
+      const r = img.getBoundingClientRect();
+      const inWindow = r.bottom >= topBound && r.top <= bottomBound;
+      if (inWindow) restoreImage(img);
+      else evictImage(img);
+    }
+
+    // 2. Virtualize videos (max MAX_ACTIVE_VIDEOS active; all others frozen to static poster!)
+    const videos = Array.from(document.querySelectorAll("video"));
+    const onScreenVideos = [];
+    for (const v of videos) {
+      if (v.closest("#sp-curator-bar")) continue;
+      const r = v.getBoundingClientRect();
+      const visible = r.bottom > 0 && r.top < vh;
+      if (visible) {
+        const centerDist = Math.abs((r.top + r.bottom) / 2 - vh / 2);
+        onScreenVideos.push({ v, centerDist });
+      } else {
+        evictVideo(v);
+      }
+    }
+    onScreenVideos.sort((a, b) => a.centerDist - b.centerDist);
+    onScreenVideos.forEach((item, idx) => {
+      if (idx < MAX_ACTIVE_VIDEOS) {
+        restoreVideo(item.v, isIdle && idx === 0);
+      } else {
+        evictVideo(item.v);
+      }
+    });
+
+    updateBadgesPositions();
+    updateBarText();
+  }
+
+  function restoreAllEvictedMedia() {
+    document.querySelectorAll("img[data-sp-evicted='1']").forEach(restoreImage);
+    document.querySelectorAll("video[data-sp-evicted='1']").forEach((v) => restoreVideo(v, false));
+    evictedCount = 0;
+  }
+
+  /* ── 2. Brick-by-Brick Live HTML Builder ── */
+  function buildBrickHtml(brick, index) {
+    const mediaTag = brick.type === "video"
+      ? `<div class="sp-media-box" data-type="video" data-src="${escapeHtml(brick.src)}" data-poster="${escapeHtml(brick.poster || "")}">
+           ${brick.poster ? `<img class="sp-poster" src="${escapeHtml(brick.poster)}" alt="${escapeHtml(brick.alt)}" loading="lazy">` : `<div class="sp-poster-ph">VIDEO</div>`}
+           <span class="sp-play-pill">▶ Video</span>
+         </div>`
+      : `<div class="sp-media-box" data-type="image" data-src="${escapeHtml(brick.src)}">
+           <img class="sp-lazy-img" data-src="${escapeHtml(brick.src)}" src="${BLANK_GIF}" alt="${escapeHtml(brick.alt)}" loading="lazy">
+         </div>`;
+
+    return `  <article class="sp-brick" data-brick-id="${escapeHtml(brick.id)}" data-type="${brick.type}" data-idx="${index}">
+    ${mediaTag}
+    <div class="sp-brick-meta">
+      <span class="sp-brick-num">#${index + 1}</span>
+      <span class="sp-brick-label" title="${escapeHtml(brick.alt || brick.src)}">${escapeHtml(brick.alt || (brick.type === "video" ? "Picked Video" : "Picked Image"))}</span>
+      <a class="sp-brick-link" href="${escapeHtml(brick.src)}" target="_blank" rel="noopener">Open ↗</a>
+    </div>
+  </article>`;
+  }
+
+  function assembleCuratedHtmlDocument() {
+    const title = escapeHtml(document.title || location.hostname || "Curated Media");
+    const sourceUrl = escapeHtml(location.href);
+    const brickMarkup = bricks.map((b, i) => buildBrickHtml(b, i)).join("\n");
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${title} — Curated Media (${bricks.length})</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0E0F12; color: #F4F4F5; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 20px; }
+    header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; max-width: 1400px; margin: 0 auto 20px; padding-bottom: 14px; border-bottom: 1px solid #27272A; }
+    h1 { font-size: 18px; font-weight: 700; }
+    .sub { font-size: 12px; color: #A1A1AA; margin-top: 3px; }
+    .sub a { color: #10B981; text-decoration: none; }
+    .filters { display: flex; gap: 6px; }
+    .filters button { background: #18181B; color: #E4E4E7; border: 1px solid #27272A; border-radius: 999px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }
+    .filters button.active { background: #10B981; color: #052E16; border-color: #10B981; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; max-width: 1400px; margin: 0 auto; }
+    .sp-brick { background: #16181D; border: 1px solid #262932; border-radius: 12px; overflow: hidden; display: flex; flex-direction: column; content-visibility: auto; contain-intrinsic-size: 300px 320px; }
+    .sp-brick.hidden { display: none; }
+    .sp-media-box { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #0B0C0F; overflow: hidden; cursor: pointer; }
+    .sp-media-box img, .sp-media-box video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .sp-poster-ph { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; color: #71717A; font-weight: 700; font-size: 13px; letter-spacing: 0.08em; }
+    .sp-play-pill { position: absolute; bottom: 10px; right: 10px; background: rgba(0,0,0,0.75); color: #fff; font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 999px; pointer-events: none; }
+    .sp-brick-meta { display: flex; align-items: center; gap: 8px; padding: 10px 12px; font-size: 12px; }
+    .sp-brick-num { color: #10B981; font-weight: 700; flex-shrink: 0; }
+    .sp-brick-label { flex: 1; color: #D4D4D8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sp-brick-link { color: #93C5FD; text-decoration: none; font-size: 11px; flex-shrink: 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>${title}</h1>
+      <div class="sub">${bricks.length} curated items &middot; Source: <a href="${sourceUrl}" target="_blank" rel="noopener">${sourceUrl}</a></div>
+    </div>
+    <div class="filters">
+      <button class="active" data-f="all">All (${bricks.length})</button>
+      <button data-f="image">Images (${bricks.filter((b) => b.type === "image").length})</button>
+      <button data-f="video">Videos (${bricks.filter((b) => b.type === "video").length})</button>
+    </div>
+  </header>
+  <main class="grid" id="spGrid">
+${brickMarkup}
+  </main>
+  <script>
+  (function(){
+    // Built-in 60fps Directional Virtualizer + 1-Video Pool so huge curated HTML files stay fast
+    var BLANK = "${BLANK_GIF}";
+    var lastY = window.scrollY || 0, dir = 1, activeVid = null, activeBox = null;
+    function freeVideo(){
+      if(!activeVid) return;
+      try { activeVid.pause(); activeVid.removeAttribute("src"); activeVid.load(); } catch(e){}
+      if(activeVid.parentNode) activeVid.remove();
+      activeVid = null; activeBox = null;
+    }
+    function mountVideo(box){
+      var src = box.getAttribute("data-src");
+      if(!src) return;
+      if(activeBox === box && activeVid) return;
+      freeVideo();
+      var v = document.createElement("video");
+      v.src = src; v.controls = true; v.autoplay = true; v.muted = true; v.loop = true; v.playsInline = true;
+      v.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;";
+      box.appendChild(v);
+      activeVid = v; activeBox = box;
+    }
+    function syncWindow(){
+      var vh = window.innerHeight || 800;
+      var topB = dir >= 0 ? -vh * 0.5 : -vh * 1.5;
+      var botB = dir >= 0 ? vh * 2.5 : vh * 1.5;
+      document.querySelectorAll("img.sp-lazy-img").forEach(function(img){
+        var r = img.getBoundingClientRect();
+        if(r.bottom >= topB && r.top <= botB){
+          var ds = img.getAttribute("data-src");
+          if(ds && img.getAttribute("src") !== ds) img.setAttribute("src", ds);
+        } else if(img.getAttribute("src") !== BLANK){
+          img.setAttribute("src", BLANK);
+        }
+      });
+      if(activeBox){
+        var br = activeBox.getBoundingClientRect();
+        if(br.bottom < 0 || br.top > vh) freeVideo();
+      }
+    }
+    document.getElementById("spGrid").addEventListener("click", function(e){
+      var box = e.target.closest(".sp-media-box[data-type='video']");
+      if(box) mountVideo(box);
+    });
+    document.querySelectorAll(".filters button").forEach(function(btn){
+      btn.addEventListener("click", function(){
+        document.querySelectorAll(".filters button").forEach(function(b){ b.classList.remove("active"); });
+        btn.classList.add("active");
+        var f = btn.getAttribute("data-f");
+        document.querySelectorAll(".sp-brick").forEach(function(el){
+          el.classList.toggle("hidden", f !== "all" && el.getAttribute("data-type") !== f);
+        });
+        syncWindow();
+      });
+    });
+    window.addEventListener("scroll", function(){
+      var y = window.scrollY || 0;
+      dir = y >= lastY ? 1 : -1;
+      lastY = y;
+      requestAnimationFrame(syncWindow);
+    }, { passive: true });
+    syncWindow();
+  })();
+  </script>
+</body>
+</html>`;
+  }
+
+  // Stream updated brick-by-brick HTML to disk immediately after every click (when local daemon is running)
+  function persistBrickToDiskAsync() {
+    const filename = `${getSiteSlug()}.html`;
+    const html = assembleCuratedHtmlDocument();
+    try {
+      fetch("http://127.0.0.1:47821/curator-brick", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename, html, count: bricks.length })
+      })
+        .then((r) => r.json())
+        .then((d) => {
+          if (d?.ok && d.filePath) {
+            diskSavePath = d.filePath;
+            updateBarText();
+          }
+        })
+        .catch(() => {});
+    } catch {}
+  }
+
+  /* ── 3. Client-Side Click-to-Pick (Blocks Site Popups & Navigation) ── */
+  function resolveMediaTarget(target) {
+    if (!target || target.nodeType !== 1) return null;
+    if (target.closest("#sp-curator-bar") || target.closest("#sp-root")) return null;
+
+    // Direct <img> or <video>
+    if (target.tagName === "IMG" || target.tagName === "VIDEO") return target;
+
+    // Inside a <picture> or link/card tightly wrapping a single image or video
+    const container = target.closest("picture, figure, a, [role='button'], article, li, div");
+    if (container) {
+      const vid = container.querySelector("video");
+      if (vid) {
+        const vr = vid.getBoundingClientRect();
+        if (vr.width >= 60 && vr.height >= 60) return vid;
+      }
+      const img = container.querySelector("img");
+      if (img) {
+        const ir = img.getBoundingClientRect();
+        if (ir.width >= 60 && ir.height >= 60) {
+          const cr = container.getBoundingClientRect();
+          if (cr.width <= ir.width * 1.6 && cr.height <= ir.height * 1.8) return img;
+        }
+      }
+    }
+    return null;
+  }
+
+  function extractMediaInfo(el) {
+    const r = el.getBoundingClientRect();
+    if (el.tagName === "VIDEO") {
+      const src = getVideoPrimaryUrl(el);
+      if (!src) return null;
+      let absSrc = src;
+      try { absSrc = new URL(src, location.href).href; } catch {}
+      const poster = captureVideoPosterQuick(el);
+      return {
+        type: "video",
+        src: absSrc,
+        poster,
+        alt: el.getAttribute("aria-label") || el.getAttribute("title") || "Video",
+        width: Math.round(r.width),
+        height: Math.round(r.height)
+      };
+    }
+    const rawSrc = el.dataset.spOrigSrc || el.currentSrc || el.getAttribute("src") || "";
+    if (!rawSrc || rawSrc === BLANK_GIF) return null;
+    let absSrc = rawSrc;
+    try { absSrc = new URL(rawSrc, location.href).href; } catch {}
+    return {
+      type: "image",
+      src: absSrc,
+      poster: "",
+      alt: el.getAttribute("alt") || el.getAttribute("title") || "",
+      width: Math.round(r.width),
+      height: Math.round(r.height)
+    };
+  }
+
+  function refreshAllBadges() {
+    // Re-number badges after add/remove
+    bricks.forEach((b, idx) => {
+      let badge = idToBadge.get(b.id);
+      if (!badge) {
+        badge = document.createElement("div");
+        badge.className = "sp-cur-picked-badge";
+        document.body.appendChild(badge);
+        idToBadge.set(b.id, badge);
+      }
+      badge.textContent = `✓ #${idx + 1}`;
+    });
+    updateBadgesPositions();
+  }
+
+  function updateBadgesPositions() {
+    for (const [id, badge] of idToBadge.entries()) {
+      const el = idToEl.get(id);
+      if (!el || !el.isConnected) {
+        badge.style.display = "none";
+        continue;
+      }
+      const r = el.getBoundingClientRect();
+      if (r.bottom < 0 || r.top > window.innerHeight || r.width < 10) {
+        badge.style.display = "none";
+      } else {
+        badge.style.display = "block";
+        badge.style.left = `${Math.max(4, Math.round(r.left + 8))}px`;
+        badge.style.top = `${Math.max(4, Math.round(r.top + 8))}px`;
+      }
+    }
+  }
+
+  function togglePickElement(el) {
+    const existingId = pickedElToId.get(el);
+    if (existingId) {
+      // Unpick & remove brick immediately
+      const idx = bricks.findIndex((b) => b.id === existingId);
+      if (idx !== -1) bricks.splice(idx, 1);
+      pickedElToId.delete(el);
+      idToEl.delete(existingId);
+      el.removeAttribute("data-sp-cur-picked");
+      const badge = idToBadge.get(existingId);
+      if (badge) { badge.remove(); idToBadge.delete(existingId); }
+      refreshAllBadges();
+      updateBarText();
+      persistBrickToDiskAsync();
+      return;
+    }
+
+    const info = extractMediaInfo(el);
+    if (!info) return;
+    const id = `b_${++brickSeq}`;
+    const brick = { id, ...info, pageUrl: location.href };
+    bricks.push(brick);
+    pickedElToId.set(el, id);
+    idToEl.set(id, el);
+    el.setAttribute("data-sp-cur-picked", "true");
+    refreshAllBadges();
+    updateBarText();
+    // Build & persist brick immediately on click!
+    persistBrickToDiskAsync();
+  }
+
+  function onPointerMove(e) {
+    if (!active || pickPaused || e.altKey) {
+      if (hoverRingEl) hoverRingEl.style.display = "none";
+      hoveredMedia = null;
+      return;
+    }
+    const media = resolveMediaTarget(e.target);
+    hoveredMedia = media;
+    if (!media || !hoverRingEl) {
+      if (hoverRingEl) hoverRingEl.style.display = "none";
+      return;
+    }
+    const r = media.getBoundingClientRect();
+    hoverRingEl.style.display = "block";
+    hoverRingEl.style.left = `${Math.round(r.left)}px`;
+    hoverRingEl.style.top = `${Math.round(r.top)}px`;
+    hoverRingEl.style.width = `${Math.round(r.width)}px`;
+    hoverRingEl.style.height = `${Math.round(r.height)}px`;
+  }
+
+  function interceptClientClick(e) {
+    if (!active || pickPaused || e.altKey) return;
+    if (e.target && e.target.closest && e.target.closest("#sp-curator-bar")) return;
+    const media = resolveMediaTarget(e.target);
+    if (!media) return;
+    // Block site popup/modal/navigation completely — click is strictly client-side!
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.type === "click") {
+      togglePickElement(media);
+    }
+  }
+
+  function onScroll() {
+    const y = window.scrollY || 0;
+    if (Math.abs(y - lastScrollY) > 2) {
+      scrollDir = y >= lastScrollY ? 1 : -1;
+      lastScrollY = y;
+    }
+    if (!scrollRaf) {
+      scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        runDirectionalVirtualizer(false);
+      });
+    }
+    clearTimeout(scrollIdleTimer);
+    scrollIdleTimer = setTimeout(() => runDirectionalVirtualizer(true), 180);
+  }
+
+  function updateBarText() {
+    if (!barEl) return;
+    const countEl = barEl.querySelector("#sp-cur-count");
+    const metaEl = barEl.querySelector("#sp-cur-meta");
+    if (countEl) countEl.textContent = `${bricks.length} picked`;
+    if (metaEl) {
+      metaEl.textContent = diskSavePath
+        ? `${evictedCount} freed · auto-saved`
+        : `${evictedCount} off-screen freed`;
+    }
+  }
+
+  function downloadCuratedHtml() {
+    if (bricks.length === 0) {
+      if (window.showToast) window.showToast("Click at least 1 image or video to pick it first!");
+      return;
+    }
+    const html = assembleCuratedHtmlDocument();
+    const filename = `${getSiteSlug()}.html`;
+    const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    if (window.showToast) window.showToast(`Saved ${filename} (${bricks.length} picked items)`);
+  }
+
+  function stopMediaCurator() {
+    active = false;
+    window.removeEventListener("pointermove", onPointerMove, true);
+    window.removeEventListener("pointerdown", interceptClientClick, true);
+    window.removeEventListener("mousedown", interceptClientClick, true);
+    window.removeEventListener("click", interceptClientClick, true);
+    window.removeEventListener("scroll", onScroll, true);
+    if (domObserver) { domObserver.disconnect(); domObserver = null; }
+    clearTimeout(scrollIdleTimer);
+    if (barEl) { barEl.remove(); barEl = null; }
+    if (hoverRingEl) { hoverRingEl.remove(); hoverRingEl = null; }
+    for (const badge of idToBadge.values()) badge.remove();
+    idToBadge.clear();
+    document.querySelectorAll("[data-sp-cur-picked]").forEach((el) => el.removeAttribute("data-sp-cur-picked"));
+    restoreAllEvictedMedia();
+  }
+
+  function startMediaCurator() {
+    if (active) {
+      updateBarText();
+      return { success: true, active: true, count: bricks.length };
+    }
+    active = true;
+    pickPaused = false;
+    ensureStyles();
+
+    hoverRingEl = document.createElement("div");
+    hoverRingEl.id = "sp-curator-hover-ring";
+    document.body.appendChild(hoverRingEl);
+
+    barEl = document.createElement("div");
+    barEl.id = "sp-curator-bar";
+    barEl.innerHTML = `
+      <span class="sp-cur-dot"></span>
+      <strong id="sp-cur-count">0 picked</strong>
+      <span id="sp-cur-meta" class="sp-cur-meta">Low-RAM active</span>
+      <button type="button" id="sp-curator-pause" title="Pause picking so you can click site buttons normally (or hold Alt)">Pause</button>
+      <button type="button" id="sp-curator-save" title="Download brick-by-brick curated .HTML">Save .HTML</button>
+      <button type="button" id="sp-curator-close" title="Exit Pick & Record Media">✕</button>
+    `;
+    document.body.appendChild(barEl);
+
+    barEl.querySelector("#sp-curator-pause").addEventListener("click", () => {
+      pickPaused = !pickPaused;
+      const pBtn = barEl.querySelector("#sp-curator-pause");
+      pBtn.classList.toggle("paused", pickPaused);
+      pBtn.textContent = pickPaused ? "Resume Pick" : "Pause";
+      if (pickPaused && hoverRingEl) hoverRingEl.style.display = "none";
+    });
+    barEl.querySelector("#sp-curator-save").addEventListener("click", downloadCuratedHtml);
+    barEl.querySelector("#sp-curator-close").addEventListener("click", stopMediaCurator);
+
+    window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerdown", interceptClientClick, true);
+    window.addEventListener("mousedown", interceptClientClick, true);
+    window.addEventListener("click", interceptClientClick, true);
+    window.addEventListener("scroll", onScroll, true);
+
+    domObserver = new MutationObserver(() => {
+      if (!scrollRaf) {
+        scrollRaf = requestAnimationFrame(() => {
+          scrollRaf = 0;
+          runDirectionalVirtualizer(false);
+        });
+      }
+    });
+    domObserver.observe(document.body || document.documentElement, { childList: true, subtree: true });
+
+    runDirectionalVirtualizer(true);
+    if (window.showToast) window.showToast("Pick & Record Media ON — click images/videos to add bricks (popups blocked, Low-RAM active)");
+    return { success: true, active: true, count: bricks.length };
+  }
+
+  if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+    chrome.runtime.onMessage.addListener((msg, _, res) => {
+      if (!msg || typeof msg !== "object") return false;
+      if (msg.action === "spawnMediaCurator") {
+        res(startMediaCurator());
+        return true;
+      }
+      if (msg.action === "stopMediaCurator") {
+        stopMediaCurator();
+        res({ success: true, active: false });
+        return true;
+      }
+      return false;
+    });
+  }
+
+  SP.mediaCurator = { startMediaCurator, stopMediaCurator, downloadCuratedHtml };
+})();

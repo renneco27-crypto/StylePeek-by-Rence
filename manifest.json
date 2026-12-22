@@ -67,6 +67,7 @@
         "js/sp_inspect.js",
         "js/sp_scroll_pinpoint.js",
         "js/sp_recorder.js",
+        "js/sp_media_curator.js",
         "js/sp_design_md.js",
         "js/sp_runtime_bridge.js",
         "js/sp_ai_image_prompt.js",

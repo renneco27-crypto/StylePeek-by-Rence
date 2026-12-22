@@ -1602,6 +1602,32 @@ document.addEventListener("DOMContentLoaded", async () => {
   btnExportPptx?.addEventListener("click", () => triggerPptxExport(false));
   btnSendLivePptx?.addEventListener("click", () => triggerPptxExport(true));
 
+  // Mode 3D: Pick & Record Media (.HTML) — Low-RAM directional virtualizer + client-side click-to-pick brick-by-brick builder
+  const btnCurateMedia = document.getElementById("btnCurateMedia");
+  btnCurateMedia?.addEventListener("click", async () => {
+    btnCurateMedia.disabled = true;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id || /^(chrome|edge|about|chrome-extension):/i.test(tab.url || "")) {
+        throw new Error("Cannot run Media Curator on browser system pages");
+      }
+      let res = await chrome.tabs.sendMessage(tab.id, { action: "spawnMediaCurator" }).catch(() => null);
+      if (!res?.success) {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files: ["js/sp_media_curator.js"] }).catch(() => {});
+        res = await chrome.tabs.sendMessage(tab.id, { action: "spawnMediaCurator" }).catch(() => null);
+      }
+      if (res?.success) {
+        setStatus("Pick & Record Media active — click images/videos to add bricks (popups blocked)", "ok");
+        setTimeout(() => window.close(), 550);
+      } else {
+        throw new Error(res?.error || "Could not start Pick & Record Media on this tab");
+      }
+    } catch (err) {
+      setStatus(`Curator error: ${err.message || err}`, "err");
+      btnCurateMedia.disabled = false;
+    }
+  });
+
   // Mode 3C: Spawn floating red Record HTML button on the active site (records interactions & assets, saves .HTML on press)
   const btnRecordSite = document.getElementById("btnRecordSite");
   btnRecordSite?.addEventListener("click", async () => {

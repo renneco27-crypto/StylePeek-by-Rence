@@ -144,6 +144,32 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/curator-brick") {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      try {
+        const { filename, html, count } = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+        if (!filename || typeof html !== "string") {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Missing filename or html" }));
+          return;
+        }
+        const safeName = path.basename(String(filename)).replace(/[^a-zA-Z0-9._-]/g, "_");
+        const outDir = path.join(os.homedir(), "Downloads", "StylePeek-Curated");
+        fs.mkdirSync(outDir, { recursive: true });
+        const filePath = path.join(outDir, safeName.endsWith(".html") ? safeName : `${safeName}.html`);
+        fs.writeFileSync(filePath, html, "utf8");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, filePath, count: Number(count) || 0 }));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/android-build") {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
