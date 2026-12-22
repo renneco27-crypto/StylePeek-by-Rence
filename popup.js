@@ -2367,11 +2367,57 @@ document.addEventListener("DOMContentLoaded", async () => {
           }
         }
 
-        // 2. Supabase .from('table').select/insert/update/delete
+        // 2. Supabase .from('table').select/insert/update/upsert/delete + .rpc('fn') + PostgREST /rest/v1/<table>
         const sbRe = /\.from\(\s*['"`]([\w.-]+)['"`]\s*\)\s*\.\s*(select|insert|update|upsert|delete)\s*\(/gi;
         let sm;
         while ((sm = sbRe.exec(code)) !== null) {
           addTable(sm[1], `Supabase .${sm[2]}()`);
+        }
+        const rpcRe = /\.rpc\(\s*['"`]([\w.-]+)['"`]/gi;
+        let rm;
+        while ((rm = rpcRe.exec(code)) !== null) {
+          addEndpoint("POST", `/rest/v1/rpc/${rm[1]}`, ["Supabase RPC"]);
+        }
+        const restRe = /\/rest\/v1\/([a-zA-Z_][\w-]{0,60})(?:\?([^'"`\s)]+))?/gi;
+        let pgr;
+        while ((pgr = restRe.exec(code)) !== null) {
+          if (pgr[1] !== "rpc") addTable(pgr[1], "PostgREST /rest/v1");
+        }
+        // Detect boolean flags in Supabase .eq('col', true/false) or .update({ col: true/false })
+        const sbBoolRe = /\.from\(\s*['"`]([\w.-]+)['"`]\s*\)[\s\S]{0,160}?(?:\.eq\(\s*['"`]([\w]+)['"`]\s*,\s*(?:true|false)|\{\s*['"`]?([\w]+)['"`]?\s*:\s*(?:true|false))/gi;
+        let sbm;
+        while ((sbm = sbBoolRe.exec(code)) !== null) {
+          const col = sbm[2] || sbm[3];
+          if (col && !boolColumns.some((b) => b.table === sbm[1] && b.col === col)) {
+            boolColumns.push({ table: sbm[1], col });
+          }
+        }
+
+        // 2b. Non-brittle Supabase PostgREST OpenAPI Introspection (if public supabase.co URL + anon key exist in page)
+        const sbUrlMatch = /https:\/\/([a-z0-9-]+)\.supabase\.co/i.exec(code);
+        const sbAnonMatch = /eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/.exec(code);
+        if (sbUrlMatch && sbAnonMatch && !tables.has("__sp_openapi_checked")) {
+          tables.set("__sp_openapi_checked", new Set());
+          try {
+            const oaRes = await fetch(`https://${sbUrlMatch[1]}.supabase.co/rest/v1/`, {
+              headers: { apikey: sbAnonMatch[0], Authorization: `Bearer ${sbAnonMatch[0]}` }
+            });
+            if (oaRes.ok) {
+              const oa = await oaRes.json();
+              const defs = oa?.definitions || {};
+              for (const [tbl, def] of Object.entries(defs)) {
+                addTable(tbl, "Live Supabase OpenAPI");
+                const props = def?.properties || {};
+                for (const [colName, colDef] of Object.entries(props)) {
+                  if (colDef?.type === "boolean" || colDef?.format === "boolean") {
+                    if (!boolColumns.some((b) => b.table === tbl && b.col === colName)) {
+                      boolColumns.push({ table: tbl, col: colName });
+                    }
+                  }
+                }
+              }
+            }
+          } catch {}
         }
 
         // 3. Raw SQL SELECT/INSERT/UPDATE/DELETE references
@@ -2426,6 +2472,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         md.push(`_No client-side \`fetch()\` / \`axios\` / HTML form endpoints detected on this page._`);
       }
 
+      tables.delete("__sp_openapi_checked");
       md.push(``, `## 2. Detected Database Tables (SQL & Supabase)`, ``);
       if (tables.size > 0) {
         md.push(`| Table | Detected Operations |`);
