@@ -480,6 +480,33 @@
     };
   }
 
+  function setBuildProgress(percent, msg, step = 1, state = "active") {
+    const wrap = $("buildProgressWrap");
+    const fill = $("buildProgressFill");
+    const pct = $("buildProgressPct");
+    const txt = $("buildProgressText");
+    if (!wrap) return;
+    wrap.classList.add("show");
+    wrap.classList.toggle("done", state === "done");
+    wrap.classList.toggle("err", state === "err");
+    const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+    if (fill) fill.style.width = `${clamped}%`;
+    if (pct) pct.textContent = state === "err" ? "Failed" : `${clamped}%`;
+    if (txt) txt.textContent = msg;
+    const steps = [$("bpStep1"), $("bpStep2"), $("bpStep3")];
+    steps.forEach((el, idx) => {
+      if (!el) return;
+      el.classList.remove("active", "done");
+      if (state === "done") {
+        el.classList.add("done");
+      } else if (idx + 1 < step) {
+        el.classList.add("done");
+      } else if (idx + 1 === step) {
+        el.classList.add("active");
+      }
+    });
+  }
+
   $("btnDownloadAndroidZip").addEventListener("click", async () => {
     const btn = $("btnDownloadAndroidZip");
     btn.disabled = true;
@@ -487,7 +514,7 @@
       const cfg = collectAppConfig();
       let sourceWebZip = null;
       if (cfg.mode === "offline" && sourceTabId && typeof chrome !== "undefined" && chrome.scripting) {
-        setBuildStatus("Capturing full offline HTML, CSS, images & scripts via StylePeek engine...");
+        setBuildProgress(12, "Capturing site files, styles & images...", 1, "active");
         let capturedHtml = "";
         try {
           let capRes = await chrome.tabs.sendMessage(sourceTabId, {
@@ -495,10 +522,11 @@
             options: { keepScripts: true, autoScroll: true, returnHtmlOnly: true }
           }).catch(() => null);
           if (!capRes?.success || !capRes?.html) {
+            setBuildProgress(24, "Loading capture engine on tab...", 1, "active");
             const spFiles = [
               "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js",
               "js/sp_deep_layers.js", "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js",
-              "js/sp_inspect.js", "js/sp_tech_capture.js", "content.js"
+              "js/sp_inspect.js", "js/sp_occlusion_guard.js", "js/sp_tech_capture.js", "content.js"
             ];
             await chrome.scripting.executeScript({ target: { tabId: sourceTabId }, files: spFiles }).catch(() => {});
             capRes = await chrome.tabs.sendMessage(sourceTabId, {
@@ -523,9 +551,13 @@
         }
       }
 
-      setBuildStatus("Generating Android project, favicon mipmaps & ADB installer...");
-      const { outZip, cleanAppName, packageId } = await window.generateOfflineAndroidAppZip(sourceWebZip, cfg);
-      const blob = await outZip.generateAsync({ type: "blob" });
+      setBuildProgress(48, "Generating Android project & app icons...", 2, "active");
+      const { outZip, cleanAppName } = await window.generateOfflineAndroidAppZip(sourceWebZip, cfg);
+      const blob = await outZip.generateAsync({ type: "blob" }, (meta) => {
+        const p = 55 + Math.round((meta.percent || 0) * 0.40);
+        setBuildProgress(p, "Packaging .ZIP installer...", 2, "active");
+      });
+      setBuildProgress(98, "Saving .ZIP to your Downloads...", 3, "active");
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
@@ -535,9 +567,9 @@
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
 
-      setBuildStatus(`Saved ${cleanAppName}-Android-Studio.zip (${packageId}). Unzip & double-click install_to_phone.bat!`, "ok");
+      setBuildProgress(100, `Downloaded ${cleanAppName}-Android-Studio.zip! Unzip & double-click install_to_phone.bat to install on your phone.`, 3, "done");
     } catch (e) {
-      setBuildStatus(`Build failed: ${e.message || e}`, "err");
+      setBuildProgress(100, `Build failed: ${e.message || e}`, 2, "err");
     } finally {
       btn.disabled = false;
     }

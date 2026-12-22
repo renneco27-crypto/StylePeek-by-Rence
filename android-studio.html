@@ -372,6 +372,117 @@
       border: 1px solid #2E2E36;
     }
     .sp-help-popover.open { display: block; }
+    .adv-dropdown {
+      background: #FFFFFF;
+      border: 1px solid #E2DFD5;
+      border-radius: 12px;
+      margin-bottom: 14px;
+      overflow: hidden;
+    }
+    .adv-dropdown summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 13px 16px;
+      cursor: pointer;
+      user-select: none;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+    }
+    .adv-dropdown summary::-webkit-details-marker { display: none; }
+    .adv-dropdown summary:hover { background: #FAF9F6; }
+    .adv-dropdown-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .adv-badge {
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: #DCFCE7;
+      color: #166534;
+    }
+    .adv-chevron {
+      font-size: 12px;
+      color: #71717A;
+      transition: transform 0.18s ease;
+    }
+    .adv-dropdown[open] .adv-chevron { transform: rotate(180deg); }
+    .adv-dropdown-body {
+      padding: 4px 16px 16px;
+      border-top: 1px solid #ECEAE3;
+    }
+    .build-progress-box {
+      display: none;
+      margin-top: 14px;
+      padding: 13px 15px;
+      border-radius: 12px;
+      background: #FFFFFF;
+      border: 1px solid #E2DFD5;
+    }
+    .build-progress-box.show { display: block; }
+    .build-progress-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .build-progress-pct {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: #B91C1C;
+    }
+    .build-progress-box.done .build-progress-pct { color: #15803D; }
+    .build-progress-box.err .build-progress-pct { color: #DC2626; }
+    .build-progress-track {
+      width: 100%;
+      height: 7px;
+      border-radius: 999px;
+      background: #ECEAE3;
+      overflow: hidden;
+    }
+    .build-progress-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #DC2626, #EF4444);
+      transition: width 0.25s ease, background 0.25s ease;
+    }
+    .build-progress-box.done .build-progress-fill {
+      background: linear-gradient(90deg, #16A34A, #22C55E);
+    }
+    .build-steps {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    .build-step {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: #F4F3EE;
+      color: #71717A;
+    }
+    .build-step.active {
+      background: #FEF2F2;
+      color: #B91C1C;
+    }
+    .build-step.done {
+      background: #DCFCE7;
+      color: #166534;
+    }
     .phone-screen {
       position: relative;
       width: 100%;
@@ -824,116 +935,135 @@
 
       <!-- 7. BUILD & ADB DEPLOY -->
       <section id="sec-deploy" class="section-panel">
-        <h1 class="section-title">Build &amp; Install to Phone (ADB)</h1>
-        <p class="section-desc">Choose Wired USB or Wireless ADB. StylePeek packages a signed, hardened Android project + 1-click <code>install_to_phone.bat</code> that compiles and installs straight onto your phone.</p>
+        <h1 class="section-title">Install to Phone</h1>
+        <p class="section-desc">Choose how your phone is connected, build your app, and run <code>install_to_phone.bat</code>.</p>
 
         <div class="field-group">
-          <h3>Android Release Signing, Metadata &amp; Anti-Tamper Protection</h3>
-          <div class="field-row">
-            <div class="field">
-              <label for="cfgBuildType">Build Profile</label>
-              <select id="cfgBuildType">
-                <option value="release">Signed Release APK (Play Protect Clean + R8 Obfuscated)</option>
-                <option value="debug">Debug APK (Fastest local dev build)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="cfgDevName">Developer / Publisher Name</label>
-              <input type="text" id="cfgDevName" placeholder="Rence Studio" value="StylePeek Developer">
-            </div>
-          </div>
-          <div class="field-row" style="margin-top:10px;">
-            <div class="field">
-              <label for="cfgDevOrg">Organization</label>
-              <input type="text" id="cfgDevOrg" placeholder="My Studio" value="Independent">
-            </div>
-            <div class="field">
-              <label for="cfgDevCountry">Country Code (2-letter)</label>
-              <input type="text" id="cfgDevCountry" placeholder="PH / US" value="US" maxlength="2">
-            </div>
-          </div>
-          <div class="field-row" style="margin-top:10px;">
-            <div class="field">
-              <label for="cfgVersionName">Version Name</label>
-              <input type="text" id="cfgVersionName" value="1.0.0" placeholder="1.0.0">
-            </div>
-            <div class="field">
-              <label for="cfgVersionCode">Version Code</label>
-              <input type="number" id="cfgVersionCode" value="1" min="1">
-            </div>
-          </div>
-          <div class="field" style="margin-top:10px;">
-            <label for="cfgPlayAdiSnippet">Google Play Console Developer ADI / Verification Code (Optional)</label>
-            <textarea id="cfgPlayAdiSnippet" style="min-height:56px;" placeholder="Paste your Google Play Console App Device Integrity (ADI) registration snippet or verified developer ID so Play Protect recognizes your verified publisher account..."></textarea>
-          </div>
-          <div style="margin-top:12px;">
-            <label class="toggle-row">
-              <div>
-                <div class="toggle-title">R8 Bytecode Obfuscation &amp; Resource Shrinking</div>
-                <div class="toggle-sub">Scrambles Java classes/methods, strips logs &amp; line numbers against JADX/Apktool.</div>
-              </div>
-              <input type="checkbox" id="cfgEnableR8" checked>
-            </label>
-            <label class="toggle-row">
-              <div>
-                <div class="toggle-title">AES-256-GCM + WebAssembly (<code>sp_guard.wasm</code>) Config Encryption</div>
-                <div class="toggle-sub">Encrypts app config tokens with AES-256-GCM &amp; bundles a compiled WASM origin guard.</div>
-              </div>
-              <input type="checkbox" id="cfgEnableWasmEncrypt" checked>
-            </label>
-            <label class="toggle-row">
-              <div>
-                <div class="toggle-title">
-                  Zero-<code>.env</code> APK Guard &amp; Receiver-Only Mode
-                  <span id="btnReceiverHelp" class="sp-help-circle" title="How Receiver-Only security works">?</span>
-                </div>
-                <div class="toggle-sub">Purges any <code>.env*</code> / <code>*.jks</code> at build time, sets <code>allowBackup="false"</code> &amp; HTTPS-only network policy.</div>
-              </div>
-              <input type="checkbox" id="cfgZeroEnvHardening" checked>
-            </label>
-            <div id="receiverHelpPopover" class="sp-help-popover">
-              <strong>Receiver-Only Security Model (Why no <code>.env</code> is inside the APK):</strong><br>
-              &bull; Your mobile app acts as a <strong>receiver</strong> — it reads public/user data from your server and never holds private admin keys.<br>
-              &bull; If a user needs to <strong>send/write data</strong>, the device must be authenticated (e.g., <strong>Google / Firebase Auth JWT</strong>) and your backend server (Render.com or local LAN server) verifies that token before writing to the database.<br>
-              &bull; Unauthenticated devices can only receive allowed data — they cannot modify your web app or database even if someone decompiles the APK.
-            </div>
-          </div>
-          <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:#F4F3EE;border:1px solid #E2DFD5;font-size:11px;color:#52525B;line-height:1.45;">
-            <strong>Keystore &amp; Secret Safety:</strong> Your release signing key (<code>release-key.jks</code> + <code>keystore.properties</code>) is generated locally on your PC and automatically excluded from the APK and Git. Private backend keys (Service Role / DB passwords) should always stay on your server (Render.com), never inside any APK.
-          </div>
-        </div>
-
-        <div class="field-group">
-          <h3>Phone Connection Method</h3>
+          <h3>Phone Connection</h3>
           <div class="field">
-            <label for="cfgAdbMode">ADB Connection</label>
+            <label for="cfgAdbMode">Connection Type</label>
             <select id="cfgAdbMode">
-              <option value="wired">Wired USB (Plug in phone with USB Debugging ON)</option>
-              <option value="wireless">Wireless ADB (Wi-Fi IP:PORT — no cable needed)</option>
+              <option value="wired">USB Cable (Plug in phone with USB Debugging ON)</option>
+              <option value="wireless">Wi-Fi Wireless (No cable needed)</option>
             </select>
           </div>
-          <div id="wirelessAdbFields" style="display:none;">
+          <div id="wirelessAdbFields" style="display:none;margin-top:10px;">
             <div class="field">
-              <label for="cfgAdbAddress">Wireless ADB IP:PORT (from Developer Options &rarr; Wireless Debugging)</label>
+              <label for="cfgAdbAddress">Phone Wi-Fi IP &amp; Port</label>
               <input type="text" id="cfgAdbAddress" placeholder="192.168.1.42:5555">
             </div>
-            <div class="field-row">
+            <div class="field-row" style="margin-top:8px;">
               <div class="field">
-                <label for="cfgAdbPairAddr">Pairing IP:PORT (First-time only)</label>
+                <label for="cfgAdbPairAddr">Pairing IP &amp; Port (First time)</label>
                 <input type="text" id="cfgAdbPairAddr" placeholder="192.168.1.42:37123">
               </div>
               <div class="field">
-                <label for="cfgAdbPairCode">6-Digit Pairing Code</label>
+                <label for="cfgAdbPairCode">6-Digit Code</label>
                 <input type="text" id="cfgAdbPairCode" placeholder="123456">
               </div>
             </div>
           </div>
         </div>
 
+        <details class="adv-dropdown">
+          <summary>
+            <span>Advanced Signing &amp; Security</span>
+            <span class="adv-dropdown-right">
+              <span class="adv-badge">Auto-enabled</span>
+              <span class="adv-chevron">&#9662;</span>
+            </span>
+          </summary>
+          <div class="adv-dropdown-body">
+            <div class="field-row" style="margin-top:10px;">
+              <div class="field">
+                <label for="cfgBuildType">Build Type</label>
+                <select id="cfgBuildType">
+                  <option value="release">Release App (Signed &amp; Protected)</option>
+                  <option value="debug">Test Build (Faster)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="cfgDevName">Publisher Name</label>
+                <input type="text" id="cfgDevName" placeholder="Your Name or Studio" value="StylePeek Developer">
+              </div>
+            </div>
+            <div class="field-row" style="margin-top:10px;">
+              <div class="field">
+                <label for="cfgDevOrg">Organization</label>
+                <input type="text" id="cfgDevOrg" placeholder="Independent" value="Independent">
+              </div>
+              <div class="field">
+                <label for="cfgDevCountry">Country (2 letters)</label>
+                <input type="text" id="cfgDevCountry" placeholder="US / PH" value="US" maxlength="2">
+              </div>
+            </div>
+            <div class="field-row" style="margin-top:10px;">
+              <div class="field">
+                <label for="cfgVersionName">Version</label>
+                <input type="text" id="cfgVersionName" value="1.0.0" placeholder="1.0.0">
+              </div>
+              <div class="field">
+                <label for="cfgVersionCode">Build Number</label>
+                <input type="number" id="cfgVersionCode" value="1" min="1">
+              </div>
+            </div>
+            <div class="field" style="margin-top:10px;">
+              <label for="cfgPlayAdiSnippet">Google Play Developer ID (Optional)</label>
+              <textarea id="cfgPlayAdiSnippet" style="min-height:48px;" placeholder="Optional Play Console verification code..."></textarea>
+            </div>
+            <div style="margin-top:10px;">
+              <label class="toggle-row">
+                <div>
+                  <div class="toggle-title">Protect App Code</div>
+                  <div class="toggle-sub">Shrinks and scrambles app code so it's harder to reverse-engineer.</div>
+                </div>
+                <input type="checkbox" id="cfgEnableR8" checked>
+              </label>
+              <label class="toggle-row">
+                <div>
+                  <div class="toggle-title">Encrypt App Config</div>
+                  <div class="toggle-sub">Locks app tokens with AES-256 encryption and a WASM guard.</div>
+                </div>
+                <input type="checkbox" id="cfgEnableWasmEncrypt" checked>
+              </label>
+              <label class="toggle-row">
+                <div>
+                  <div class="toggle-title">
+                    Block Secret Leaks (Receiver-Only)
+                    <span id="btnReceiverHelp" class="sp-help-circle" title="How Receiver-Only security works">?</span>
+                  </div>
+                  <div class="toggle-sub">Keeps private keys out of the APK and enforces HTTPS-only server calls.</div>
+                </div>
+                <input type="checkbox" id="cfgZeroEnvHardening" checked>
+              </label>
+              <div id="receiverHelpPopover" class="sp-help-popover">
+                <strong>How Receiver-Only works:</strong><br>
+                &bull; Your phone app never stores private server passwords or <code>.env</code> secrets.<br>
+                &bull; To send or save data, users sign in (e.g. Google/Firebase) and your server verifies them first.
+              </div>
+            </div>
+          </div>
+        </details>
+
         <button type="button" id="btnDownloadAndroidZip" class="btn-primary">
-          Build &amp; Download Android Project + 1-Click Phone Installer (.ZIP)
+          Build &amp; Download App (.ZIP)
         </button>
-        <div id="buildStatus" class="status-pill"></div>
+
+        <div id="buildProgressWrap" class="build-progress-box">
+          <div class="build-progress-top">
+            <span id="buildProgressText">Starting build...</span>
+            <span id="buildProgressPct" class="build-progress-pct">0%</span>
+          </div>
+          <div class="build-progress-track">
+            <div id="buildProgressFill" class="build-progress-fill"></div>
+          </div>
+          <div class="build-steps">
+            <span id="bpStep1" class="build-step">1. Capture site</span>
+            <span id="bpStep2" class="build-step">2. Package app</span>
+            <span id="bpStep3" class="build-step">3. Downloaded &rarr; Run .bat to install on phone</span>
+          </div>
+        </div>
+        <div id="buildStatus" class="status-pill" style="display:none;"></div>
       </section>
     </main>
 
