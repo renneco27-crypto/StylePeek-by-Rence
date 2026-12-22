@@ -187,11 +187,15 @@ const server = http.createServer((req, res) => {
 
         const ps1Path = path.join(buildDir, "install_to_phone.ps1");
         if (process.platform === "win32") {
-          // Open a visible PowerShell window that compiles with shared Gradle cache & auto-installs once phone is plugged in
-          const child = spawn("cmd.exe", [
-            "/c", "start", `"StylePeek Android Build - ${appName || packageId}"`,
-            "powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", ps1Path
-          ], { cwd: buildDir, detached: true, stdio: "ignore" });
+          // Launch a visible foreground PowerShell window safely (no cmd.exe `&` parsing bugs with app names like "Design & Development")
+          const escPs = (s) => String(s).replace(/'/g, "''");
+          const launchCmd = `Start-Process -FilePath 'powershell.exe' -WorkingDirectory '${escPs(buildDir)}' -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File','${escPs(ps1Path)}')`;
+          const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", launchCmd], {
+            cwd: buildDir,
+            detached: true,
+            stdio: "ignore",
+            windowsHide: true
+          });
           child.unref();
         }
 
