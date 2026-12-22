@@ -117,10 +117,30 @@
 
   function findPrimaryContentRoots() {
     const roots = new Set();
-    const mainEl = document.querySelector('main, [role="main"], #app, #root, #__next, #___gatsby');
+    const mainEl = document.querySelector('main, [role="main"], #main, #app, #root, #__next, #___gatsby');
     if (mainEl) roots.add(mainEl);
     document.querySelectorAll('canvas[data-stylepeek-primary-canvas="true"]').forEach(c => roots.add(c));
     return roots;
+  }
+
+  function isRealSiteLayoutPanel(el, rect, vw, vh, isModalSemantic) {
+    if (isModalSemantic) return false;
+    const tag = el.tagName;
+    const role = (el.getAttribute && el.getAttribute("role")) || "";
+    if (tag === "HEADER" || tag === "NAV" || tag === "ASIDE" || tag === "FOOTER" ||
+        role === "navigation" || role === "banner" || role === "complementary" || role === "contentinfo") {
+      return true;
+    }
+    // Never treat an element that owns the page's primary <h1> or <nav> as a disposable popup
+    if (el.querySelector && el.querySelector("h1, nav, [role='navigation']")) {
+      return true;
+    }
+    // Never treat a docked full-height split-screen / sidebar column (e.g. Framer/Webflow fixed sidebars) as a popup
+    const isFullHeightColumn = rect.height >= vh * 0.72 && rect.width <= vw * 0.58 && (rect.left <= 16 || rect.right >= vw - 16);
+    if (isFullHeightColumn) {
+      return true;
+    }
+    return false;
   }
 
   function findFloatingOverlayRoot(el, primaryRoots, vw, vh) {
@@ -142,21 +162,34 @@
       const isModalSemantic = curr.matches && curr.matches(
         'dialog[open], [role="dialog"], [role="alertdialog"], [aria-modal="true"], ' +
         '[class*="modal" i], [class*="popup" i], [class*="cookie" i], [class*="consent" i], ' +
-        '[class*="overlay" i], [class*="paywall" i], [id*="cookie" i], [id*="consent" i]'
+        '[class*="overlay" i], [class*="paywall" i], [class*="interstitial" i], ' +
+        '[id*="cookie" i], [id*="consent" i], [id*="onetrust" i], [id*="cybot" i]'
       );
 
-      if (pos === "fixed" || pos === "sticky" ||
-          (pos === "absolute" && (zIndex >= 50 || isModalSemantic)) ||
-          curr.tagName === "DIALOG") {
+      // Position:sticky is almost always real page layout (sticky sidebars/headers/scroll panels), never a popup unless semantically a modal.
+      // Non-semantic position:fixed elements must have high z-index (>= 100) AND not be a legitimate site sidebar/nav/hero panel.
+      const isFloatingCandidate =
+        curr.tagName === "DIALOG" ||
+        (isModalSemantic && (pos === "fixed" || pos === "absolute" || pos === "sticky")) ||
+        (pos === "fixed" && !Number.isNaN(zIndex) && zIndex >= 100) ||
+        (pos === "absolute" && !Number.isNaN(zIndex) && zIndex >= 500);
+
+      if (isFloatingCandidate) {
         const rect = curr.getBoundingClientRect();
         const isStandardTopNavbar =
           (curr.tagName === "HEADER" || curr.tagName === "NAV" || curr.getAttribute("role") === "navigation") &&
           !isModalSemantic &&
           rect.top <= 5 &&
-          rect.height <= vh * 0.07;
+          rect.height <= vh * 0.12;
 
-        if (!isStandardTopNavbar) {
-          highestFloatingAncestor = curr;
+        if (!isStandardTopNavbar && !isRealSiteLayoutPanel(curr, rect, vw, vh, isModalSemantic)) {
+          // For non-semantic fixed/absolute containers, require that it actually blocks the viewport center or has a dismiss control
+          const coversCenter =
+            rect.left <= vw * 0.5 && rect.right >= vw * 0.5 &&
+            rect.top <= vh * 0.5 && rect.bottom >= vh * 0.5;
+          if (isModalSemantic || coversCenter || findSafeDismissButtons(curr).length > 0) {
+            highestFloatingAncestor = curr;
+          }
         }
       }
 
