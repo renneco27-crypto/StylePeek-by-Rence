@@ -16,11 +16,14 @@ const RULES_DIR = path.resolve(__dirname, "..", "rules");
 
 const SOURCES = {
   ads: [
-    // High-signal curated ad/tracker server list FIRST so major networks are never truncated by long-tail domains
+    // High-signal curated ad/tracker server lists FIRST (Peter Lowe + uBlock Origin uAssets + EasyList)
     "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+    "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
+    "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
     "https://easylist.to/easylist/easylist.txt"
   ],
   privacy: [
+    "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
     "https://easylist.to/easylist/easyprivacy.txt"
   ]
 };
@@ -189,7 +192,9 @@ async function buildRulesets() {
     { id: 5, priority: 2, action: { type: "block" }, condition: { urlFilter: "||redditstatic.com/ads/", resourceTypes: ALL_SUB_TYPES } },
     { id: 6, priority: 2, action: { type: "block" }, condition: { urlFilter: "*/matomo.js*", resourceTypes: ALL_SUB_TYPES } },
     { id: 7, priority: 2, action: { type: "block" }, condition: { urlFilter: "*/piwik.js*", resourceTypes: ALL_SUB_TYPES } },
-    { id: 8, priority: 2, action: { type: "block" }, condition: { urlFilter: "*/matomo.php*", resourceTypes: ALL_SUB_TYPES } }
+    { id: 8, priority: 2, action: { type: "block" }, condition: { urlFilter: "*/matomo.php*", resourceTypes: ALL_SUB_TYPES } },
+    // Official EasyPrivacy *$ping,third-party rule: blocks ALL third-party background tracking beacons natively in C++!
+    { id: 9, priority: 2, action: { type: "block" }, condition: { domainType: "thirdParty", resourceTypes: ["ping"] } }
   ];
 
   let pId = 10;
