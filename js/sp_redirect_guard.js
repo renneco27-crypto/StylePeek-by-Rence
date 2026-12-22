@@ -57,13 +57,21 @@
     }
     if (stealthGraceStarted) return;
     stealthGraceStarted = true;
-    // Leave bait elements unhidden in normal layout flow for 1s so offsetParent & bounding rect checks pass,
+    // Leave bait elements unhidden in normal layout flow until DOMContentLoaded + 2s so offsetParent & hydration checks pass,
     // then remove data-sp-ad-stealth so all 2,500+ cosmetic rules collapse them immediately!
     docEl.dataset.spAdStealth = "1";
     document.getElementById("sp-stealth-css")?.remove();
-    stealthTimer = setTimeout(() => {
-      delete docEl.dataset.spAdStealth;
-    }, 1000);
+    const startPurgeTimer = () => {
+      clearTimeout(stealthTimer);
+      stealthTimer = setTimeout(() => {
+        delete docEl.dataset.spAdStealth;
+      }, 2000);
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", startPurgeTimer, { once: true });
+    } else {
+      startPurgeTimer();
+    }
   }
 
   // Synchronous document_start hydration (ON by default unless explicitly toggled OFF)
@@ -118,10 +126,58 @@
     });
   }
 
+  const LONG_VIDEO_SECONDS = 120;
+
+  function hasProtectedLongVideo(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.tagName === "VIDEO") {
+      return el.dataset?.spProtectedVideo === "1" || (Number.isFinite(el.duration) && el.duration > LONG_VIDEO_SECONDS);
+    }
+    try {
+      const videos = el.querySelectorAll?.("video");
+      if (!videos || videos.length === 0) return false;
+      for (let i = 0; i < videos.length; i++) {
+        const v = videos[i];
+        if (v.dataset?.spProtectedVideo === "1" || (Number.isFinite(v.duration) && v.duration > LONG_VIDEO_SECONDS)) {
+          return true;
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  function evaluateVideoDuration(video) {
+    if (!video || video.nodeType !== 1 || video.tagName !== "VIDEO") return;
+    try {
+      const dur = video.duration;
+      if (Number.isFinite(dur) && dur > LONG_VIDEO_SECONDS) {
+        video.dataset.spProtectedVideo = "1";
+        let cur = video;
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          if (cur.dataset?.spOverlayHidden === "1") {
+            cur.style.removeProperty("display");
+            cur.style.removeProperty("pointer-events");
+            delete cur.dataset.spOverlayHidden;
+          }
+          cur = cur.parentElement;
+        }
+      } else if (Number.isFinite(dur) && dur > 0 && dur <= LONG_VIDEO_SECONDS) {
+        delete video.dataset.spProtectedVideo;
+      }
+    } catch {}
+  }
+
+  document.addEventListener("loadedmetadata", (e) => evaluateVideoDuration(e.target), true);
+  document.addEventListener("durationchange", (e) => evaluateVideoDuration(e.target), true);
+  document.addEventListener("DOMContentLoaded", () => {
+    try { document.querySelectorAll("video").forEach(evaluateVideoDuration); } catch {}
+  }, { once: true });
+
   // 2. Narrow capture-phase neutralizer for invisible full-screen clickjacking overlays (e.g. streaming portals)
   function isInvisibleClickjackOverlay(el) {
     if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement) return false;
     if (el.id && el.id.startsWith("sp-")) return false;
+    if (hasProtectedLongVideo(el) || el.closest?.('[data-sp-protected-video="1"]')) return false;
     try {
       const cs = getComputedStyle(el);
       const pos = cs.position;
@@ -177,6 +233,7 @@
   function isDynamicAdOverlay(el) {
     if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement) return false;
     if (el.id && el.id.startsWith("sp-")) return false;
+    if (hasProtectedLongVideo(el)) return false;
     try {
       const cs = getComputedStyle(el);
       if (cs.display === "none" || cs.visibility === "hidden") return false;
@@ -209,6 +266,7 @@
       for (let i = 0; i < candidates.length; i++) {
         const el = candidates[i];
         if (isDynamicAdOverlay(el)) {
+          el.dataset.spOverlayHidden = "1";
           el.style.setProperty("display", "none", "important");
           el.style.setProperty("pointer-events", "none", "important");
         }

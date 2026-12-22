@@ -117,7 +117,7 @@ yt-mealbar-promo-renderer,
 .an-sponsored,
 [class*="sg-popup-overlay"],
 [id^="__clb-"]
-) {
+):not([data-sp-protected-video="1"]):not(:has(video[data-sp-protected-video="1"])) {
   display: none !important;
   visibility: hidden !important;
   height: 0 !important;
