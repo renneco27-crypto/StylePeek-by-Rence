@@ -969,6 +969,8 @@
             });
             // Preserve import.meta.url inside blob: modules so new URL('./asset', import.meta.url) resolves cleanly
             txt=txt.replace(/\\bimport\\.meta\\.url\\b/g,JSON.stringify(k));
+            // Strip sourcemap comments to prevent harmless .mjs.map 404 noise in DevTools
+            txt=txt.replace(/\\/\\/#\\s*sourceMappingURL=[^\\r\\n]*/g,"");
           }
           var bu=URL.createObjectURL(new Blob([txt],{type:"text/javascript"}));
           imImports[k]=bu;
