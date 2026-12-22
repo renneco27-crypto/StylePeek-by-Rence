@@ -1278,6 +1278,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     sendResponse({ ok: true, stealth: adStealthGlobalEnabled });
     return false;
   }
+  if (msg.action === "injectCosmeticCss") {
+    const tabId = sender?.tab?.id;
+    const frameId = typeof sender?.frameId === "number" ? sender.frameId : 0;
+    if (!tabId) { sendResponse({ ok: false }); return false; }
+    chrome.scripting.insertCSS({
+      target: { tabId, frameIds: [frameId] },
+      files: ["css/sp_cosmetic_block.css", "css/sp_cosmetic_upstream.css"],
+      origin: "USER"
+    }).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
+    return true;
+  }
   if (msg.action === "toggleRedirectLock") {
     const tabId = msg.tabId || sender?.tab?.id;
     if (!tabId) { sendResponse({ ok: false }); return false; }

@@ -39,9 +39,21 @@
     }
   }
 
-  // Hydrate initial global stealth state synchronously at document_start (1s purge)
+  // Hydrate initial global stealth state synchronously at document_start (2s post-DOMContentLoaded purge)
   let stealthTimer = null;
   let stealthGraceStarted = false;
+  let cosmeticCssInjected = false;
+
+  function requestCosmeticCssInjection() {
+    if (cosmeticCssInjected) return;
+    cosmeticCssInjected = true;
+    try {
+      chrome.runtime?.sendMessage?.({ action: "injectCosmeticCss" }, () => {
+        void chrome.runtime?.lastError;
+      });
+    } catch {}
+  }
+
   function applyAdStealthGrace(enabled) {
     const docEl = document.documentElement;
     if (!docEl) return;
@@ -53,18 +65,21 @@
       stealthGraceStarted = false;
       delete docEl.dataset.spAdStealth;
       document.getElementById("sp-stealth-css")?.remove();
+      requestCosmeticCssInjection();
       return;
     }
     if (stealthGraceStarted) return;
     stealthGraceStarted = true;
     // Leave bait elements unhidden in normal layout flow until DOMContentLoaded + 2s so offsetParent & hydration checks pass,
-    // then remove data-sp-ad-stealth so all 2,500+ cosmetic rules collapse them immediately!
+    // then remove data-sp-ad-stealth and inject all 2,500+ cosmetic rules via chrome.scripting.insertCSS!
     docEl.dataset.spAdStealth = "1";
     document.getElementById("sp-stealth-css")?.remove();
     const startPurgeTimer = () => {
       clearTimeout(stealthTimer);
       stealthTimer = setTimeout(() => {
         delete docEl.dataset.spAdStealth;
+        requestCosmeticCssInjection();
+        sweepDynamicAdOverlays();
       }, 2000);
     };
     if (document.readyState === "loading") {
@@ -259,6 +274,7 @@
   let sweepScheduled = false;
   function sweepDynamicAdOverlays() {
     sweepScheduled = false;
+    if (document.documentElement?.dataset?.spAdStealth === "1") return;
     const root = document.body || document.documentElement;
     if (!root) return;
     try {
