@@ -1286,53 +1286,66 @@ async function initGlobalStealth() {
   await syncAdBlockerMasterState(adBlockerMasterEnabled);
 }
 
-initGlobalStealth();
+let stealthInitPromise = initGlobalStealth();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return false;
   if (msg.action === "toggleAdBlocker") {
-    const tabId = msg.tabId || sender?.tab?.id;
-    const nextEnabled = typeof msg.enabled === "boolean" ? msg.enabled : !adBlockerMasterEnabled;
-    adBlockerMasterEnabled = nextEnabled;
-    chrome.storage.local.set({ spAdBlockerEnabled: nextEnabled }).catch(() => {});
-    syncAdBlockerMasterState(nextEnabled).then(() => {
-      if (tabId) {
-        chrome.tabs.sendMessage(tabId, { action: "setAdBlockerState", enabled: nextEnabled }).catch(() => {});
-      }
+    stealthInitPromise.then(async () => {
+      const nextEnabled = typeof msg.enabled === "boolean" ? msg.enabled : !adBlockerMasterEnabled;
+      adBlockerMasterEnabled = nextEnabled;
+      await chrome.storage.local.set({ spAdBlockerEnabled: nextEnabled }).catch(() => {});
+      await syncAdBlockerMasterState(nextEnabled);
+      try {
+        const tabs = await chrome.tabs.query({});
+        for (const t of tabs) {
+          if (t?.id) {
+            chrome.tabs.sendMessage(t.id, { action: "setAdBlockerState", enabled: nextEnabled }).catch(() => {});
+          }
+        }
+      } catch {}
       sendResponse({ ok: true, enabled: nextEnabled });
     });
     return true;
   }
   if (msg.action === "getAdBlockerStatus") {
-    sendResponse({ ok: true, enabled: adBlockerMasterEnabled });
-    return false;
+    stealthInitPromise.then(() => sendResponse({ ok: true, enabled: adBlockerMasterEnabled }));
+    return true;
   }
   if (msg.action === "toggleAdStealth") {
     const tabId = msg.tabId || sender?.tab?.id;
-    const nextStealth = typeof msg.stealth === "boolean" ? msg.stealth : !adStealthGlobalEnabled;
-    adStealthGlobalEnabled = nextStealth;
-    chrome.storage.local.set({ spAdStealthGlobal: nextStealth }).catch(() => {});
-    syncGlobalStealthDnrRules(adBlockerMasterEnabled && nextStealth);
-    if (tabId) {
-      chrome.tabs.sendMessage(tabId, { action: "setAdStealthState", stealth: nextStealth }).catch(() => {});
-    }
-    sendResponse({ ok: true, stealth: nextStealth });
-    return false;
+    stealthInitPromise.then(async () => {
+      const nextStealth = typeof msg.stealth === "boolean" ? msg.stealth : !adStealthGlobalEnabled;
+      adStealthGlobalEnabled = nextStealth;
+      await chrome.storage.local.set({ spAdStealthGlobal: nextStealth }).catch(() => {});
+      await syncGlobalStealthDnrRules(adBlockerMasterEnabled && nextStealth);
+      if (tabId) {
+        chrome.tabs.sendMessage(tabId, { action: "setAdStealthState", stealth: nextStealth }).catch(() => {});
+      }
+      sendResponse({ ok: true, stealth: nextStealth });
+    });
+    return true;
   }
   if (msg.action === "getAdStealthStatus") {
-    sendResponse({ ok: true, stealth: adStealthGlobalEnabled });
-    return false;
+    stealthInitPromise.then(() => sendResponse({ ok: true, stealth: adStealthGlobalEnabled }));
+    return true;
   }
   if (msg.action === "injectCosmeticCss") {
-    if (!adBlockerMasterEnabled) { sendResponse({ ok: false }); return false; }
     const tabId = sender?.tab?.id;
     const frameId = typeof sender?.frameId === "number" ? sender.frameId : 0;
-    if (!tabId) { sendResponse({ ok: false }); return false; }
-    chrome.scripting.insertCSS({
-      target: { tabId, frameIds: [frameId] },
-      files: ["css/sp_cosmetic_block.css", "css/sp_cosmetic_upstream.css"],
-      origin: "USER"
-    }).then(() => sendResponse({ ok: true })).catch(() => sendResponse({ ok: false }));
+    stealthInitPromise.then(async () => {
+      if (!adBlockerMasterEnabled || !tabId) { sendResponse({ ok: false }); return; }
+      try {
+        await chrome.scripting.insertCSS({
+          target: { tabId, frameIds: [frameId] },
+          files: ["css/sp_cosmetic_block.css", "css/sp_cosmetic_upstream.css"],
+          origin: "USER"
+        });
+        sendResponse({ ok: true });
+      } catch {
+        sendResponse({ ok: false });
+      }
+    });
     return true;
   }
   if (msg.action === "toggleRedirectLock") {
