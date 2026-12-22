@@ -940,6 +940,40 @@ ${brickMarkup}
     if (window.showToast) window.showToast(`Saved ${filename} (${bricks.length} picked items)`);
   }
 
+  function isTypingElement(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    return Boolean(el.isContentEditable);
+  }
+
+  function togglePickPause() {
+    if (!active || !barEl) return;
+    pickPaused = !pickPaused;
+    const pBtn = barEl.querySelector("#sp-curator-pause");
+    const dot = barEl.querySelector(".sp-cur-dot");
+    if (pBtn) {
+      pBtn.classList.toggle("paused", pickPaused);
+      pBtn.textContent = pickPaused ? "Resume Pick" : "Pause";
+    }
+    if (dot) dot.style.setProperty("background", pickPaused ? "#F59E0B" : "#10B981", "important");
+    if (pickPaused && hoverRingEl) hoverRingEl.style.display = "none";
+    updateBarText();
+  }
+
+  function handleSpaceKey(e) {
+    if (!active) return;
+    if (e.code !== "Space" && e.key !== " ") return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isTypingElement(document.activeElement) || isTypingElement(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+    if (e.type === "keydown" && !e.repeat) {
+      togglePickPause();
+    }
+  }
+
   function stopMediaCurator() {
     active = false;
     window.removeEventListener("pointermove", onPointerMove, true);
@@ -947,6 +981,9 @@ ${brickMarkup}
     window.removeEventListener("mousedown", interceptClientClick, true);
     window.removeEventListener("click", interceptClientClick, true);
     window.removeEventListener("scroll", onScroll, true);
+    window.removeEventListener("keydown", handleSpaceKey, true);
+    window.removeEventListener("keypress", handleSpaceKey, true);
+    window.removeEventListener("keyup", handleSpaceKey, true);
     if (domObserver) { domObserver.disconnect(); domObserver = null; }
     clearTimeout(scrollIdleTimer);
     if (barEl) { barEl.remove(); barEl = null; }
@@ -1054,7 +1091,7 @@ ${brickMarkup}
       <span class="sp-cur-dot"></span>
       <strong id="sp-cur-count">0 picked</strong>
       <span id="sp-cur-meta" class="sp-cur-meta">Low-RAM active</span>
-      <button type="button" id="sp-curator-pause" title="Pause picking so you can click site buttons normally (or hold Alt)">Pause</button>
+      <button type="button" id="sp-curator-pause" title="Pause or Resume picking (Spacebar, or hold Alt)">Pause</button>
       <button type="button" id="sp-curator-dl-vid" title="Download the currently visible/hovered rendered video (.mp4 / .webm)" style="background:#3B82F6 !important;color:#FFFFFF !important;">⬇ Video</button>
       <button type="button" id="sp-curator-save" title="Download brick-by-brick curated .HTML">Save .HTML</button>
       <button type="button" id="sp-curator-close" title="Exit Pick & Record Media">✕</button>
@@ -1063,16 +1100,7 @@ ${brickMarkup}
     makeBarDraggable(barEl);
     loadSavedBarPosition(barEl);
 
-    barEl.querySelector("#sp-curator-pause").addEventListener("click", () => {
-      pickPaused = !pickPaused;
-      const pBtn = barEl.querySelector("#sp-curator-pause");
-      const dot = barEl.querySelector(".sp-cur-dot");
-      pBtn.classList.toggle("paused", pickPaused);
-      pBtn.textContent = pickPaused ? "Resume Pick" : "Pause";
-      if (dot) dot.style.setProperty("background", pickPaused ? "#F59E0B" : "#10B981", "important");
-      if (pickPaused && hoverRingEl) hoverRingEl.style.display = "none";
-      updateBarText();
-    });
+    barEl.querySelector("#sp-curator-pause").addEventListener("click", togglePickPause);
     barEl.querySelector("#sp-curator-dl-vid").addEventListener("click", () => {
       const targetVid = (hoveredMedia && hoveredMedia.tagName === "VIDEO") ? hoveredMedia : null;
       downloadRenderedVideo(targetVid);
@@ -1085,6 +1113,9 @@ ${brickMarkup}
     window.addEventListener("mousedown", interceptClientClick, true);
     window.addEventListener("click", interceptClientClick, true);
     window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("keydown", handleSpaceKey, true);
+    window.addEventListener("keypress", handleSpaceKey, true);
+    window.addEventListener("keyup", handleSpaceKey, true);
 
     domObserver = new MutationObserver(() => {
       if (!scrollRaf) {
