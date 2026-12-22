@@ -178,6 +178,7 @@
         }
       } else if (Number.isFinite(dur) && dur > 0 && dur <= LONG_VIDEO_SECONDS) {
         delete video.dataset.spProtectedVideo;
+        scheduleOverlaySweep();
       }
     } catch {}
   }
@@ -271,7 +272,123 @@
     return false;
   }
 
+  function isFloatingMediaAd(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const tag = el.tagName;
+    if (tag === "HTML" || tag === "BODY" || tag === "HEADER" || tag === "NAV" || tag === "FOOTER" || tag === "MAIN" || tag === "ARTICLE" || tag === "DIALOG") {
+      return false;
+    }
+    if (el.id && el.id.startsWith("sp-")) return false;
+    if (hasProtectedLongVideo(el)) return false;
+    if (
+      el.matches?.('[role="dialog"], [role="navigation"], [role="banner"], [role="toolbar"], [role="menu"]') ||
+      el.closest?.('nav, header, footer, [role="dialog"], [role="navigation"], [role="banner"], [role="toolbar"], [role="menu"]')
+    ) {
+      return false;
+    }
+    try {
+      if (el.querySelector?.("input, textarea, form, [contenteditable='true']")) return false;
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") return false;
+      const z = parseInt(cs.zIndex, 10);
+      if (Number.isNaN(z) || z < 20) return false;
+      if (cs.position !== "fixed" && !(cs.position === "sticky" && z >= 50)) return false;
+
+      const r = el.getBoundingClientRect();
+      const vw = window.innerWidth || 1200;
+      const vh = window.innerHeight || 800;
+      // Exclude full-page overlays/modals and tiny UI icons/avatars
+      if (r.width > vw * 0.85 && r.height > vh * 0.65) return false;
+      if (r.width < 110 || r.height < 40) return false;
+      // Exclude top site navbars
+      if (r.top <= 12 && r.width >= vw * 0.7 && r.height <= 110) return false;
+
+      const isCornerOrSideWidget = r.width <= Math.min(560, vw * 0.55) && r.height <= Math.min(420, vh * 0.55);
+      const isBottomStickyBanner = r.bottom >= vh - 36 && r.height >= 45 && r.height <= 140;
+      if (!isCornerOrSideWidget && !isBottomStickyBanner) return false;
+
+      const attrBlob = ((el.id || "") + " " + (typeof el.className === "string" ? el.className : "")).toLowerCase();
+      const hasAdAttr = /\b(sticky[-_]?ad|float[-_]?ad|outstream|corner[-_]?ad|ad[-_]?float|ad[-_]?sticky|ad[-_]?popup|promo[-_]?float|banner[-_]?float|video[-_]?ad|player[-_]?ad|pip[-_]?ad|floating[-_]?video|floating[-_]?banner)\b/i.test(attrBlob);
+      const hasCloseBtn = Boolean(
+        el.querySelector?.('[aria-label*="close" i], [title*="close" i], [class*="close" i], [id*="close" i], button')
+      );
+
+      let hasExternalLink = false;
+      const links = el.querySelectorAll?.("a[href]");
+      if (links && links.length > 0) {
+        for (let i = 0; i < links.length; i++) {
+          try {
+            const rawHref = links[i].getAttribute("href") || "";
+            const u = new URL(links[i].href, location.href);
+            if (u.origin !== location.origin || matchesAdRedirectHost(u.href) || /(\/click|\/redirect|utm_|sponsor|promo|adserver)/i.test(rawHref)) {
+              hasExternalLink = true;
+              break;
+            }
+          } catch {}
+        }
+      }
+
+      // Case A: Floating short video (<= 120s)
+      const videos = el.querySelectorAll?.("video");
+      if (videos && videos.length > 0) {
+        for (let i = 0; i < videos.length; i++) {
+          const v = videos[i];
+          const vr = v.getBoundingClientRect();
+          if (vr.width < 90 || vr.height < 50) continue;
+          if (Number.isFinite(v.duration) && v.duration > 0 && v.duration <= LONG_VIDEO_SECONDS) {
+            return true;
+          }
+          if (Number.isNaN(v.duration) && (hasAdAttr || hasExternalLink || (v.muted && v.autoplay && hasCloseBtn))) {
+            return true;
+          }
+        }
+      }
+
+      // Case B: Floating small GIF or ad image (media-dominant widget)
+      const textLen = (el.innerText || "").trim().length;
+      if (textLen < 120) {
+        const imgs = el.querySelectorAll?.("img");
+        if (imgs && imgs.length > 0) {
+          const boxArea = Math.max(1, r.width * r.height);
+          for (let i = 0; i < imgs.length; i++) {
+            const img = imgs[i];
+            const ir = img.getBoundingClientRect();
+            if (ir.width < 80 || ir.height < 40) continue;
+            if ((ir.width * ir.height) / boxArea < 0.35) continue;
+            const src = (img.currentSrc || img.src || "").toLowerCase();
+            if (/\.gif(\?|$|#)/i.test(src) || hasExternalLink || hasAdAttr || hasCloseBtn) {
+              return true;
+            }
+          }
+        }
+      }
+    } catch {}
+    return false;
+  }
+
+  function hideAdContainer(el) {
+    el.dataset.spOverlayHidden = "1";
+    el.style.setProperty("display", "none", "important");
+    el.style.setProperty("pointer-events", "none", "important");
+    try {
+      const vids = el.querySelectorAll?.("video");
+      if (vids) {
+        for (let i = 0; i < vids.length; i++) {
+          vids[i].muted = true;
+          vids[i].pause();
+        }
+      }
+    } catch {}
+  }
+
   let sweepScheduled = false;
+  function scheduleOverlaySweep() {
+    if (!sweepScheduled) {
+      sweepScheduled = true;
+      requestAnimationFrame(sweepDynamicAdOverlays);
+    }
+  }
+
   function sweepDynamicAdOverlays() {
     sweepScheduled = false;
     if (document.documentElement?.dataset?.spAdStealth === "1") return;
@@ -281,20 +398,16 @@
       const candidates = root.querySelectorAll("div, section, aside, iframe");
       for (let i = 0; i < candidates.length; i++) {
         const el = candidates[i];
-        if (isDynamicAdOverlay(el)) {
-          el.dataset.spOverlayHidden = "1";
-          el.style.setProperty("display", "none", "important");
-          el.style.setProperty("pointer-events", "none", "important");
+        if (el.dataset?.spOverlayHidden === "1") continue;
+        if (isDynamicAdOverlay(el) || isFloatingMediaAd(el)) {
+          hideAdContainer(el);
         }
       }
     } catch {}
   }
 
   const mo = new MutationObserver(() => {
-    if (!sweepScheduled) {
-      sweepScheduled = true;
-      requestAnimationFrame(sweepDynamicAdOverlays);
-    }
+    scheduleOverlaySweep();
   });
   mo.observe(document.documentElement, { childList: true, subtree: true });
 })();
