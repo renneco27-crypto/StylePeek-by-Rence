@@ -1195,7 +1195,7 @@ async function syncTabSessionDnrRule(tabId, locked) {
   } catch {}
 }
 
-const STEALTH_RULE_IDS = [95001, 95002, 95003, 95004];
+const STEALTH_RULE_IDS = [95001, 95002, 95003, 95004, 95005, 95006];
 const STEALTH_DOMAINS = [
   "googlesyndication.com",
   "doubleclick.net",
@@ -1239,6 +1239,18 @@ async function syncGlobalStealthDnrRules(enabled) {
             priority: 10,
             action: { type: "redirect", redirect: { extensionPath: "/rules/noop_frame.html" } },
             condition: { requestDomains: STEALTH_DOMAINS, resourceTypes: ["sub_frame"] }
+          },
+          {
+            id: 95005,
+            priority: 15,
+            action: { type: "allow" },
+            condition: { requestDomains: STEALTH_DOMAINS, requestMethods: ["head"] }
+          },
+          {
+            id: 95006,
+            priority: 15,
+            action: { type: "allow" },
+            condition: { requestDomains: STEALTH_DOMAINS, urlFilter: "*/favicon.ico*", resourceTypes: ["image"] }
           }
         ]
       });

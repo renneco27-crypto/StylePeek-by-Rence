@@ -170,7 +170,13 @@
         while (cur && cur !== document.body && cur !== document.documentElement) {
           if (cur.dataset?.spOverlayHidden === "1") {
             cur.style.removeProperty("display");
+            cur.style.removeProperty("position");
+            cur.style.removeProperty("left");
+            cur.style.removeProperty("top");
+            cur.style.removeProperty("opacity");
             cur.style.removeProperty("pointer-events");
+            cur.style.removeProperty("clip-path");
+            cur.style.removeProperty("z-index");
             delete cur.dataset.spOverlayHidden;
           }
           cur = cur.parentElement;
@@ -367,8 +373,14 @@
 
   function hideAdContainer(el) {
     el.dataset.spOverlayHidden = "1";
-    el.style.setProperty("display", "none", "important");
+    // Render off-screen in memory/DOM so anti-adblock layout checks (offsetParent/offsetHeight) stay valid while invisible on screen
+    el.style.setProperty("position", "absolute", "important");
+    el.style.setProperty("left", "-99999px", "important");
+    el.style.setProperty("top", "-99999px", "important");
+    el.style.setProperty("opacity", "0", "important");
     el.style.setProperty("pointer-events", "none", "important");
+    el.style.setProperty("clip-path", "inset(100%)", "important");
+    el.style.setProperty("z-index", "-2147483647", "important");
     try {
       const vids = el.querySelectorAll?.("video");
       if (vids) {
