@@ -948,26 +948,46 @@ versionCode=$nextVer
 "@ | Set-Content -Path $ksProps -Encoding ASCII
 ` : ""}
 
-# 3. Build ${isRelease ? "Signed Release" : "Debug"} APK
+# Helper: report live status back to StylePeek Android Studio progress bar
+$statusFile = Join-Path $PSScriptRoot "build_status.json"
+function Write-SpStatus([string]$state, [int]$pct, [string]$msg) {
+    try {
+        @{ state = $state; percent = $pct; message = $msg; updatedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress | Set-Content -Path $statusFile -Encoding UTF8
+    } catch {}
+}
+Write-SpStatus "building" 45 "Compiling APK with shared Gradle cache..."
+
+# 3. Build ${isRelease ? "Signed Release" : "Debug"} APK (using persistent build cache + daemon)
+$gradleArgs = @("${gradleTask}", "--build-cache", "--parallel", "--daemon")
 if (Test-Path ".\\gradlew.bat") {
-    & .\\gradlew.bat ${gradleTask}
+    & .\\gradlew.bat @gradleArgs
 } elseif (Get-Command gradle -ErrorAction SilentlyContinue) {
-    gradle ${gradleTask}
+    gradle @gradleArgs
 } else {
+    Write-SpStatus "error" 100 "Gradle wrapper missing. Open android folder in Android Studio once."
     Write-Host "Open the 'android' folder in Android Studio once to generate gradlew, or install Gradle." -ForegroundColor Yellow
     exit 1
 }
+if ($LASTEXITCODE -ne 0) {
+    Write-SpStatus "error" 100 "Gradle build failed (exit $LASTEXITCODE). Check PowerShell window."
+    exit $LASTEXITCODE
+}
 
 $apkPath = Join-Path "$PSScriptRoot\\android" "${apkRelPath}"
-if (-not (Test-Path $apkPath)) { throw "APK not found at $apkPath" }
+if (-not (Test-Path $apkPath)) {
+    Write-SpStatus "error" 100 "APK not found at $apkPath"
+    throw "APK not found at $apkPath"
+}
 
 # 4. Connect Device (${isWireless ? "Wireless ADB" : "Wired USB"})
 ${isWireless ? `
 $target = "${adbTarget}"
 if (-not $target) { $target = Read-Host "Enter phone Wireless ADB IP:PORT (e.g. 192.168.1.42:5555)" }
 ${pairAddr && pairCode ? `& $adb pair "${pairAddr}" "${pairCode}"` : ""}
+Write-SpStatus "waiting_for_device" 75 "Connecting to phone over Wi-Fi ($target)..."
 Write-Host "Connecting via Wireless ADB to $target..." -ForegroundColor Cyan
 & $adb connect $target
+Write-SpStatus "installing" 88 "Installing APK onto phone..."
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
 $installOut = & $adb -s $target install -r $apkPath 2>&1 | Out-String
 $adbExit = $LASTEXITCODE
@@ -976,12 +996,17 @@ if ($adbExit -ne 0 -and $installOut -match "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
     Write-Host "Old test signature detected - migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
     & $adb -s $target uninstall ${pkgId} | Out-Null
     & $adb -s $target install -r $apkPath
-} elseif ($adbExit -ne 0) { throw $installOut }
+} elseif ($adbExit -ne 0) {
+    Write-SpStatus "error" 100 "Install failed: $installOut"
+    throw $installOut
+}
 & $adb -s $target shell monkey -p ${pkgId} -c android.intent.category.LAUNCHER 1
 ` : `
-Write-Host "Plug in your phone via USB (USB Debugging enabled)..." -ForegroundColor Cyan
+Write-SpStatus "waiting_for_device" 75 "APK ready! Plug in your phone via USB to install automatically..."
+Write-Host "APK built! Waiting for your phone via USB (USB Debugging ON)..." -ForegroundColor Cyan
 & $adb devices
 & $adb wait-for-device
+Write-SpStatus "installing" 88 "Phone detected! Installing APK onto your phone..."
 $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
 $installOut = & $adb install -r $apkPath 2>&1 | Out-String
 $adbExit = $LASTEXITCODE
@@ -990,9 +1015,13 @@ if ($adbExit -ne 0 -and $installOut -match "INSTALL_FAILED_UPDATE_INCOMPATIBLE")
     Write-Host "Old test signature detected - migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
     & $adb uninstall ${pkgId} | Out-Null
     & $adb install -r $apkPath
-} elseif ($adbExit -ne 0) { throw $installOut }
+} elseif ($adbExit -ne 0) {
+    Write-SpStatus "error" 100 "Install failed: $installOut"
+    throw $installOut
+}
 & $adb shell monkey -p ${pkgId} -c android.intent.category.LAUNCHER 1
 `}
+Write-SpStatus "done" 100 "Installed and launched ${cfg.appName || "App"} on your phone!"
 Write-Host "Installed and launched ${cfg.appName || "App"} on your phone!" -ForegroundColor Green
 `;
 
@@ -1115,8 +1144,8 @@ pause
     outZip.file("android/app/proguard-rules.pro", buildProguardRules(pkgId));
     outZip.file("android/app/src/main/res/xml/network_security_config.xml", buildNetworkSecurityConfigXml(cfg));
     outZip.file("android/.gitignore", "keystore.properties\n*.jks\n*.keystore\n.env\n.env.*\n.gradle/\nbuild/\napp/build/\n");
-    outZip.file("android/settings.gradle", `rootProject.name = "${escapeJava(fileSlug)}"\ninclude ':app'\n`);
-    outZip.file("android/gradle.properties", "org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n");
+    outZip.file("android/settings.gradle", `rootProject.name = "${escapeJava(fileSlug)}"\ninclude ':app'\nbuildCache {\n    local {\n        directory = new File(System.getProperty('user.home'), '.stylepeek-gradle-cache')\n    }\n}\n`);
+    outZip.file("android/gradle.properties", "org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\norg.gradle.daemon=true\norg.gradle.parallel=true\norg.gradle.caching=true\norg.gradle.configureondemand=true\nandroid.useAndroidX=true\nandroid.enableJetifier=false\n");
 
     if (cfg.googleServicesJson && cfg.googleServicesJson.trim()) {
       outZip.file("android/app/google-services.json", cfg.googleServicesJson.trim());

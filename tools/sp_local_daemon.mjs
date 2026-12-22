@@ -4,9 +4,10 @@
  * Listens strictly on 127.0.0.1:47821 and launches detected Node/Python/PHP dev servers.
  */
 import http from "node:http";
-import { spawn } from "node:child_process";
+import { spawn, execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import os from "node:os";
 
 const PORT = 47821;
 const DEFAULT_CWD = path.resolve(process.argv[2] || process.cwd());
@@ -63,6 +64,39 @@ function openBrowser(url) {
   } catch {}
 }
 
+function findAdbBinary() {
+  const candidates = [
+    path.join(os.homedir(), "AppData", "Local", "Android", "Sdk", "platform-tools", "adb.exe"),
+    path.join(process.env.ANDROID_HOME || "", "platform-tools", "adb.exe"),
+    "adb"
+  ];
+  for (const c of candidates) {
+    if (c === "adb" || (c && fs.existsSync(c))) return c;
+  }
+  return "adb";
+}
+
+function getAdbDevices() {
+  return new Promise((resolve) => {
+    const adb = findAdbBinary();
+    execFile(adb, ["devices"], { timeout: 3000 }, (err, stdout) => {
+      if (err || !stdout) return resolve([]);
+      const lines = stdout.split(/\r?\n/).slice(1);
+      const devices = [];
+      for (const line of lines) {
+        const m = line.trim().match(/^(\S+)\s+(device|unauthorized|offline)$/);
+        if (m) devices.push({ serial: m[1], status: m[2] });
+      }
+      resolve(devices);
+    });
+  });
+}
+
+function getCachedBuildDir(pkgId) {
+  const safe = String(pkgId || "com.stylepeek.app").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) || "app";
+  return path.join(os.homedir(), ".stylepeek-android-builds", safe);
+}
+
 const server = http.createServer((req, res) => {
   res.setHeader("Access-Control-Allow-Origin", "*");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
@@ -76,7 +110,98 @@ const server = http.createServer((req, res) => {
 
   if (req.url === "/health") {
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ ok: true, cwd: DEFAULT_CWD }));
+    res.end(JSON.stringify({ ok: true, cwd: DEFAULT_CWD, androidAutoBuild: true }));
+    return;
+  }
+
+  if (req.method === "GET" && req.url === "/adb-status") {
+    getAdbDevices().then((devices) => {
+      const ready = devices.filter((d) => d.status === "device");
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, connected: ready.length > 0, devices }));
+    });
+    return;
+  }
+
+  if (req.method === "GET" && req.url.startsWith("/android-build-status")) {
+    try {
+      const u = new URL(req.url, `http://127.0.0.1:${PORT}`);
+      const pkg = u.searchParams.get("pkg") || "";
+      const statusPath = path.join(getCachedBuildDir(pkg), "build_status.json");
+      if (!fs.existsSync(statusPath)) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, state: "idle", percent: 0, message: "" }));
+        return;
+      }
+      const raw = fs.readFileSync(statusPath, "utf8").replace(/^\uFEFF/, "");
+      const parsed = JSON.parse(raw);
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, ...parsed }));
+    } catch (err) {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, state: "building", percent: 50, message: "Building APK..." }));
+    }
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/android-build") {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => {
+      try {
+        const bodyStr = Buffer.concat(chunks).toString("utf8");
+        const { packageId, appName, files } = JSON.parse(bodyStr || "{}");
+        if (!packageId || !Array.isArray(files) || files.length === 0) {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Missing packageId or files" }));
+          return;
+        }
+        const buildDir = getCachedBuildDir(packageId);
+        fs.mkdirSync(buildDir, { recursive: true });
+
+        // Sync updated project files into the persistent cached workspace (preserving .gradle & app/build for fast incremental builds!)
+        for (const f of files) {
+          if (!f || !f.path) continue;
+          const cleanRel = f.path.replace(/\\/g, "/").replace(/^\/+/, "");
+          if (cleanRel.includes("..")) continue;
+          const dest = path.join(buildDir, cleanRel);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          const buf = Buffer.from(f.base64 || "", "base64");
+          // Only overwrite if content actually changed so Gradle incremental UP-TO-DATE checks stay hot!
+          let unchanged = false;
+          try {
+            if (fs.existsSync(dest)) {
+              const prev = fs.readFileSync(dest);
+              if (prev.length === buf.length && prev.equals(buf)) unchanged = true;
+            }
+          } catch {}
+          if (!unchanged) fs.writeFileSync(dest, buf);
+        }
+
+        const statusPath = path.join(buildDir, "build_status.json");
+        fs.writeFileSync(
+          statusPath,
+          JSON.stringify({ state: "building", percent: 35, message: `Launching PowerShell cached build for ${appName || packageId}...`, updatedAt: Date.now() }),
+          "utf8"
+        );
+
+        const ps1Path = path.join(buildDir, "install_to_phone.ps1");
+        if (process.platform === "win32") {
+          // Open a visible PowerShell window that compiles with shared Gradle cache & auto-installs once phone is plugged in
+          const child = spawn("cmd.exe", [
+            "/c", "start", `"StylePeek Android Build - ${appName || packageId}"`,
+            "powershell.exe", "-NoExit", "-ExecutionPolicy", "Bypass", "-File", ps1Path
+          ], { cwd: buildDir, detached: true, stdio: "ignore" });
+          child.unref();
+        }
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, buildDir, packageId }));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
     return;
   }
 

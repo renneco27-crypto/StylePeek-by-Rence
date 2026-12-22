@@ -41,6 +41,7 @@
   }
 
   /* ── Sidebar Navigation ── */
+  let autoBuildTriggeredForSession = false;
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".nav-item").forEach((b) => b.classList.remove("active"));
@@ -48,6 +49,10 @@
       btn.classList.add("active");
       const target = $("sec-" + btn.dataset.sec);
       if (target) target.classList.add("active");
+      if (btn.dataset.sec === "deploy" && $("cfgAutoBuild")?.checked && !autoBuildTriggeredForSession) {
+        autoBuildTriggeredForSession = true;
+        setTimeout(() => runAndroidBuild(false), 300);
+      }
     });
   });
 
@@ -517,9 +522,77 @@
     ]);
   }
 
-  $("btnDownloadAndroidZip").addEventListener("click", async () => {
+  let buildInFlight = false;
+  let statusPollTimer = null;
+  let lastPhoneConnected = false;
+
+  async function pollAdbPhoneStatus() {
+    const pill = $("phoneLivePill");
+    const txt = $("phoneLiveText");
+    if (!pill || !txt) return;
+    try {
+      const res = await fetch("http://127.0.0.1:47821/adb-status");
+      if (!res.ok) throw new Error("offline");
+      const data = await res.json();
+      const connected = Boolean(data?.connected);
+      pill.classList.toggle("connected", connected);
+      if (connected) {
+        const serial = data.devices?.find((d) => d.status === "device")?.serial || "Android Phone";
+        txt.textContent = `Phone connected (${serial})`;
+        // If user just plugged in their phone while on Install tab with Auto-Build ON, trigger automatically!
+        if (!lastPhoneConnected && $("sec-deploy")?.classList.contains("active") && $("cfgAutoBuild")?.checked && !buildInFlight && !autoBuildTriggeredForSession) {
+          autoBuildTriggeredForSession = true;
+          runAndroidBuild(false);
+        }
+      } else {
+        txt.textContent = "Waiting for USB phone — plug in anytime";
+      }
+      lastPhoneConnected = connected;
+    } catch {
+      pill.classList.remove("connected");
+      txt.textContent = "Local auto-installer offline (will download .ZIP)";
+    }
+  }
+  pollAdbPhoneStatus();
+  setInterval(pollAdbPhoneStatus, 2500);
+
+  function startBuildStatusPolling(packageId) {
+    if (statusPollTimer) clearInterval(statusPollTimer);
+    statusPollTimer = setInterval(async () => {
+      try {
+        const res = await fetch(`http://127.0.0.1:47821/android-build-status?pkg=${encodeURIComponent(packageId)}`);
+        if (!res.ok) return;
+        const st = await res.json();
+        if (!st || !st.state || st.state === "idle") return;
+        if (st.state === "building") {
+          setBuildProgress(st.percent || 50, st.message || "Building APK with shared cache...", 1, "active");
+        } else if (st.state === "waiting_for_device") {
+          setBuildProgress(st.percent || 75, st.message || "APK ready! Plug in your phone via USB...", 2, "active");
+        } else if (st.state === "installing") {
+          setBuildProgress(st.percent || 90, st.message || "Installing APK onto your phone...", 2, "active");
+        } else if (st.state === "done") {
+          setBuildProgress(100, st.message || "Installed and launched on your phone!", 3, "done");
+          clearInterval(statusPollTimer);
+          statusPollTimer = null;
+          buildInFlight = false;
+          $("btnDownloadAndroidZip").disabled = false;
+        } else if (st.state === "error") {
+          setBuildProgress(100, st.message || "Build failed — check PowerShell window.", 1, "err");
+          clearInterval(statusPollTimer);
+          statusPollTimer = null;
+          buildInFlight = false;
+          $("btnDownloadAndroidZip").disabled = false;
+        }
+      } catch {}
+    }, 1200);
+  }
+
+  async function runAndroidBuild(forceZipOnly = false) {
+    if (buildInFlight) return;
+    buildInFlight = true;
     const btn = $("btnDownloadAndroidZip");
     btn.disabled = true;
+    let handedOffToDaemon = false;
     try {
       const cfg = collectAppConfig();
       const isLocal = isLocalSiteUrl(cfg.targetUrl);
@@ -529,7 +602,7 @@
       // Public https:// websites load directly without slow DOM capture.
       if (isLocal) {
         cfg.mode = "offline";
-        setBuildProgress(15, "Reading local site files...", 1, "active");
+        setBuildProgress(12, "Reading local site files...", 1, "active");
         let capturedHtml = "";
 
         // Fast path: if local file:// is already a saved HTML file, read directly via fetch (<100ms, never hangs!)
@@ -545,9 +618,8 @@
 
         // Fast DOM snapshot from the local tab if fetch didn't read it
         if (!capturedHtml && sourceTabId && typeof chrome !== "undefined" && chrome.scripting) {
-          setBuildProgress(25, "Capturing local site...", 1, "active");
+          setBuildProgress(20, "Capturing local site...", 1, "active");
           try {
-            // Check if tab already has an inlined StylePeek snapshot (#sp-network-replay); if so grab outerHTML immediately
             const [{ result: fastSnap } = {}] = await chrome.scripting.executeScript({
               target: { tabId: sourceTabId },
               func: () => ({
@@ -574,13 +646,43 @@
         }
       } else {
         cfg.mode = "live";
-        setBuildProgress(35, "Live website — skipping local capture...", 2, "active");
+        setBuildProgress(20, "Live website — skipping local capture...", 1, "active");
       }
 
-      setBuildProgress(48, "Generating Android project & app icons...", 2, "active");
-      const { outZip, cleanAppName } = await window.generateOfflineAndroidAppZip(sourceWebZip, cfg);
+      setBuildProgress(30, "Generating Android project & app icons...", 1, "active");
+      const { outZip, cleanAppName, packageId } = await window.generateOfflineAndroidAppZip(sourceWebZip, cfg);
+
+      // Try automatic cached local PowerShell build & phone install via StylePeek local daemon first!
+      if (!forceZipOnly) {
+        try {
+          const health = await fetch("http://127.0.0.1:47821/health").then((r) => r.json()).catch(() => null);
+          if (health?.ok && health?.androidAutoBuild) {
+            setBuildProgress(38, "Syncing to cached build folder & launching PowerShell...", 1, "active");
+            const files = [];
+            const entries = Object.values(outZip.files).filter((f) => !f.dir);
+            for (const entry of entries) {
+              const b64 = await entry.async("base64");
+              files.push({ path: entry.name, base64: b64 });
+            }
+            const res = await fetch("http://127.0.0.1:47821/android-build", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ packageId, appName: cfg.appName || cleanAppName, files })
+            });
+            const data = await res.json();
+            if (res.ok && data?.ok) {
+              handedOffToDaemon = true;
+              setBuildProgress(45, "PowerShell opened — building APK with shared cache...", 1, "active");
+              startBuildStatusPolling(packageId);
+              return;
+            }
+          }
+        } catch {}
+      }
+
+      // Fallback: download .ZIP manually
       const blob = await outZip.generateAsync({ type: "blob" }, (meta) => {
-        const p = 55 + Math.round((meta.percent || 0) * 0.40);
+        const p = 50 + Math.round((meta.percent || 0) * 0.45);
         setBuildProgress(p, "Packaging .ZIP installer...", 2, "active");
       });
       setBuildProgress(98, "Saving .ZIP to your Downloads...", 3, "active");
@@ -593,11 +695,17 @@
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
 
-      setBuildProgress(100, `Downloaded ${cleanAppName}-Android-Studio.zip! Unzip & double-click install_to_phone.bat to install on your phone.`, 3, "done");
+      setBuildProgress(100, `Downloaded ${cleanAppName}-Android-Studio.zip! Unzip & run install_to_phone.bat.`, 3, "done");
     } catch (e) {
-      setBuildProgress(100, `Build failed: ${e.message || e}`, 2, "err");
+      setBuildProgress(100, `Build failed: ${e.message || e}`, 1, "err");
     } finally {
-      btn.disabled = false;
+      if (!handedOffToDaemon) {
+        buildInFlight = false;
+        btn.disabled = false;
+      }
     }
-  });
+  }
+
+  $("btnDownloadAndroidZip").addEventListener("click", () => runAndroidBuild(false));
+  $("btnDownloadZipOnly")?.addEventListener("click", () => runAndroidBuild(true));
 })();

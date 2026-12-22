@@ -483,6 +483,48 @@
       background: #DCFCE7;
       color: #166534;
     }
+    .phone-live-pill {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: #F4F3EE;
+      border: 1px solid #E2DFD5;
+      margin-bottom: 14px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .phone-live-left { display: flex; align-items: center; gap: 8px; }
+    .phone-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: #F59E0B;
+      flex-shrink: 0;
+    }
+    .phone-live-pill.connected {
+      background: #F0FDF4;
+      border-color: #86EFAC;
+      color: #166534;
+    }
+    .phone-live-pill.connected .phone-dot { background: #16A34A; }
+    .btn-link-muted {
+      display: block;
+      width: 100%;
+      margin-top: 8px;
+      background: transparent;
+      border: none;
+      color: #71717A;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: underline;
+      text-align: center;
+    }
+    .btn-link-muted:hover { color: var(--ink); }
     .phone-screen {
       position: relative;
       width: 100%;
@@ -936,7 +978,18 @@
       <!-- 7. BUILD & ADB DEPLOY -->
       <section id="sec-deploy" class="section-panel">
         <h1 class="section-title">Install to Phone</h1>
-        <p class="section-desc">Choose how your phone is connected, build your app, and run <code>install_to_phone.bat</code>.</p>
+        <p class="section-desc">Builds automatically with a shared cache and installs the moment your phone is plugged in.</p>
+
+        <div id="phoneLivePill" class="phone-live-pill">
+          <div class="phone-live-left">
+            <span class="phone-dot"></span>
+            <span id="phoneLiveText">Checking for plugged-in phone...</span>
+          </div>
+          <label style="display:flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;cursor:pointer;margin:0;">
+            <input type="checkbox" id="cfgAutoBuild" checked style="width:14px;height:14px;accent-color:#18181B;">
+            Auto-Build
+          </label>
+        </div>
 
         <div class="field-group">
           <h3>Phone Connection</h3>
@@ -1046,7 +1099,10 @@
         </details>
 
         <button type="button" id="btnDownloadAndroidZip" class="btn-primary">
-          Build &amp; Download App (.ZIP)
+          Build &amp; Install to Phone (Cached)
+        </button>
+        <button type="button" id="btnDownloadZipOnly" class="btn-link-muted">
+          Or download .ZIP manually
         </button>
 
         <div id="buildProgressWrap" class="build-progress-box">
@@ -1058,9 +1114,9 @@
             <div id="buildProgressFill" class="build-progress-fill"></div>
           </div>
           <div class="build-steps">
-            <span id="bpStep1" class="build-step">1. Capture site</span>
-            <span id="bpStep2" class="build-step">2. Package app</span>
-            <span id="bpStep3" class="build-step">3. Downloaded &rarr; Run .bat to install on phone</span>
+            <span id="bpStep1" class="build-step">1. Build APK (Cached)</span>
+            <span id="bpStep2" class="build-step">2. Connect Phone</span>
+            <span id="bpStep3" class="build-step">3. Installed on Phone</span>
           </div>
         </div>
         <div id="buildStatus" class="status-pill" style="display:none;"></div>
