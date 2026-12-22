@@ -144,6 +144,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === "GET" && (req.url === "/health" || req.url.startsWith("/health?"))) {
+    res.writeHead(200, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
+    res.end(JSON.stringify({ ok: true, service: "stylepeek-daemon", port: PORT }));
+    return;
+  }
+
   if (req.method === "GET" && req.url && req.url.startsWith("/video-file")) {
     try {
       const u = new URL(req.url, `http://127.0.0.1:${PORT}`);
@@ -691,6 +697,13 @@ async function startOrReuseAdPurgeMirror(rawUrl) {
   activeMirrors.set(targetOrigin, { port: boundPort, hostSlug, server: mirrorServer });
   return { url: `http://${hostSlug}.localhost:${boundPort}${entryPath}`, port: boundPort };
 }
+
+server.on("error", (err) => {
+  if (err && err.code === "EADDRINUSE") {
+    process.exit(0);
+  }
+  throw err;
+});
 
 server.listen(PORT, "127.0.0.1", () => {
   console.log(`StylePeek Dev Server Bridge listening on http://127.0.0.1:${PORT} (cwd: ${DEFAULT_CWD})`);

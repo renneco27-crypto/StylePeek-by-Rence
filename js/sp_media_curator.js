@@ -577,15 +577,24 @@
 
   function resolvePostUrlForMedia(el) {
     try {
+      if (/\/(p|reel|tv)\/[A-Za-z0-9_-]+/i.test(location.pathname) || /\/(watch|video|status)\//i.test(location.pathname)) {
+        if (!/\/reels\/audio\//i.test(location.pathname)) {
+          return location.href;
+        }
+      }
+      const isGoodPostHref = (href) =>
+        href && !/\/reels\/audio\//i.test(href) && (/\/(p|reel|tv)\/[A-Za-z0-9_-]+/i.test(href) || /\/(watch|video|status)\//i.test(href));
       if (el && el.closest) {
         const link = el.closest("a[href]");
-        if (link && link.href && /\/(p|reel|reels|tv|watch|video|status)\//i.test(link.href)) {
+        if (link && isGoodPostHref(link.href)) {
           return link.href;
         }
         const art = el.closest("article, [role='presentation'], [role='dialog']");
         if (art) {
-          const postLink = art.querySelector("a[href*='/p/'], a[href*='/reel/'], a[href*='/reels/'], a[href*='/watch'], a[href*='/status/']");
-          if (postLink && postLink.href) return postLink.href;
+          const postLinks = art.querySelectorAll("a[href]");
+          for (const pl of postLinks) {
+            if (isGoodPostHref(pl.href)) return pl.href;
+          }
         }
       }
     } catch {}
@@ -594,7 +603,7 @@
 
   /* ── 2. Brick-by-Brick Live HTML Builder ── */
   function buildBrickHtml(brick, index) {
-    const playableSrc = brick.localUrl || (/^blob:/i.test(brick.src || "") ? "" : brick.src);
+    const playableSrc = brick.relPath || brick.localUrl || (/^blob:/i.test(brick.src || "") ? "" : brick.src);
     const needsDaemon = brick.type === "video" && !playableSrc;
     const dlHref = playableSrc || "#";
     const postUrl = brick.pageUrl || location.href;
@@ -659,6 +668,8 @@
       <div class="sub">${bricks.length} curated items &middot; Source: <a href="${sourceUrl}" target="_blank" rel="noopener">${sourceUrl}</a></div>
     </div>
     <div class="filters">
+      <span id="spDaemonStatus" style="font-size:11px;color:#A1A1AA;align-self:center;margin-right:4px;">Checking Video Engine...</span>
+      <a id="spWakeDaemon" href="stylepeek-daemon://start" style="display:none;background:#3B82F6;color:#fff;border-radius:999px;padding:6px 12px;font-size:12px;font-weight:600;text-decoration:none;">Wake Video Engine</a>
       <button class="active" data-f="all">All (${bricks.length})</button>
       <button data-f="image">Images (${bricks.filter((b) => b.type === "image").length})</button>
       <button data-f="video">Videos (${bricks.filter((b) => b.type === "video").length})</button>
@@ -678,8 +689,52 @@ ${brickMarkup}
       if(activeVid.parentNode) activeVid.remove();
       activeVid = null; activeBox = null;
     }
+    var wakeTried = false;
+    async function pingDaemonHealth(){
+      try {
+        var c = new AbortController();
+        var t = setTimeout(function(){ c.abort(); }, 1200);
+        var r = await fetch("http://127.0.0.1:47821/health", { signal: c.signal });
+        clearTimeout(t);
+        if(r.ok) return true;
+      } catch(e){}
+      return false;
+    }
+    async function ensureDaemonRunning(autoWake){
+      var st = document.getElementById("spDaemonStatus");
+      var wk = document.getElementById("spWakeDaemon");
+      if(await pingDaemonHealth()){
+        if(st){ st.textContent = "● Video Engine Ready"; st.style.color = "#10B981"; }
+        if(wk) wk.style.display = "none";
+        return true;
+      }
+      if(st){ st.textContent = autoWake ? "Waking Video Engine..." : "Video Engine Offline"; st.style.color = "#F59E0B"; }
+      if(wk) wk.style.display = "inline-block";
+      if(autoWake && !wakeTried){
+        wakeTried = true;
+        try {
+          var ifr = document.createElement("iframe");
+          ifr.style.display = "none";
+          ifr.src = "stylepeek-daemon://start";
+          document.body.appendChild(ifr);
+          setTimeout(function(){ try { ifr.remove(); } catch(e){} }, 1500);
+        } catch(e){}
+        for(var k = 0; k < 8; k++){
+          await new Promise(function(r){ setTimeout(r, 600); });
+          if(await pingDaemonHealth()){
+            if(st){ st.textContent = "● Video Engine Ready"; st.style.color = "#10B981"; }
+            if(wk) wk.style.display = "none";
+            return true;
+          }
+        }
+        if(st){ st.textContent = "Click Wake Video Engine"; st.style.color = "#F59E0B"; }
+      }
+      return false;
+    }
+    ensureDaemonRunning(true);
     async function resolveVideoViaDaemon(pageUrl, btnEl){
       if(!pageUrl) return "";
+      await ensureDaemonRunning(true);
       try {
         if(btnEl) btnEl.textContent = "Fetching MP4...";
         var res = await fetch("http://127.0.0.1:47821/download-video", {
@@ -945,7 +1000,7 @@ ${brickMarkup}
     if (!info) return;
     const id = `b_${++brickSeq}`;
     const postUrl = resolvePostUrlForMedia(el);
-    const brick = { id, ...info, pageUrl: postUrl, localUrl: "" };
+    const brick = { id, ...info, pageUrl: postUrl, localUrl: "", relPath: "", _dlStatus: "", _dlPromise: null };
     bricks.push(brick);
     pickedElToId.set(el, id);
     idToEl.set(id, el);
@@ -955,18 +1010,56 @@ ${brickMarkup}
     // Build & persist brick immediately on click!
     persistBrickToDiskAsync();
 
-    // If picked video is an MSE blob: stream, pre-resolve merged MP4 via daemon in background
-    if (brick.type === "video" && /^blob:/i.test(brick.src || "")) {
-      postToLocalDaemon("/download-video", { pageUrl: postUrl, title: getSiteSlug() })
-        .then((d) => {
-          if (d?.ok && d.localUrl) {
-            brick.localUrl = d.localUrl;
-            brick.src = d.relPath || d.localUrl;
-            persistBrickToDiskAsync();
-          }
-        })
-        .catch(() => {});
+    // Auto-download video to static ./StylePeek-Videos/*.mp4 via 2-worker queue
+    if (brick.type === "video" && (/^blob:/i.test(brick.src || "") || /instagram\.com|tiktok\.com|youtube\.com|youtu\.be|x\.com|twitter\.com|reddit\.com/i.test(location.hostname))) {
+      enqueueVideoBrickDownload(brick);
     }
+  }
+
+  const videoDownloadQueue = [];
+  let activeVideoDownloads = 0;
+  function pumpVideoDownloadQueue() {
+    while (activeVideoDownloads < 2 && videoDownloadQueue.length > 0) {
+      const job = videoDownloadQueue.shift();
+      activeVideoDownloads++;
+      job.run().finally(() => {
+        activeVideoDownloads--;
+        pumpVideoDownloadQueue();
+      });
+    }
+  }
+
+  function enqueueVideoBrickDownload(brick) {
+    if (!brick || brick.relPath || brick._dlPromise) return brick?._dlPromise || Promise.resolve();
+    brick._dlStatus = "queued";
+    brick._dlPromise = new Promise((resolve) => {
+      videoDownloadQueue.push({
+        run: async () => {
+          brick._dlStatus = "downloading";
+          try {
+            const d = await postToLocalDaemon("/download-video", {
+              pageUrl: brick.pageUrl,
+              directUrl: /^https?:\/\//i.test(brick.src || "") ? brick.src : "",
+              title: getSiteSlug()
+            });
+            if (d?.ok && (d.relPath || d.localUrl)) {
+              brick.relPath = d.relPath || d.localUrl;
+              brick.localUrl = d.localUrl || "";
+              brick.src = d.relPath || d.localUrl;
+              brick._dlStatus = "done";
+              persistBrickToDiskAsync();
+            } else {
+              brick._dlStatus = "error";
+            }
+          } catch {
+            brick._dlStatus = "error";
+          }
+          resolve();
+        }
+      });
+      pumpVideoDownloadQueue();
+    });
+    return brick._dlPromise;
   }
 
   function onPointerMove(e) {
@@ -1037,11 +1130,28 @@ ${brickMarkup}
     }
   }
 
-  function downloadCuratedHtml() {
+  async function downloadCuratedHtml() {
     if (bricks.length === 0) {
       if (window.showToast) window.showToast("Click at least 1 image or video to pick it first!");
       return;
     }
+    const saveBtn = barEl?.querySelector("#sp-curator-save");
+    const pendingVideos = bricks.filter((b) => b.type === "video" && !b.relPath && (/^blob:/i.test(b.src || "") || b._dlStatus === "queued" || b._dlStatus === "downloading"));
+    if (pendingVideos.length > 0) {
+      let doneCnt = 0;
+      if (saveBtn) saveBtn.textContent = `Saving 0/${pendingVideos.length} MP4...`;
+      if (window.showToast) window.showToast(`Downloading ${pendingVideos.length} video(s) as static MP4s before saving .HTML...`);
+      await Promise.allSettled(
+        pendingVideos.map((b) =>
+          enqueueVideoBrickDownload(b).then(() => {
+            doneCnt++;
+            if (saveBtn) saveBtn.textContent = `Saving ${doneCnt}/${pendingVideos.length} MP4...`;
+          })
+        )
+      );
+    }
+    if (saveBtn) saveBtn.textContent = "Save .HTML";
+
     const html = assembleCuratedHtmlDocument();
     const filename = `${getSiteSlug()}.html`;
     const blob = new Blob([html], { type: "text/html;charset=utf-8" });
