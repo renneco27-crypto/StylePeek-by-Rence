@@ -1825,11 +1825,14 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   function renderJobProgress(job) {
     if (!jobProgressWrap) return;
+    const statusBar = document.getElementById("statusText");
     if (!job || (job.status !== "running" && Date.now() - (job.updatedAt || 0) > 15000)) {
       jobProgressWrap.style.display = "none";
+      if (statusBar) statusBar.style.display = "";
       return;
     }
     jobProgressWrap.style.display = "block";
+    if (statusBar) statusBar.style.display = "none";
     const pct = Math.max(0, Math.min(100, Number(job.percent) || 0));
     if (jobProgressText) jobProgressText.textContent = job.message || "Working...";
     if (jobProgressPct) jobProgressPct.textContent = `${pct}%`;
@@ -1838,7 +1841,6 @@ document.addEventListener("DOMContentLoaded", async () => {
       jobProgressFill.style.background =
         job.status === "done" ? "#16A34A" : job.status === "error" ? "#DC2626" : "#C84B44";
     }
-    setStatus(job.message || "Working...", job.status === "done" ? "ok" : job.status === "error" ? "err" : "");
   }
 
   if (chrome?.storage?.local) {

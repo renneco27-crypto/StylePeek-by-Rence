@@ -1313,10 +1313,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             (uri) => extractDataImage(uri)
           );
 
+          // Rewrite any remaining same-origin asset URLs (e.g. <link rel="preload" href="https://.../assets/models/phone.glb">) to relative ./
+          for (const rel of bundledRelPaths) {
+            const fullBase = `${originPrefix}/${rel}`;
+            if (htmlOut.includes(fullBase)) {
+              htmlOut = htmlOut.split(fullBase).join(`./${rel}`);
+            }
+          }
+
           zip.file("index.html", htmlOut);
+          const randomPort = 8100 + Math.floor(Math.random() * 800);
           zip.file(
             "start_live_server.bat",
-            `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://127.0.0.1:8080/index.html\r\npython -m http.server 8080 || npx --yes serve -l 8080 .\r\npause\r\n`
+            `@echo off\r\ncd /d "%~dp0"\r\nstart "" http://127.0.0.1:${randomPort}/index.html\r\npython -m http.server ${randomPort} || npx --yes serve -l ${randomPort} .\r\npause\r\n`
           );
           const b64 = await zip.generateAsync({ type: "base64" });
           return { ok: true, b64, filename: `${slug}.zip`, bundledCount };
