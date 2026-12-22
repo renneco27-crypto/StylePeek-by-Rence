@@ -53,13 +53,16 @@
 
   /* ── Initial Hydration ── */
   const isLocalPcUrl = (u) => /^file:\/\//i.test(u || "") || /^[a-zA-Z]:[\\/]/.test(u || "");
+  const isLocalSiteUrl = (u) =>
+    isLocalPcUrl(u) || /^https?:\/\/(localhost|127\.0\.0\.1|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u || "");
 
   function syncLocalUrlNotice() {
     const url = ($("cfgTargetUrl").value || "").trim();
-    const isLocal = isLocalPcUrl(url);
-    $("localFileNotice")?.classList.toggle("show", isLocal);
-    if (isLocal && $("cfgMode").value !== "offline") {
-      $("cfgMode").value = "offline";
+    const isLocalFile = isLocalPcUrl(url);
+    const isLocal = isLocalSiteUrl(url);
+    $("localFileNotice")?.classList.toggle("show", isLocalFile);
+    if ($("cfgMode")) {
+      $("cfgMode").value = isLocal ? "offline" : "live";
     }
   }
 
@@ -507,48 +510,71 @@
     });
   }
 
+  function sendTabMessageWithTimeout(tabId, message, timeoutMs = 6000) {
+    return Promise.race([
+      chrome.tabs.sendMessage(tabId, message).catch(() => null),
+      new Promise((resolve) => setTimeout(() => resolve(null), timeoutMs))
+    ]);
+  }
+
   $("btnDownloadAndroidZip").addEventListener("click", async () => {
     const btn = $("btnDownloadAndroidZip");
     btn.disabled = true;
     try {
       const cfg = collectAppConfig();
+      const isLocal = isLocalSiteUrl(cfg.targetUrl);
       let sourceWebZip = null;
-      if (cfg.mode === "offline" && sourceTabId && typeof chrome !== "undefined" && chrome.scripting) {
-        setBuildProgress(12, "Capturing site files, styles & images...", 1, "active");
-        let capturedHtml = "";
-        try {
-          let capRes = await chrome.tabs.sendMessage(sourceTabId, {
-            action: "captureViewport",
-            options: { keepScripts: true, autoScroll: true, returnHtmlOnly: true }
-          }).catch(() => null);
-          if (!capRes?.success || !capRes?.html) {
-            setBuildProgress(24, "Loading capture engine on tab...", 1, "active");
-            const spFiles = [
-              "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js",
-              "js/sp_deep_layers.js", "js/sp_style.js", "js/sp_move.js", "js/sp_transform.js",
-              "js/sp_inspect.js", "js/sp_occlusion_guard.js", "js/sp_tech_capture.js", "content.js"
-            ];
-            await chrome.scripting.executeScript({ target: { tabId: sourceTabId }, files: spFiles }).catch(() => {});
-            capRes = await chrome.tabs.sendMessage(sourceTabId, {
-              action: "captureViewport",
-              options: { keepScripts: true, autoScroll: true, returnHtmlOnly: true }
-            }).catch(() => null);
-          }
-          if (capRes?.success && capRes?.html) capturedHtml = capRes.html;
-        } catch {}
 
-        if (!capturedHtml) {
-          const [{ result: html } = {}] = await chrome.scripting.executeScript({
-            target: { tabId: sourceTabId },
-            func: () => "<!DOCTYPE html>\n" + document.documentElement.outerHTML
-          }).catch(() => [{}]);
-          capturedHtml = html || "";
+      // Only capture & bundle HTML when the site is local (file://, localhost, LAN).
+      // Public https:// websites load directly without slow DOM capture.
+      if (isLocal) {
+        cfg.mode = "offline";
+        setBuildProgress(15, "Reading local site files...", 1, "active");
+        let capturedHtml = "";
+
+        // Fast path: if local file:// is already a saved HTML file, read directly via fetch (<100ms, never hangs!)
+        if (isLocalPcUrl(cfg.targetUrl)) {
+          try {
+            const resp = await fetch(cfg.targetUrl);
+            if (resp.ok) {
+              const txt = await resp.text();
+              if (txt && /<html|<body|<!doctype/i.test(txt)) capturedHtml = txt;
+            }
+          } catch {}
+        }
+
+        // Fast DOM snapshot from the local tab if fetch didn't read it
+        if (!capturedHtml && sourceTabId && typeof chrome !== "undefined" && chrome.scripting) {
+          setBuildProgress(25, "Capturing local site...", 1, "active");
+          try {
+            // Check if tab already has an inlined StylePeek snapshot (#sp-network-replay); if so grab outerHTML immediately
+            const [{ result: fastSnap } = {}] = await chrome.scripting.executeScript({
+              target: { tabId: sourceTabId },
+              func: () => ({
+                isSelfContained: Boolean(document.getElementById("sp-network-replay")),
+                html: "<!DOCTYPE html>\n" + document.documentElement.outerHTML
+              })
+            }).catch(() => [{}]);
+
+            if (fastSnap?.isSelfContained && fastSnap?.html) {
+              capturedHtml = fastSnap.html;
+            } else {
+              const capRes = await sendTabMessageWithTimeout(sourceTabId, {
+                action: "captureViewport",
+                options: { keepScripts: true, autoScroll: false, returnHtmlOnly: true }
+              }, 6000);
+              capturedHtml = (capRes?.success && capRes?.html) ? capRes.html : (fastSnap?.html || "");
+            }
+          } catch {}
         }
 
         if (capturedHtml) {
           sourceWebZip = new JSZip();
           sourceWebZip.file("index.html", capturedHtml);
         }
+      } else {
+        cfg.mode = "live";
+        setBuildProgress(35, "Live website — skipping local capture...", 2, "active");
       }
 
       setBuildProgress(48, "Generating Android project & app icons...", 2, "active");
