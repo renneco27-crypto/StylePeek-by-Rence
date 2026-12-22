@@ -1080,6 +1080,143 @@ if (chrome.webRequest?.onHeadersReceived) {
 chrome.tabs?.onRemoved?.addListener((tabId) => {
   tabDetected3DModels.delete(tabId);
   tabDetectedVideos.delete(tabId);
+  lockedRedirectTabs.delete(tabId);
+  tabBlockedRedirectCount.delete(tabId);
+  recentSpawnedTabs.delete(tabId);
+});
+
+/* ──────────────────────────────────────────────────────────
+   Production Anti-Redirect & Pop-Under Guard (MV3 Service Worker)
+   - Kills spawned pop-under / ad tabs via webNavigation.onCreatedNavigationTarget
+   - Re-checks about:blank late-navigating pop-unders in webNavigation.onBeforeNavigate
+   - Per-tab Strict "Lock Redirects" state machine + session DNR CSP option
+   ────────────────────────────────────────────────────────── */
+const lockedRedirectTabs = new Set();        // tabIds with strict anti-redirect lock ON
+const tabBlockedRedirectCount = new Map();   // tabId -> count of blocked redirects/pop-unders
+const recentSpawnedTabs = new Map();         // spawnedTabId -> { sourceTabId, ts } (3.5s window)
+
+const AD_REDIRECT_SUFFIXES = [
+  "popads.net", "popcash.net", "propellerads.com", "adsterra.com",
+  "highperformanceformat.com", "effectivegatecpm.com", "clickadu.com",
+  "hilltopads.net", "exoclick.com", "exosrv.com", "adcash.com",
+  "acscdn.com", "juicyads.com", "trafficjunky.net", "onclickmax.com",
+  "monetag.com", "doubleclick.net", "googleadservices.com"
+];
+
+function matchesAdRedirectList(rawUrl) {
+  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return AD_REDIRECT_SUFFIXES.some((sfx) => host === sfx || host.endsWith("." + sfx));
+  } catch {
+    return false;
+  }
+}
+
+function incrementBlockedRedirect(sourceTabId) {
+  if (!sourceTabId || sourceTabId < 0) return;
+  tabBlockedRedirectCount.set(sourceTabId, (tabBlockedRedirectCount.get(sourceTabId) || 0) + 1);
+}
+
+async function killSpawnedPopunder(tabId, sourceTabId) {
+  try {
+    await chrome.tabs.remove(tabId);
+    incrementBlockedRedirect(sourceTabId);
+    if (sourceTabId && sourceTabId >= 0) {
+      await chrome.tabs.update(sourceTabId, { active: true }).catch(() => {});
+    }
+  } catch {}
+}
+
+if (chrome.webNavigation?.onCreatedNavigationTarget) {
+  chrome.webNavigation.onCreatedNavigationTarget.addListener(async (details) => {
+    const { tabId, sourceTabId, url } = details || {};
+    if (!tabId || tabId < 0) return;
+
+    const isLocked = lockedRedirectTabs.has(sourceTabId);
+    const isBlankOrPending = !url || url === "about:blank" || url.startsWith("about:");
+
+    // Track recently spawned tabs (3.5s) to catch about:blank -> late-navigating pop-unders
+    recentSpawnedTabs.set(tabId, { sourceTabId, ts: Date.now() });
+    setTimeout(() => recentSpawnedTabs.delete(tabId), 3500);
+
+    if (isLocked || (!isBlankOrPending && matchesAdRedirectList(url))) {
+      await killSpawnedPopunder(tabId, sourceTabId);
+    }
+  });
+}
+
+if (chrome.webNavigation?.onBeforeNavigate) {
+  chrome.webNavigation.onBeforeNavigate.addListener(async (details) => {
+    if (!details || details.frameId !== 0) return;
+    const spawned = recentSpawnedTabs.get(details.tabId);
+    if (!spawned) return;
+    if (Date.now() - spawned.ts > 3500) {
+      recentSpawnedTabs.delete(details.tabId);
+      return;
+    }
+    const isLocked = lockedRedirectTabs.has(spawned.sourceTabId);
+    if (isLocked || matchesAdRedirectList(details.url)) {
+      recentSpawnedTabs.delete(details.tabId);
+      await killSpawnedPopunder(details.tabId, spawned.sourceTabId);
+    }
+  });
+}
+
+async function syncTabSessionDnrRule(tabId, locked) {
+  if (!chrome.declarativeNetRequest?.updateSessionRules) return;
+  const ruleId = 90000 + (Number(tabId) % 5000);
+  try {
+    if (locked) {
+      // Session-scoped DNR rule: block third-party sub_frame popups on the locked tab
+      await chrome.declarativeNetRequest.updateSessionRules({
+        removeRuleIds: [ruleId],
+        addRules: [{
+          id: ruleId,
+          priority: 2,
+          action: { type: "block" },
+          condition: {
+            tabIds: [tabId],
+            domainType: "thirdParty",
+            resourceTypes: ["sub_frame"]
+          }
+        }]
+      });
+    } else {
+      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [ruleId] });
+    }
+  } catch {}
+}
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!msg) return false;
+  if (msg.action === "toggleRedirectLock") {
+    const tabId = msg.tabId || sender?.tab?.id;
+    if (!tabId) { sendResponse({ ok: false }); return false; }
+    const nextLocked = typeof msg.locked === "boolean" ? msg.locked : !lockedRedirectTabs.has(tabId);
+    if (nextLocked) lockedRedirectTabs.add(tabId);
+    else lockedRedirectTabs.delete(tabId);
+    syncTabSessionDnrRule(tabId, nextLocked);
+    chrome.tabs.sendMessage(tabId, { action: "setRedirectLockState", locked: nextLocked }).catch(() => {});
+    sendResponse({ ok: true, locked: nextLocked, blockedCount: tabBlockedRedirectCount.get(tabId) || 0 });
+    return false;
+  }
+  if (msg.action === "getRedirectLockStatus") {
+    const tabId = msg.tabId || sender?.tab?.id;
+    sendResponse({
+      ok: true,
+      locked: Boolean(tabId && lockedRedirectTabs.has(tabId)),
+      blockedCount: (tabId && tabBlockedRedirectCount.get(tabId)) || 0
+    });
+    return false;
+  }
+  if (msg.action === "reportBlockedRedirect") {
+    const tabId = sender?.tab?.id;
+    if (tabId) incrementBlockedRedirect(tabId);
+    sendResponse({ ok: true });
+    return false;
+  }
+  return false;
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {

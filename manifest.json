@@ -14,9 +14,20 @@
     "unlimitedStorage",
     "contextMenus",
     "webRequest",
+    "webNavigation",
+    "declarativeNetRequest",
     "debugger",
     "sidePanel"
   ],
+  "declarative_net_request": {
+    "rule_resources": [
+      {
+        "id": "sp_ad_redirect_rules",
+        "enabled": true,
+        "path": "rules/ad_redirect_rules.json"
+      }
+    ]
+  },
   "host_permissions": ["<all_urls>", "file:///*"],
   "background": {
     "service_worker": "background.js"
@@ -48,7 +59,7 @@
     },
     {
       "matches": ["<all_urls>", "file:///*"],
-      "js": ["dist/meshopt_decoder.js", "js/sp_glb_normalizer.js", "js/sp_occlusion_guard.js", "js/sp_3d_detector.js"],
+      "js": ["dist/meshopt_decoder.js", "js/sp_glb_normalizer.js", "js/sp_occlusion_guard.js", "js/sp_3d_detector.js", "js/sp_redirect_guard.js"],
       "run_at": "document_start",
       "world": "ISOLATED"
     },

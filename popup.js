@@ -1602,6 +1602,46 @@ document.addEventListener("DOMContentLoaded", async () => {
   btnExportPptx?.addEventListener("click", () => triggerPptxExport(false));
   btnSendLivePptx?.addEventListener("click", () => triggerPptxExport(true));
 
+  // Mode 3F: Strict per-tab Anti-Redirect & Pop-Under Lock (DNR + webNavigation + standard Navigation API)
+  const btnToggleRedirectLock = document.getElementById("btnToggleRedirectLock");
+  const redirectLockLabel = document.getElementById("redirectLockLabel");
+  async function syncRedirectLockUi() {
+    if (!btnToggleRedirectLock || !redirectLockLabel) return;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) return;
+      chrome.runtime.sendMessage({ action: "getRedirectLockStatus", tabId: tab.id }, (resp) => {
+        if (chrome.runtime.lastError || !resp?.ok) return;
+        const cnt = resp.blockedCount ? ` (${resp.blockedCount} blocked)` : "";
+        redirectLockLabel.textContent = resp.locked
+          ? `Lock Redirects & Pop-Ups: ON${cnt}`
+          : `Lock Redirects & Pop-Ups: OFF${cnt}`;
+        btnToggleRedirectLock.style.color = resp.locked ? "#15803D" : "";
+      });
+    } catch {}
+  }
+  syncRedirectLockUi();
+  btnToggleRedirectLock?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) return;
+      chrome.runtime.sendMessage({ action: "toggleRedirectLock", tabId: tab.id }, (resp) => {
+        if (chrome.runtime.lastError || !resp?.ok) return;
+        const cnt = resp.blockedCount ? ` (${resp.blockedCount} blocked)` : "";
+        redirectLockLabel.textContent = resp.locked
+          ? `Lock Redirects & Pop-Ups: ON${cnt}`
+          : `Lock Redirects & Pop-Ups: OFF${cnt}`;
+        btnToggleRedirectLock.style.color = resp.locked ? "#15803D" : "";
+        setStatus(
+          resp.locked
+            ? "Anti-Redirect Lock ON — pop-unders, cross-origin hijacks & clickjack overlays blocked on this tab"
+            : "Anti-Redirect Lock OFF (default DNR ad-redirect protection remains active)",
+          "ok"
+        );
+      });
+    } catch {}
+  });
+
   // Mode 3E: Download Security Audit Setup Plan (.md) — agent-ready MCP + web skill pointers + Server<->SaaS / Admin<->SaaS checklist
   const btnExportSecurityPlan = document.getElementById("btnExportSecurityPlan");
   btnExportSecurityPlan?.addEventListener("click", async () => {
