@@ -1602,6 +1602,44 @@ document.addEventListener("DOMContentLoaded", async () => {
   btnExportPptx?.addEventListener("click", () => triggerPptxExport(false));
   btnSendLivePptx?.addEventListener("click", () => triggerPptxExport(true));
 
+  // Mode 3G: Per-tab Anti-Adblock Stealth (1.2s off-screen render + inert noop_ads.js stub + memory purge)
+  const btnToggleAdStealth = document.getElementById("btnToggleAdStealth");
+  const adStealthLabel = document.getElementById("adStealthLabel");
+  async function syncAdStealthUi() {
+    if (!btnToggleAdStealth || !adStealthLabel) return;
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) return;
+      chrome.runtime.sendMessage({ action: "getAdStealthStatus", tabId: tab.id }, (resp) => {
+        if (chrome.runtime.lastError || !resp?.ok) return;
+        adStealthLabel.textContent = resp.stealth
+          ? "Anti-Adblock Stealth (1s Purge): ON"
+          : "Anti-Adblock Stealth (1s Purge): OFF";
+        btnToggleAdStealth.style.color = resp.stealth ? "#15803D" : "";
+      });
+    } catch {}
+  }
+  syncAdStealthUi();
+  btnToggleAdStealth?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.id) return;
+      chrome.runtime.sendMessage({ action: "toggleAdStealth", tabId: tab.id }, (resp) => {
+        if (chrome.runtime.lastError || !resp?.ok) return;
+        adStealthLabel.textContent = resp.stealth
+          ? "Anti-Adblock Stealth (1s Purge): ON"
+          : "Anti-Adblock Stealth (1s Purge): OFF";
+        btnToggleAdStealth.style.color = resp.stealth ? "#15803D" : "";
+        setStatus(
+          resp.stealth
+            ? "Anti-Adblock Stealth ON — reload page to pass 'Disable Adblocker' checks with 1s purge"
+            : "Anti-Adblock Stealth OFF (strict blocking restored)",
+          "ok"
+        );
+      });
+    } catch {}
+  });
+
   // Mode 3F: Strict per-tab Anti-Redirect & Pop-Under Lock (DNR + webNavigation + standard Navigation API)
   const btnToggleRedirectLock = document.getElementById("btnToggleRedirectLock");
   const redirectLockLabel = document.getElementById("redirectLockLabel");

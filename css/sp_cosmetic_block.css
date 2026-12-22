@@ -1,5 +1,6 @@
 /* StylePeek Studio — Static EasyList Cosmetic Element Hiding (document_start, zero JS overhead) */
-.adsbox,
+html:not([data-sp-ad-stealth="1"]) .adsbox,
+.ad-box,
 .ad-box,
 .ad-banner,
 .ad-container,

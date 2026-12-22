@@ -39,7 +39,28 @@
     }
   }
 
-  // Hydrate initial per-tab lock state from service worker
+  // Hydrate initial per-tab lock & stealth state from service worker
+  function applyAdStealthGrace(enabled) {
+    const docEl = document.documentElement;
+    if (!docEl) return;
+    if (!enabled) {
+      delete docEl.dataset.spAdStealth;
+      return;
+    }
+    // Render bait elements off-screen with real offsetHeight > 0 for 1.2s so anti-adblock checks pass,
+    // then collapse and remove them from DOM/memory!
+    docEl.dataset.spAdStealth = "1";
+    const style = document.getElementById("sp-stealth-css") || document.createElement("style");
+    style.id = "sp-stealth-css";
+    style.textContent = `.adsbox { opacity: 0.01 !important; pointer-events: none !important; position: fixed !important; left: -9999px !important; width: 10px !important; height: 10px !important; display: block !important; visibility: visible !important; }`;
+    (document.head || docEl).appendChild(style);
+    setTimeout(() => {
+      delete docEl.dataset.spAdStealth;
+      document.querySelectorAll(".adsbox").forEach((el) => el.remove());
+      style.remove();
+    }, 1200);
+  }
+
   try {
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
       chrome.runtime.sendMessage({ action: "getRedirectLockStatus" }, (resp) => {
@@ -47,11 +68,21 @@
           isTabLocked = resp.locked;
         }
       });
+      chrome.runtime.sendMessage({ action: "getAdStealthStatus" }, (resp) => {
+        if (!chrome.runtime.lastError && resp && resp.stealth) {
+          applyAdStealthGrace(true);
+        }
+      });
       chrome.runtime.onMessage.addListener((msg, _, res) => {
         if (!msg || typeof msg !== "object") return false;
         if (msg.action === "setRedirectLockState") {
           isTabLocked = Boolean(msg.locked);
           res({ ok: true, locked: isTabLocked });
+          return false;
+        }
+        if (msg.action === "setAdStealthState") {
+          applyAdStealthGrace(Boolean(msg.stealth));
+          res({ ok: true });
           return false;
         }
         return false;

@@ -116,6 +116,7 @@
         "font/*.woff2",
         "dist/*",
         "js/*",
+        "rules/noop_ads.js",
         "tokens.css",
         "technologies.js"
       ],
