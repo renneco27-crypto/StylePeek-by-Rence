@@ -77,6 +77,36 @@
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => {
+        // Auto-contrast background: if a transparent favicon/logo is mostly white/light (e.g. white Z logo),
+        // never paint it onto a white background where it becomes invisible!
+        let effectiveBg = bgColor;
+        try {
+          const probe = document.createElement("canvas");
+          probe.width = 32;
+          probe.height = 32;
+          const pctx = probe.getContext("2d");
+          if (pctx) {
+            pctx.drawImage(img, 0, 0, 32, 32);
+            const data = pctx.getImageData(0, 0, 32, 32).data;
+            let opaqueCount = 0, transCount = 0, lumSum = 0;
+            for (let i = 0; i < data.length; i += 4) {
+              const a = data[i + 3];
+              if (a < 220) transCount++;
+              if (a > 40) {
+                opaqueCount++;
+                lumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+              }
+            }
+            if (opaqueCount > 0 && transCount > 10) {
+              const avgLum = lumSum / opaqueCount;
+              const isLightBg = !effectiveBg || /^#?(fff|ffffff|faf|f8f|f4f|eee)/i.test(String(effectiveBg).trim());
+              if (avgLum > 170 && isLightBg) {
+                effectiveBg = "#0F1115";
+              }
+            }
+          }
+        } catch {}
+
         ctx.clearRect(0, 0, size, size);
         ctx.save();
         if (round) {
@@ -84,11 +114,11 @@
           ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
           ctx.clip();
         }
-        if (bgColor && bgColor !== "transparent") {
-          ctx.fillStyle = bgColor;
+        if (effectiveBg && effectiveBg !== "transparent") {
+          ctx.fillStyle = effectiveBg;
           ctx.fillRect(0, 0, size, size);
         }
-        const pad = Math.round(size * 0.08);
+        const pad = Math.round(size * 0.12);
         const drawSize = size - pad * 2;
         ctx.drawImage(img, pad, pad, drawSize, drawSize);
         ctx.restore();
@@ -1011,18 +1041,34 @@ Write-SpStatus "waiting_for_device" 75 "APK ready! Plug in your phone via USB to
 Write-Host "APK built! Waiting for your phone via USB (USB Debugging ON)..." -ForegroundColor Cyan
 & $adb devices
 & $adb wait-for-device
+Start-Sleep -Seconds 2
 Write-SpStatus "installing" 88 "Phone detected! Installing APK onto your phone..."
-$prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
-$installOut = & $adb install -r $apkPath 2>&1 | Out-String
-$adbExit = $LASTEXITCODE
-$ErrorActionPreference = $prevEap
-if ($adbExit -ne 0 -and $installOut -match "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
-    Write-Host "Old test signature detected - migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
-    & $adb uninstall ${pkgId} | Out-Null
-    & $adb install -r $apkPath
-} elseif ($adbExit -ne 0) {
-    Write-SpStatus "error" 100 "Install failed: $installOut"
-    throw $installOut
+$adbExit = 1
+$installOut = ""
+for ($try = 1; $try -le 3; $try++) {
+    $prevEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    $installOut = & $adb install -r $apkPath 2>&1 | Out-String
+    $adbExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($adbExit -eq 0) { break }
+    if ($installOut -match "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
+        Write-Host "Old test signature detected - migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
+        & $adb uninstall ${pkgId} | Out-Null
+        $prevEap2 = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+        $installOut = & $adb install -r $apkPath 2>&1 | Out-String
+        $adbExit = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap2
+        if ($adbExit -eq 0) { break }
+    }
+    if ($try -lt 3) {
+        Write-Host "Install attempt $try failed - retrying in 2s..." -ForegroundColor Yellow
+        Start-Sleep -Seconds 2
+    }
+}
+if ($adbExit -ne 0) {
+    $cleanErr = ($installOut -replace "Performing Streamed Install", "").Trim()
+    Write-SpStatus "error" 100 "Install failed: $cleanErr"
+    throw "ADB install failed: $cleanErr"
 }
 & $adb shell monkey -p ${pkgId} -c android.intent.category.LAUNCHER 1
 `}

@@ -203,14 +203,17 @@ const server = http.createServer((req, res) => {
 
           let curPct = 40;
           let lastErrorLine = "";
+          let finished = false;
           const handleChunk = (chunk, isErr) => {
             const text = chunk.toString("utf8");
             try { fs.appendFileSync(logPath, text, "utf8"); } catch {}
+            if (finished) return;
             const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
             for (const line of lines) {
               if (isErr && !/Picked up _JAVA_OPTIONS|Generating 2,048|Storing /i.test(line)) {
                 lastErrorLine = line.slice(0, 140);
               }
+              if (isErr) continue;
               if (/^> Task :app:/i.test(line)) {
                 curPct = Math.min(72, curPct + 2);
                 writeStatus("building", curPct, `Gradle ${line.replace(/^> Task\s+/i, "")}...`);
@@ -222,6 +225,7 @@ const server = http.createServer((req, res) => {
                 writeStatus("installing", 90, "Phone detected! Installing APK onto your phone...");
               } else if (/Installed and launched/i.test(line)) {
                 curPct = 100;
+                finished = true;
                 writeStatus("done", 100, line);
               }
             }
@@ -230,9 +234,11 @@ const server = http.createServer((req, res) => {
           proc.stdout.on("data", (d) => handleChunk(d, false));
           proc.stderr.on("data", (d) => handleChunk(d, true));
           proc.on("error", (err) => {
+            finished = true;
             writeStatus("error", 100, `Failed to start PowerShell: ${err.message}`);
           });
           proc.on("close", (code) => {
+            finished = true;
             if (code === 0) {
               writeStatus("done", 100, `Installed and launched ${appName || packageId} on your phone!`);
             } else {
