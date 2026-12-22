@@ -274,20 +274,17 @@
     }
     .sim-stage.sim-expanded {
       position: fixed;
-      top: 12px;
-      right: 12px;
-      bottom: 12px;
-      width: min(540px, 50vw);
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
       z-index: 9999;
-      background: rgba(244, 243, 238, 0.97);
-      backdrop-filter: blur(10px);
-      border: 1px solid #D4D1C7;
-      border-radius: 20px;
-      padding: 16px;
-      box-shadow: -16px 0 60px rgba(0, 0, 0, 0.28);
-    }
-    .sim-stage.sim-expanded.sim-expanded-landscape {
-      width: min(92vw, 980px);
+      background: rgba(15, 15, 18, 0.36);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: none;
+      border-radius: 0;
+      padding: 20px;
+      box-shadow: none;
     }
     .phone-scale-box {
       position: relative;

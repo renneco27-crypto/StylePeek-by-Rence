@@ -339,13 +339,16 @@
     requestAnimationFrame(() => updatePhoneSimulator());
   }
 
-  $("simStage")?.addEventListener("mouseenter", () => {
-    if (!isSimExpanded) setSimExpanded(true);
+  $("simStage")?.addEventListener("dblclick", (e) => {
+    if (!isSimExpanded) {
+      e.preventDefault();
+      setSimExpanded(true);
+    }
   });
   document.addEventListener("pointerdown", (e) => {
     if (!isSimExpanded) return;
-    const stage = $("simStage");
-    if (stage && !stage.contains(e.target)) {
+    const phoneBox = $("phoneScaleBox");
+    if (phoneBox && !phoneBox.contains(e.target)) {
       setSimExpanded(false);
     }
   }, true);
