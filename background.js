@@ -1199,7 +1199,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             }
           } catch {}
 
-          for (const absUrl of Array.from(candidateUrls).slice(0, 120)) {
+          const queue = Array.from(candidateUrls);
+          const JS_REF_ASSET_RE = /(?:\.\/|\/)?(?:assets|images|img|media|models|fonts|static|vendor)\/[A-Za-z0-9_.\-\/]+\.(?:png|jpe?g|webp|svg|ico|gif|avif|woff2?|ttf|otf|glb|gltf|bin|hdr|exr|txt|json|js|mjs|css)/gi;
+
+          for (let qi = 0; qi < queue.length && bundledRelPaths.size < 180; qi++) {
+            const absUrl = queue[qi];
             try {
               const u = new URL(absUrl);
               const cleanRel = decodeURIComponent(u.pathname).replace(/^\/+/, "");
@@ -1213,6 +1217,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               // Rewrite exact URL (with or without ?query) -> ./<cleanRel>
               htmlOut = htmlOut.split(absUrl).join(`./${cleanRel}`);
               htmlOut = htmlOut.split(`${originPrefix}/${cleanRel}`).join(`./${cleanRel}`);
+
+              // If this is a JS/CSS file, recursively discover assets referenced inside it (e.g. menu images in app-state.js!)
+              if (/\.(js|mjs|css)$/i.test(cleanRel) && bytes.byteLength < 1024 * 1024) {
+                const txt = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+                let rm;
+                while ((rm = JS_REF_ASSET_RE.exec(txt)) !== null) {
+                  try {
+                    const resolved = new URL(rm[0], absUrl).href;
+                    if (resolved.startsWith(originPrefix + "/") && !candidateUrls.has(resolved)) {
+                      candidateUrls.add(resolved);
+                      queue.push(resolved);
+                    }
+                  } catch {}
+                }
+              }
             } catch {}
           }
 
