@@ -78,6 +78,15 @@
     const el = $("securityAuditReminder");
     if (el) el.style.display = "none";
   });
+  $("btnDownloadSecurityPlan")?.addEventListener("click", () => {
+    if (typeof window.downloadSecuritySetupPlan === "function") {
+      window.downloadSecuritySetupPlan({
+        appName: $("cfgAppName")?.value || appName,
+        packageId: $("cfgPackageId")?.value || "",
+        targetUrl: $("cfgTargetUrl")?.value || initialUrl
+      });
+    }
+  });
   $("btnReceiverHelp")?.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();

@@ -1602,6 +1602,22 @@ document.addEventListener("DOMContentLoaded", async () => {
   btnExportPptx?.addEventListener("click", () => triggerPptxExport(false));
   btnSendLivePptx?.addEventListener("click", () => triggerPptxExport(true));
 
+  // Mode 3E: Download Security Audit Setup Plan (.md) — agent-ready MCP + web skill pointers + Server<->SaaS / Admin<->SaaS checklist
+  const btnExportSecurityPlan = document.getElementById("btnExportSecurityPlan");
+  btnExportSecurityPlan?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      const filename = window.downloadSecuritySetupPlan?.({
+        appName: tab?.title || "MyApp",
+        packageId: `com.stylepeek.${String(tab?.title || "app").toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 24) || "app"}`,
+        targetUrl: tab?.url || ""
+      });
+      if (filename) setStatus(`Saved ${filename} — paste into any coding agent!`, "ok");
+    } catch (err) {
+      setStatus(`Security Plan error: ${err.message || err}`, "err");
+    }
+  });
+
   // Mode 3D: Pick & Record Media (.HTML) — Low-RAM directional virtualizer + client-side click-to-pick brick-by-brick builder
   const btnCurateMedia = document.getElementById("btnCurateMedia");
   btnCurateMedia?.addEventListener("click", async () => {
