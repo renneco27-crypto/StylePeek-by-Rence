@@ -35,6 +35,8 @@ const MAX_RULES_PER_SET = 14900; // 29,800 total (fits cleanly under Chrome MV3 
 // so Chromium MV3 DNR also blocks blob: Web Worker fetches — fixes w3c/webextensions#737!)
 const PRIORITY_AD_HOSTS = [
   "doubleclick.net", "googlesyndication.com", "googleadservices.com", "imasdk.googleapis.com",
+  "adservice.google.com", "fundingchoicesmessages.google.com", "adeventtracker.appspot.com",
+  "afs.googlesyndication.com", "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
   "adnxs.com", "amazon-adsystem.com", "criteo.com", "criteo.net", "outbrain.com", "taboola.com",
   "rubiconproject.com", "pubmatic.com", "openx.net", "casalemedia.com", "adsrvr.org", "media.net",
   "smartadserver.com", "teads.tv", "spotxchange.com", "mgid.com", "revcontent.com", "adform.net",
@@ -114,8 +116,19 @@ async function buildRulesets() {
     "acscdn.com", "juicyads.com", "trafficjunky.net", "onclickmax.com", "monetag.com"
   ]);
 
-  const adRules = [];
-  let nextId = 1;
+  const adRules = [
+    // Brave-style Google Ads & YouTube Ads first-party/path blocking (C++ DNR, zero JS overhead)
+    { id: 1, priority: 3, action: { type: "block" }, condition: { urlFilter: "||adservice.google.", resourceTypes: ALL_SUB_TYPES } },
+    { id: 2, priority: 3, action: { type: "block" }, condition: { urlFilter: "||google.com/pagead/", resourceTypes: ALL_SUB_TYPES } },
+    { id: 3, priority: 3, action: { type: "block" }, condition: { urlFilter: "||google.com/aclk", resourceTypes: ["main_frame", ...ALL_SUB_TYPES] } },
+    { id: 4, priority: 3, action: { type: "block" }, condition: { urlFilter: "||google.com/ads/", resourceTypes: ALL_SUB_TYPES } },
+    { id: 5, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/pagead/", resourceTypes: ALL_SUB_TYPES } },
+    { id: 6, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/api/stats/ads", resourceTypes: ALL_SUB_TYPES } },
+    { id: 7, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/ptracking", resourceTypes: ALL_SUB_TYPES } },
+    { id: 8, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/get_midroll_info", resourceTypes: ALL_SUB_TYPES } },
+    { id: 9, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtubei.googleapis.com/youtubei/v1/player/ad_break", resourceTypes: ALL_SUB_TYPES } }
+  ];
+  let nextId = 20;
   for (const host of adDomains) {
     if (adRules.length >= MAX_RULES_PER_SET) break;
     const isPop = popunderHosts.has(host);
@@ -174,7 +187,8 @@ async function buildRulesets() {
             queryTransform: {
               removeParams: [
                 "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
-                "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "twclid", "ttclid",
+                "fbclid", "gclid", "dclid", "gbraid", "wbraid", "gad_source", "gad_campaignid",
+                "srsltid", "msclkid", "twclid", "ttclid",
                 "mc_cid", "mc_eid", "igshid", "yclid", "_ga", "_gl", "ref_src", "trk", "click_id"
               ]
             }
@@ -194,10 +208,29 @@ async function buildRulesets() {
     { id: 7, priority: 2, action: { type: "block" }, condition: { urlFilter: "*/piwik.js*", resourceTypes: ALL_SUB_TYPES } },
     { id: 8, priority: 2, action: { type: "block" }, condition: { urlFilter: "*/matomo.php*", resourceTypes: ALL_SUB_TYPES } },
     // Official EasyPrivacy *$ping,third-party rule: blocks ALL third-party background tracking beacons natively in C++!
-    { id: 9, priority: 2, action: { type: "block" }, condition: { domainType: "thirdParty", resourceTypes: ["ping"] } }
+    { id: 9, priority: 2, action: { type: "block" }, condition: { domainType: "thirdParty", resourceTypes: ["ping"] } },
+    // Brave-style native engine header policy: disables Google Privacy Sandbox (Topics, FLEDGE/Protected Audience, Attribution Reporting)
+    {
+      id: 10,
+      priority: 1,
+      action: {
+        type: "modifyHeaders",
+        responseHeaders: [
+          {
+            header: "Permissions-Policy",
+            operation: "set",
+            value: "browsing-topics=(), run-ad-auction=(), join-ad-interest-group=(), attribution-reporting=()"
+          }
+        ]
+      },
+      condition: {
+        urlFilter: "|http",
+        resourceTypes: ["main_frame", "sub_frame"]
+      }
+    }
   ];
 
-  let pId = 10;
+  let pId = 20;
   for (const host of trackerDomains) {
     if (privacyRules.length >= MAX_RULES_PER_SET) break;
     privacyRules.push({
