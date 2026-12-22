@@ -25,6 +25,11 @@
         "id": "sp_ad_redirect_rules",
         "enabled": true,
         "path": "rules/ad_redirect_rules.json"
+      },
+      {
+        "id": "sp_privacy_tracker_rules",
+        "enabled": true,
+        "path": "rules/privacy_tracker_rules.json"
       }
     ]
   },
@@ -53,13 +58,14 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>", "file:///*"],
-      "js": ["js/sp_main_hooks.js"],
+      "js": ["js/sp_privacy_shield.js", "js/sp_main_hooks.js"],
       "run_at": "document_start",
       "world": "MAIN"
     },
     {
       "matches": ["<all_urls>", "file:///*"],
       "js": ["dist/meshopt_decoder.js", "js/sp_glb_normalizer.js", "js/sp_occlusion_guard.js", "js/sp_3d_detector.js", "js/sp_redirect_guard.js"],
+      "css": ["css/sp_cosmetic_block.css"],
       "run_at": "document_start",
       "world": "ISOLATED"
     },

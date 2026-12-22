@@ -1,0 +1,97 @@
+[
+  {
+    "id": 6001,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Sec-GPC", "operation": "set", "value": "1" },
+        { "header": "DNT", "operation": "set", "value": "1" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "|http",
+      "resourceTypes": ["main_frame", "sub_frame", "xmlhttprequest", "script", "image", "ping", "other"]
+    }
+  },
+  {
+    "id": 6002,
+    "priority": 1,
+    "action": {
+      "type": "redirect",
+      "redirect": {
+        "transform": {
+          "queryTransform": {
+            "removeParams": [
+              "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "utm_id",
+              "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "twclid", "ttclid",
+              "mc_cid", "mc_eid", "igshid", "yclid", "_ga", "_gl", "ref_src", "trk", "click_id"
+            ]
+          }
+        }
+      }
+    },
+    "condition": {
+      "urlFilter": "|http",
+      "resourceTypes": ["main_frame", "sub_frame", "xmlhttprequest", "image", "ping", "other"]
+    }
+  },
+  { "id": 6010, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||google-analytics.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6011, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||googletagmanager.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6012, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||analytics.google.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6013, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||connect.facebook.net^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6014, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||facebook.com/tr", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6015, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||px.ads.linkedin.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6016, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||snap.licdn.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6017, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||analytics.twitter.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6018, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||analytics.tiktok.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6019, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||ct.pinterest.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6063, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||s.pinimg.com/ct/", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6064, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "||redditstatic.com/ads/", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6065, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "*/matomo.js*", "resourceTypes": ["script", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6066, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "*/piwik.js*", "resourceTypes": ["script", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6067, "priority": 2, "action": { "type": "block" }, "condition": { "urlFilter": "*/matomo.php*", "resourceTypes": ["xmlhttprequest", "ping", "image", "other"] } },
+  { "id": 6020, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||sc-static.net^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6021, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||bat.bing.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6022, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||clarity.ms^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6023, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||hotjar.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6024, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||fullstory.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6025, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||mouseflow.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6026, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||logrocket.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6027, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||smartlook.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6028, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||crazyegg.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6029, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||mixpanel.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6030, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||segment.io^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6031, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||segment.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6032, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||amplitude.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6033, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||posthog.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6034, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||plausible.io^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6035, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||heapanalytics.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6036, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||fingerprintjs.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6037, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||fpjs.io^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6038, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||openfpcdn.io^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6039, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||scorecardresearch.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6040, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||quantserve.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6041, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||awin1.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6042, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||shareasale.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6043, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||anrdoezrs.net^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6044, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||skimresources.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6045, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||viglink.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6046, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||adroll.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6047, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||newrelic.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6048, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||nr-data.net^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6049, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "||cloudflareinsights.com^", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6050, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/analytics.js*", "resourceTypes": ["script", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6051, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/gtag/js*", "resourceTypes": ["script", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6052, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/gtm.js*", "resourceTypes": ["script", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6053, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/pixel.gif*", "resourceTypes": ["image", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6054, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/beacon*", "resourceTypes": ["xmlhttprequest", "ping", "image", "script", "other"] } },
+  { "id": 6055, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/telemetry*", "resourceTypes": ["xmlhttprequest", "ping", "image", "script", "other"] } },
+  { "id": 6056, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/fingerprint*", "resourceTypes": ["script", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6057, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/retarget*", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6058, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/session-replay*", "resourceTypes": ["script", "xmlhttprequest", "ping", "other"] } },
+  { "id": 6059, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/affiliate*", "resourceTypes": ["script", "image", "xmlhttprequest", "ping", "sub_frame", "other"] } },
+  { "id": 6060, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/api/analytics*", "resourceTypes": ["xmlhttprequest", "ping", "image", "script", "other"] } },
+  { "id": 6061, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/api/track*", "resourceTypes": ["xmlhttprequest", "ping", "image", "script", "other"] } },
+  { "id": 6062, "priority": 1, "action": { "type": "block" }, "condition": { "urlFilter": "*/api/collect*", "resourceTypes": ["xmlhttprequest", "ping", "image", "script", "other"] } }
+]
