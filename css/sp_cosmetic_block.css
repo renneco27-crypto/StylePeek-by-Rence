@@ -1,6 +1,6 @@
 /* StylePeek Studio — Static EasyList Cosmetic Element Hiding (document_start, zero JS overhead) */
-html:not([data-sp-ad-stealth="1"]) .adsbox,
-.ad-box,
+html:not([data-sp-ad-stealth="1"]) :is(
+.adsbox,
 .ad-box,
 .ad-banner,
 .ad-container,
@@ -116,7 +116,8 @@ yt-mealbar-promo-renderer,
 .an-advert-banner,
 .an-sponsored,
 [class*="sg-popup-overlay"],
-[id^="__clb-"] {
+[id^="__clb-"]
+) {
   display: none !important;
   visibility: hidden !important;
   height: 0 !important;

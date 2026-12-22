@@ -154,7 +154,7 @@ async function buildRulesets() {
     const cssPath = path.resolve(__dirname, "..", "css", "sp_cosmetic_upstream.css");
     fs.mkdirSync(path.dirname(cssPath), { recursive: true });
     const cssBody = `/* Auto-compiled from upstream EasyList + uBlock Origin uAssets (${safeSelectors.length} generic selectors) */\n` +
-      safeSelectors.join(",\n") +
+      safeSelectors.map((s) => `html:not([data-sp-ad-stealth="1"]) ${s}`).join(",\n") +
       ` {\n  display: none !important;\n  visibility: hidden !important;\n  height: 0 !important;\n  min-height: 0 !important;\n  width: 0 !important;\n  overflow: hidden !important;\n  pointer-events: none !important;\n}\n`;
     fs.writeFileSync(cssPath, cssBody, "utf8");
     console.log(`[COSMETIC] Wrote css/sp_cosmetic_upstream.css (${safeSelectors.length} selectors)`);

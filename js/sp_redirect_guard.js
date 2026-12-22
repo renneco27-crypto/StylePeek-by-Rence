@@ -40,26 +40,39 @@
   }
 
   // Hydrate initial per-tab lock & stealth state from service worker
+  let stealthTimer = null;
   function applyAdStealthGrace(enabled) {
     const docEl = document.documentElement;
     if (!docEl) return;
+    try {
+      if (enabled) sessionStorage.setItem("sp_ad_stealth", "1");
+      else sessionStorage.removeItem("sp_ad_stealth");
+    } catch {}
+    clearTimeout(stealthTimer);
     if (!enabled) {
       delete docEl.dataset.spAdStealth;
+      document.getElementById("sp-stealth-css")?.remove();
       return;
     }
-    // Render bait elements off-screen with real offsetHeight > 0 for 1.2s so anti-adblock checks pass,
-    // then collapse and remove them from DOM/memory!
+    // Render ad-shaped bait elements off-screen with real offsetHeight > 0 for 1.5s so anti-adblock checks pass,
+    // then remove data-sp-ad-stealth so all 2,500+ cosmetic rules collapse them immediately!
     docEl.dataset.spAdStealth = "1";
     const style = document.getElementById("sp-stealth-css") || document.createElement("style");
     style.id = "sp-stealth-css";
-    style.textContent = `.adsbox { opacity: 0.01 !important; pointer-events: none !important; position: fixed !important; left: -9999px !important; width: 10px !important; height: 10px !important; display: block !important; visibility: visible !important; }`;
+    style.textContent = `.adsbox, .ad-banner, .advertisement, .ad-slot { opacity: 0.01 !important; pointer-events: none !important; position: fixed !important; left: -9999px !important; }`;
     (document.head || docEl).appendChild(style);
-    setTimeout(() => {
+    stealthTimer = setTimeout(() => {
       delete docEl.dataset.spAdStealth;
-      document.querySelectorAll(".adsbox").forEach((el) => el.remove());
       style.remove();
-    }, 1200);
+    }, 1500);
   }
+
+  // Synchronous document_start hydration (zero async race with site's 1ms anti-adblock check)
+  try {
+    if (sessionStorage.getItem("sp_ad_stealth") === "1") {
+      applyAdStealthGrace(true);
+    }
+  } catch {}
 
   try {
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {

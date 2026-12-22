@@ -1193,10 +1193,11 @@ async function syncTabSessionDnrRule(tabId, locked) {
 async function syncTabStealthDnrRule(tabId, enabled) {
   if (!chrome.declarativeNetRequest?.updateSessionRules) return;
   const baseId = 95000 + (Number(tabId) % 4000);
+  const ruleIds = [baseId, baseId + 1, baseId + 2, baseId + 3];
   try {
     if (enabled) {
       await chrome.declarativeNetRequest.updateSessionRules({
-        removeRuleIds: [baseId, baseId + 1],
+        removeRuleIds: ruleIds,
         addRules: [
           {
             id: baseId,
@@ -1209,11 +1210,23 @@ async function syncTabStealthDnrRule(tabId, enabled) {
             priority: 10,
             action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
             condition: { tabIds: [tabId], urlFilter: "*/ads.js*", resourceTypes: ["script"] }
+          },
+          {
+            id: baseId + 2,
+            priority: 10,
+            action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
+            condition: { tabIds: [tabId], urlFilter: "||securepubads.g.doubleclick.net/tag/js/gpt.js*", resourceTypes: ["script"] }
+          },
+          {
+            id: baseId + 3,
+            priority: 10,
+            action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
+            condition: { tabIds: [tabId], urlFilter: "||googletagmanager.com/gtag/js*", resourceTypes: ["script"] }
           }
         ]
       });
     } else {
-      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [baseId, baseId + 1] });
+      await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: ruleIds });
     }
   } catch {}
 }
