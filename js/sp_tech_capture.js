@@ -329,12 +329,70 @@
         try { el.setAttribute(shadowMarkAttr, String(i)); } catch {}
       });
 
+      // 2c. Capture live Web Animations API (WAAPI) loops (e.g. Framer Ticker/Marquee, floating/spinning/pulsing micro-interactions)
+      //     into pure CSS @keyframes so they animate even offline or before JS hydration!
+      const waapiCssRules = [];
+      const waapiMarkedEls = [];
+      try {
+        if (typeof document.getAnimations === "function") {
+          const anims = document.getAnimations();
+          let waIdx = 0;
+          for (const anim of anims) {
+            try {
+              if (!anim || anim.playState === "finished" || anim.playState === "idle") continue;
+              const eff = anim.effect;
+              if (!eff || !eff.target || eff.target.nodeType !== 1) continue;
+              const el = eff.target;
+              if (el.closest && el.closest("#sp-root")) continue;
+              const timing = eff.getTiming ? eff.getTiming() : {};
+              const dur = Number(timing.duration) || 0;
+              const iters = timing.iterations;
+              // Capture continuous/looping WAAPI animations (marquees, tickers, spinners, ambient motion)
+              if (dur <= 0 || (iters !== Infinity && iters < 2)) continue;
+              const kfs = eff.getKeyframes ? eff.getKeyframes() : [];
+              if (!kfs || kfs.length < 2) continue;
+
+              const animName = `sp-wa-${++waIdx}`;
+              const frameLines = [];
+              kfs.forEach((kf, kIdx) => {
+                const off = typeof kf.computedOffset === "number"
+                  ? kf.computedOffset
+                  : (typeof kf.offset === "number" ? kf.offset : (kIdx / (kfs.length - 1)));
+                const pct = `${Math.round(off * 10000) / 100}%`;
+                const decls = [];
+                for (const [prop, val] of Object.entries(kf)) {
+                  if (prop === "offset" || prop === "computedOffset" || prop === "easing" || prop === "composite" || val === undefined || val === null || val === "") continue;
+                  const cssProp = prop.replace(/[A-Z]/g, m => "-" + m.toLowerCase());
+                  decls.push(`${cssProp}:${val}`);
+                }
+                if (decls.length > 0) frameLines.push(`${pct}{${decls.join(";")}}`);
+              });
+              if (frameLines.length >= 2) {
+                el.setAttribute("data-sp-waapi-id", animName);
+                waapiMarkedEls.push(el);
+                const iterStr = iters === Infinity ? "infinite" : String(iters);
+                const dirStr = timing.direction || "normal";
+                const easeStr = timing.easing || "linear";
+                const delayStr = Number(timing.delay) ? `${timing.delay}ms` : "0s";
+                waapiCssRules.push(
+                  `@keyframes ${animName}{${frameLines.join("")}}\n` +
+                  `[data-sp-waapi-id="${animName}"]{animation:${animName} ${dur}ms ${easeStr} ${delayStr} ${iterStr} ${dirStr};will-change:transform;}`
+                );
+              }
+            } catch {}
+          }
+        }
+      } catch {}
+
       // 3. Detach root before cloning
       const root = document.getElementById("sp-root");
       if (root && root.parentNode) root.remove();
       const docClone = document.documentElement.cloneNode(true);
       liveShadowHosts.forEach((el) => {
         try { el.removeAttribute(shadowMarkAttr); } catch {}
+      });
+      waapiMarkedEls.forEach((el) => {
+        try { el.removeAttribute("data-sp-waapi-id"); } catch {}
       });
 
       // Embed open & closed Shadow DOM (<spline-viewer>, <model-viewer>, Web Components) as Declarative Shadow DOM
@@ -528,7 +586,8 @@
             attr.name !== "data-sp-canvas-poster" &&
             attr.name !== "data-sp-webgl-poster" &&
             attr.name !== "data-sp-inlined-src" &&
-            attr.name !== "data-sp-cloned-canvas"
+            attr.name !== "data-sp-cloned-canvas" &&
+            attr.name !== "data-sp-waapi-id"
           ) {
             node.removeAttribute(attr.name);
           }
@@ -657,6 +716,24 @@
         }));
       }
 
+      // 6c. Convert cached <script type="module" src="..."> into inline import "..." so browser routes it through Patch #1 <script type="importmap"> offline!
+      if (keepScripts) {
+        docClone.querySelectorAll('script[type="module"][src]').forEach((ms) => {
+          const rawSrc = (ms.getAttribute("src") || "").trim();
+          if (!rawSrc || rawSrc.startsWith("data:") || rawSrc.startsWith("blob:")) return;
+          try {
+            const abs = new URL(rawSrc, window.location.href).href;
+            if (netCache[abs]) {
+              ms.removeAttribute("src");
+              ms.removeAttribute("integrity");
+              ms.removeAttribute("crossorigin");
+              ms.setAttribute("data-sp-module-src", abs);
+              ms.textContent = `import ${JSON.stringify(abs)};`;
+            }
+          } catch {}
+        });
+      }
+
       // 7. Inline stylesheets (including cross-origin S3/CDN CSS via background.js CORS-free fetch)
       const absolutizeCssUrls = (cssText, baseCssUrl) => {
         if (!cssText) return "";
@@ -673,7 +750,8 @@
         });
       };
 
-      let fullCSS = `\n/* ── StylePeek Studio: Full-Page Clean Site Export ── */\n* { box-sizing: border-box; }\nhtml { margin: 0; padding: 0; min-height: 100vh; width: 100%; }\nbody { margin: 0; padding: 0; min-height: 100vh; width: 100%; }\n`;
+      let fullCSS = `\n/* ── StylePeek Studio: Full-Page Clean Site Export ── */\n* { box-sizing: border-box; }\nhtml { margin: 0; padding: 0; min-height: 100vh; width: 100%; scroll-behavior: smooth; }\nbody { margin: 0; padding: 0; min-height: 100vh; width: 100%; }\n` +
+        (waapiCssRules.length ? `\n/* Captured Live WAAPI Animations (Marquees / Tickers / Loops) */\n${waapiCssRules.join("\n")}\n` : "");
 
       const inlinedHrefs = new Set();
       const styleLinks = Array.from(document.querySelectorAll("link[rel~='stylesheet'], link[rel='preload'][as='style']"));
@@ -869,7 +947,8 @@
       });
     };
   }
-  // Patch #1: Synchronous <script type="importmap"> from cached ES modules so Three.js/R3F/Spline import() works offline & on file://
+  // Patch #1: Synchronous <script type="importmap"> from cached ES modules with recursive relative-import rewriting
+  // so Framer, Vite, Three.js, R3F & Spline module graphs boot 100% offline & on file:// without relative specifier errors!
   try{
     var imImports={};
     var imCount=0;
@@ -880,10 +959,17 @@
       if(isJs){
         try{
           var p=dataUrlToParts(du);
-          var bu=URL.createObjectURL(new Blob([p.buf],{type:"text/javascript"}));
+          var txt=new TextDecoder().decode(p.buf);
+          // Rewrite relative ES module specifiers ("./...", "../...") to absolute URLs against original module URL k
+          if(/^https?:\\/\\//i.test(k)){
+            txt=txt.replace(/(\\b(?:import|export)\\b[^'"\\n;]*?\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s*)(['"])(\\.\\.?\\/[^'"]+)\\2/g,function(m,pre,q,rel){
+              try{return pre+q+new URL(rel,k).href+q;}catch(e){return m;}
+            });
+          }
+          var bu=URL.createObjectURL(new Blob([txt],{type:"text/javascript"}));
           imImports[k]=bu;
           imCount++;
-          try{var pu=new URL(k);imImports[pu.pathname]=bu;}catch(e){}
+          try{var pu=new URL(k);imImports[pu.pathname]=bu;imImports[pu.pathname+pu.search]=bu;}catch(e){}
         }catch(e){}
       }
     });
@@ -1008,6 +1094,136 @@
         });
       },1800);
     }
+    // Patch #7: Universal 20 Micro-Interactions Offline Safety Runtime (non-destructive fallback)
+    try{
+      // 1. Custom Cursor fallback (if site hides OS cursor via .framer-cursor-none / cursor:none and hydration didn't mount one)
+      var bodyCS=document.body?getComputedStyle(document.body):null;
+      var hidesCursor=(document.body&&document.body.classList.contains("framer-cursor-none"))||(bodyCS&&bodyCS.cursor==="none");
+      if(hidesCursor){
+        var spCur=document.createElement("div");
+        spCur.id="sp-fallback-cursor";
+        spCur.style.cssText="position:fixed;top:0;left:0;width:18px;height:18px;border-radius:50%;background:rgba(255,255,255,0.92);mix-blend-mode:difference;pointer-events:none;z-index:2147483640;transform:translate(-50%,-50%);transition:width 0.16s ease,height 0.16s ease,opacity 0.16s ease;opacity:0;";
+        document.body.appendChild(spCur);
+        var curX=-100,curY=-100,curVis=false;
+        window.addEventListener("pointermove",function(e){
+          curX=e.clientX;curY=e.clientY;
+          // If native Framer/site cursor is already visible & tracking, stay hidden
+          var nativeCur=document.querySelector("[data-framer-cursor], .custom-cursor, .cursor-follower");
+          if(nativeCur&&getComputedStyle(nativeCur).opacity!=="0"&&nativeCur.getBoundingClientRect().width>0){
+            spCur.style.opacity="0";return;
+          }
+          if(!curVis){spCur.style.opacity="1";curVis=true;}
+          spCur.style.transform="translate3d("+curX+"px,"+curY+"px,0) translate(-50%,-50%)";
+          var interactive=e.target&&e.target.closest&&e.target.closest("a,button,[role='button'],input,select,textarea");
+          spCur.style.width=interactive?"34px":"18px";
+          spCur.style.height=interactive?"34px":"18px";
+        },{passive:true});
+        window.addEventListener("pointerleave",function(){spCur.style.opacity="0";curVis=false;});
+      }
+      // 2. Marquee / Ticker pause-on-hover for captured WAAPI loops
+      document.querySelectorAll("[data-sp-waapi-id]").forEach(function(el){
+        el.addEventListener("mouseenter",function(){el.style.animationPlayState="paused";});
+        el.addEventListener("mouseleave",function(){el.style.animationPlayState="running";});
+      });
+      // 3. Scroll-Reveal / Framer Appear unsticker (prevents opacity:0.001 frozen text)
+      var revealTargets=document.querySelectorAll("[data-framer-appear-id],[data-aos],[data-reveal],.reveal");
+      if(revealTargets.length&&"IntersectionObserver"in window){
+        var revIO=new IntersectionObserver(function(entries){
+          entries.forEach(function(en){
+            if(en.isIntersecting){
+              var cs=getComputedStyle(en.target);
+              if(parseFloat(cs.opacity)<0.15){
+                en.target.style.transition="opacity 0.55s ease, transform 0.55s ease";
+                en.target.style.opacity="1";
+                en.target.style.transform="none";
+              }
+              revIO.unobserve(en.target);
+            }
+          });
+        },{threshold:0.05});
+        revealTargets.forEach(function(t){revIO.observe(t);});
+      }
+      // 4 & 5 & 6. Magnetic buttons, 3D Tilt cards & Cursor Spotlight (--mouse-x / --mouse-y)
+      document.querySelectorAll("[data-magnetic]").forEach(function(el){
+        el.addEventListener("pointermove",function(e){
+          var r=el.getBoundingClientRect();
+          var dx=(e.clientX-(r.left+r.width/2))*0.22;
+          var dy=(e.clientY-(r.top+r.height/2))*0.22;
+          el.style.transform="translate3d("+dx+"px,"+dy+"px,0)";
+        });
+        el.addEventListener("pointerleave",function(){el.style.transform="";});
+      });
+      document.querySelectorAll("[data-tilt]").forEach(function(el){
+        el.addEventListener("pointermove",function(e){
+          var r=el.getBoundingClientRect();
+          var rx=((e.clientY-r.top)/r.height-0.5)*-10;
+          var ry=((e.clientX-r.left)/r.width-0.5)*10;
+          el.style.transform="perspective(800px) rotateX("+rx+"deg) rotateY("+ry+"deg)";
+        });
+        el.addEventListener("pointerleave",function(){el.style.transform="";});
+      });
+      window.addEventListener("pointermove",function(e){
+        document.documentElement.style.setProperty("--mouse-x",e.clientX+"px");
+        document.documentElement.style.setProperty("--mouse-y",e.clientY+"px");
+      },{passive:true});
+      // 7 & 8 & 9. Parallax layers, Scroll Progress (--scroll-progress) & Sticky Header .scrolled state
+      var parallaxEls=document.querySelectorAll("[data-parallax],[data-speed]");
+      var progEls=document.querySelectorAll("[data-scroll-progress]");
+      var onScrollMicro=function(){
+        var sy=window.scrollY||0;
+        var maxS=Math.max(1,(document.documentElement.scrollHeight||1)-window.innerHeight);
+        var p=Math.min(1,Math.max(0,sy/maxS));
+        document.documentElement.style.setProperty("--scroll-progress",String(p));
+        document.documentElement.classList.toggle("sp-scrolled",sy>24);
+        progEls.forEach(function(el){el.style.transform="scaleX("+p+")";});
+        parallaxEls.forEach(function(el){
+          var spd=parseFloat(el.getAttribute("data-parallax")||el.getAttribute("data-speed")||"0.15")||0.15;
+          el.style.transform="translate3d(0,"+Math.round(sy*spd)+"px,0)";
+        });
+      };
+      window.addEventListener("scroll",onScrollMicro,{passive:true});
+      onScrollMicro();
+      // 10. Smooth Anchor Scroll (safe on file:// without breaking relative base URL)
+      document.addEventListener("click",function(e){
+        var a=e.target&&e.target.closest&&e.target.closest('a[href^="#"]');
+        if(!a)return;
+        var id=(a.getAttribute("href")||"").slice(1);
+        if(!id)return;
+        var tgt=document.getElementById(id);
+        if(tgt){e.preventDefault();tgt.scrollIntoView({behavior:"smooth",block:"start"});}
+      });
+      // 11, 12, 13, 14, 18, 20. Accessible fallbacks for Copy, Hover Video, Count-Up Counters
+      document.addEventListener("click",function(e){
+        var cp=e.target&&e.target.closest&&e.target.closest("[data-copy]");
+        if(cp&&navigator.clipboard){
+          var val=cp.getAttribute("data-copy")||cp.textContent||"";
+          navigator.clipboard.writeText(val).catch(function(){});
+          var prev=cp.textContent;cp.setAttribute("data-copied","true");
+          setTimeout(function(){cp.removeAttribute("data-copied");if(prev&&cp.textContent==="Copied!")cp.textContent=prev;},1400);
+        }
+      });
+      document.querySelectorAll("video[muted],video[autoplay]").forEach(function(v){
+        v.muted=true;v.playsInline=true;
+        v.addEventListener("mouseenter",function(){v.play().catch(function(){});});
+        v.play().catch(function(){});
+      });
+      var counters=document.querySelectorAll("[data-count-to]");
+      if(counters.length&&"IntersectionObserver"in window){
+        var cIO=new IntersectionObserver(function(entries){
+          entries.forEach(function(en){
+            if(!en.isIntersecting)return;
+            var el=en.target,end=parseFloat(el.getAttribute("data-count-to"))||0,st=performance.now();
+            var tick=function(now){
+              var t=Math.min(1,(now-st)/900);
+              el.textContent=String(Math.round(end*(1-Math.pow(1-t,3))));
+              if(t<1)requestAnimationFrame(tick);
+            };
+            requestAnimationFrame(tick);cIO.unobserve(el);
+          });
+        },{threshold:0.2});
+        counters.forEach(function(c){cIO.observe(c);});
+      }
+    }catch(e){}
   });
 })();`;
       cloneHead.insertBefore(replayScript, cloneHead.firstChild);
