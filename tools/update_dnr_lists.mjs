@@ -16,8 +16,9 @@ const RULES_DIR = path.resolve(__dirname, "..", "rules");
 
 const SOURCES = {
   ads: [
-    "https://easylist.to/easylist/easylist.txt",
-    "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext"
+    // High-signal curated ad/tracker server list FIRST so major networks are never truncated by long-tail domains
+    "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
+    "https://easylist.to/easylist/easylist.txt"
   ],
   privacy: [
     "https://easylist.to/easylist/easyprivacy.txt"
@@ -25,7 +26,32 @@ const SOURCES = {
 };
 
 const ALL_SUB_TYPES = ["sub_frame", "script", "image", "xmlhttprequest", "ping", "media", "other"];
-const MAX_RULES_PER_SET = 12000;
+const MAX_RULES_PER_SET = 14900; // 29,800 total (fits cleanly under Chrome MV3 30,000 guaranteed static rule floor)
+
+// High-priority dedicated ad & tracker networks (always included first, without domainType:"thirdParty"
+// so Chromium MV3 DNR also blocks blob: Web Worker fetches — fixes w3c/webextensions#737!)
+const PRIORITY_AD_HOSTS = [
+  "doubleclick.net", "googlesyndication.com", "googleadservices.com", "imasdk.googleapis.com",
+  "adnxs.com", "amazon-adsystem.com", "criteo.com", "criteo.net", "outbrain.com", "taboola.com",
+  "rubiconproject.com", "pubmatic.com", "openx.net", "casalemedia.com", "adsrvr.org", "media.net",
+  "smartadserver.com", "teads.tv", "spotxchange.com", "mgid.com", "revcontent.com", "adform.net",
+  "bidswitch.net", "sharethrough.com", "triplelift.com", "33across.com", "advertising.com",
+  "ads-twitter.com", "ads.linkedin.com", "ads.tiktok.com", "ads.pinterest.com", "ads.reddit.com",
+  "popads.net", "popcash.net", "propellerads.com", "adsterra.com", "highperformanceformat.com",
+  "effectivegatecpm.com", "clickadu.com", "hilltopads.net", "exoclick.com", "exosrv.com",
+  "adcash.com", "acscdn.com", "juicyads.com", "trafficjunky.net", "onclickmax.com", "monetag.com"
+];
+
+const PRIORITY_TRACKER_HOSTS = [
+  "google-analytics.com", "googletagmanager.com", "analytics.google.com", "connect.facebook.net",
+  "px.ads.linkedin.com", "snap.licdn.com", "analytics.twitter.com", "analytics.tiktok.com",
+  "ct.pinterest.com", "sc-static.net", "bat.bing.com", "clarity.ms", "hotjar.com", "fullstory.com",
+  "mouseflow.com", "logrocket.com", "smartlook.com", "crazyegg.com", "mixpanel.com", "segment.io",
+  "segment.com", "amplitude.com", "posthog.com", "plausible.io", "heapanalytics.com",
+  "fingerprintjs.com", "fpjs.io", "openfpcdn.io", "scorecardresearch.com", "quantserve.com",
+  "awin1.com", "shareasale.com", "anrdoezrs.net", "skimresources.com", "viglink.com", "adroll.com",
+  "newrelic.com", "nr-data.net", "cloudflareinsights.com"
+];
 
 async function fetchText(url) {
   const res = await fetch(url, { headers: { "User-Agent": "StylePeek-DNR-Compiler/1.0" } });
@@ -64,8 +90,8 @@ function parseDomainsFromFilterList(text, isHostsFormat = false) {
 async function buildRulesets() {
   fs.mkdirSync(RULES_DIR, { recursive: true });
 
-  // 1. Compile EasyList + Peter Lowe Ads ruleset
-  const adDomains = new Set();
+  // 1. Compile Priority Ad Networks + Peter Lowe + EasyList Ads ruleset
+  const adDomains = new Set(PRIORITY_AD_HOSTS);
   for (const url of SOURCES.ads) {
     try {
       const txt = await fetchText(url);
@@ -77,39 +103,36 @@ async function buildRulesets() {
     }
   }
 
-  // Prioritize known pop-under / main_frame redirector domains first
+  // Known pop-under / main_frame redirector domains
   const popunderHosts = new Set([
     "popads.net", "popcash.net", "propellerads.com", "adsterra.com",
     "highperformanceformat.com", "effectivegatecpm.com", "clickadu.com",
     "hilltopads.net", "exoclick.com", "exosrv.com", "adcash.com",
     "acscdn.com", "juicyads.com", "trafficjunky.net", "onclickmax.com", "monetag.com"
   ]);
-  for (const p of popunderHosts) adDomains.add(p);
 
   const adRules = [];
   let nextId = 1;
   for (const host of adDomains) {
     if (adRules.length >= MAX_RULES_PER_SET) break;
     const isPop = popunderHosts.has(host);
+    // Omit domainType:"thirdParty" on dedicated ad hosts so blob: Web Worker fetches are also blocked
     adRules.push({
       id: nextId++,
       priority: 2,
       action: { type: "block" },
       condition: {
         urlFilter: `||${host}^`,
-        domainType: isPop ? undefined : "thirdParty",
         resourceTypes: isPop ? ["main_frame", ...ALL_SUB_TYPES] : ALL_SUB_TYPES
       }
     });
   }
-  // Clean undefined keys
-  adRules.forEach((r) => { if (!r.condition.domainType) delete r.condition.domainType; });
 
   fs.writeFileSync(path.join(RULES_DIR, "ad_redirect_rules.json"), JSON.stringify(adRules));
   console.log(`[DNR] Wrote rules/ad_redirect_rules.json (${adRules.length} rules)`);
 
-  // 2. Compile EasyPrivacy Trackers + Sec-GPC/DNT Headers + Tracking Query-Param Stripper
-  const trackerDomains = new Set();
+  // 2. Compile Priority Trackers + EasyPrivacy Trackers + Sec-GPC/DNT Headers + Tracking Query-Param Stripper
+  const trackerDomains = new Set(PRIORITY_TRACKER_HOSTS.filter((d) => !adDomains.has(d)));
   for (const url of SOURCES.privacy) {
     try {
       const txt = await fetchText(url);
@@ -178,7 +201,6 @@ async function buildRulesets() {
       action: { type: "block" },
       condition: {
         urlFilter: `||${host}^`,
-        domainType: "thirdParty",
         resourceTypes: ALL_SUB_TYPES
       }
     });
