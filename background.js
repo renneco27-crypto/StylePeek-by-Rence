@@ -1196,6 +1196,7 @@ async function syncTabStealthDnrRule(tabId, enabled) {
   const ruleIds = [baseId, baseId + 1, baseId + 2, baseId + 3];
   try {
     if (enabled) {
+      const stealthTypes = ["script", "xmlhttprequest", "image", "sub_frame", "other"];
       await chrome.declarativeNetRequest.updateSessionRules({
         removeRuleIds: ruleIds,
         addRules: [
@@ -1203,25 +1204,25 @@ async function syncTabStealthDnrRule(tabId, enabled) {
             id: baseId,
             priority: 10,
             action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
-            condition: { tabIds: [tabId], urlFilter: "*/adsbygoogle.js*", resourceTypes: ["script"] }
+            condition: { tabIds: [tabId], urlFilter: "||googlesyndication.com^", resourceTypes: stealthTypes }
           },
           {
             id: baseId + 1,
             priority: 10,
             action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
-            condition: { tabIds: [tabId], urlFilter: "*/ads.js*", resourceTypes: ["script"] }
+            condition: { tabIds: [tabId], urlFilter: "*/ads.js*", resourceTypes: stealthTypes }
           },
           {
             id: baseId + 2,
             priority: 10,
             action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
-            condition: { tabIds: [tabId], urlFilter: "||securepubads.g.doubleclick.net/tag/js/gpt.js*", resourceTypes: ["script"] }
+            condition: { tabIds: [tabId], urlFilter: "||doubleclick.net^", resourceTypes: stealthTypes }
           },
           {
             id: baseId + 3,
             priority: 10,
             action: { type: "redirect", redirect: { extensionPath: "/rules/noop_ads.js" } },
-            condition: { tabIds: [tabId], urlFilter: "||googletagmanager.com/gtag/js*", resourceTypes: ["script"] }
+            condition: { tabIds: [tabId], urlFilter: "||googletagmanager.com^", resourceTypes: stealthTypes }
           }
         ]
       });

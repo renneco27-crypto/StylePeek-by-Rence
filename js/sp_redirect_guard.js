@@ -54,16 +54,12 @@
       document.getElementById("sp-stealth-css")?.remove();
       return;
     }
-    // Render ad-shaped bait elements off-screen with real offsetHeight > 0 for 1.5s so anti-adblock checks pass,
+    // Leave bait elements unhidden in normal layout flow for 1.5s so offsetParent & bounding rect checks pass,
     // then remove data-sp-ad-stealth so all 2,500+ cosmetic rules collapse them immediately!
     docEl.dataset.spAdStealth = "1";
-    const style = document.getElementById("sp-stealth-css") || document.createElement("style");
-    style.id = "sp-stealth-css";
-    style.textContent = `.adsbox, .ad-banner, .advertisement, .ad-slot { opacity: 0.01 !important; pointer-events: none !important; position: fixed !important; left: -9999px !important; }`;
-    (document.head || docEl).appendChild(style);
+    document.getElementById("sp-stealth-css")?.remove();
     stealthTimer = setTimeout(() => {
       delete docEl.dataset.spAdStealth;
-      style.remove();
     }, 1500);
   }
 
