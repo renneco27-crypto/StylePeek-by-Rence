@@ -139,25 +139,111 @@
     return m ? m[0] : "";
   }
 
-  async function buildFreeFormFigmaSvg(tabScreenshotDataUrl = "") {
+  async function stitchFullPageSlices(slices, docW, docH) {
+    if (!Array.isArray(slices) || slices.length === 0) return { canvas: null, dataUrl: "" };
+    try {
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, docW);
+      c.height = Math.max(1, docH);
+      const ctx = c.getContext("2d");
+      if (!ctx) return { canvas: null, dataUrl: "" };
+      for (const s of slices) {
+        if (!s || !s.dataUrl) continue;
+        const im = await loadImageObj(s.dataUrl);
+        if (!im) continue;
+        const vw = s.viewportW || window.innerWidth || docW;
+        const vh = s.viewportH || window.innerHeight || im.naturalHeight;
+        const sy = Math.max(0, Math.min(s.scrollY || 0, Math.max(0, docH - vh)));
+        ctx.drawImage(im, 0, sy, vw, vh);
+      }
+      let dataUrl = "";
+      try { dataUrl = c.toDataURL("image/jpeg", 0.85); } catch {}
+      return { canvas: c, dataUrl };
+    } catch {
+      return { canvas: null, dataUrl: "" };
+    }
+  }
+
+  function cropFromFullCanvas(canvas, docX, docY, w, h) {
+    if (!canvas || w < 2 || h < 2) return "";
+    try {
+      const sx = Math.max(0, Math.min(Math.round(docX), canvas.width - 1));
+      const sy = Math.max(0, Math.min(Math.round(docY), canvas.height - 1));
+      const sw = Math.max(1, Math.min(Math.round(w), canvas.width - sx));
+      const sh = Math.max(1, Math.min(Math.round(h), canvas.height - sy));
+      const out = document.createElement("canvas");
+      out.width = sw;
+      out.height = sh;
+      const ctx = out.getContext("2d");
+      ctx.drawImage(canvas, sx, sy, sw, sh, 0, 0, sw, sh);
+      return out.toDataURL("image/png");
+    } catch {
+      return "";
+    }
+  }
+
+  function videoElToDataUrl(video) {
+    try {
+      if (!video || video.readyState < 2) return "";
+      const w = Math.min(video.videoWidth || 640, 1280);
+      const h = Math.min(video.videoHeight || 360, 1280);
+      if (w < 4 || h < 4) return "";
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(video, 0, 0, w, h);
+      return c.toDataURL("image/png");
+    } catch {
+      return "";
+    }
+  }
+
+  async function buildFreeFormFigmaSvg(slicesOrScreenshot = "") {
     await requestFreshCanvasSnapshots();
-    const screenImg = tabScreenshotDataUrl ? await loadImageObj(tabScreenshotDataUrl) : null;
+    const isSliceList = Array.isArray(slicesOrScreenshot);
+    const screenImg = (!isSliceList && slicesOrScreenshot) ? await loadImageObj(slicesOrScreenshot) : null;
 
     const scrollX = window.scrollX || 0;
     const scrollY = window.scrollY || 0;
     const docW = Math.max(window.innerWidth || 1280, document.documentElement.scrollWidth || 0);
-    const docH = Math.max(window.innerHeight || 800, Math.min(document.documentElement.scrollHeight || 0, 12000));
+    const docH = Math.max(window.innerHeight || 800, Math.min(document.documentElement.scrollHeight || 0, 16000));
 
-    const layers = [];
+    const stitched = isSliceList
+      ? await stitchFullPageSlices(slicesOrScreenshot, docW, docH)
+      : { canvas: null, dataUrl: "" };
+
+    const defs = [];
+    const bgLayers = [];
+    const mediaLayers = [];
+    const vectorLayers = [];
+    const textLayers = [];
+    let clipSeq = 0;
+
     const bgBody = window.getComputedStyle(document.body).backgroundColor || "#FFFFFF";
-    layers.push(`  <rect id="Page-Background" x="0" y="0" width="${docW}" height="${docH}" fill="${escXml(bgBody)}" />`);
+    bgLayers.push(`    <rect id="Page-Background" x="0" y="0" width="${docW}" height="${docH}" fill="${escXml(bgBody)}" />`);
 
     const nodes = Array.from(document.querySelectorAll("body *"));
     const bgUrlCache = new Map();
     let count = 0;
 
+    const cropMediaFallback = (r, x, y, w, h) => {
+      if (stitched.canvas) return cropFromFullCanvas(stitched.canvas, x, y, w, h);
+      if (screenImg) return cropRectFromScreenshot(screenImg, r);
+      return "";
+    };
+
+    const makeClipAttr = (x, y, w, h, cs) => {
+      const rx = Math.min(Math.round(parseFloat(cs.borderTopLeftRadius) || 0), Math.round(Math.min(w, h) / 2));
+      if (rx <= 2) return "";
+      clipSeq++;
+      const cid = `sp-clip-${clipSeq}`;
+      defs.push(`    <clipPath id="${cid}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" /></clipPath>`);
+      return ` clip-path="url(#${cid})"`;
+    };
+
     for (const el of nodes) {
-      if (count > 2500) break;
+      if (count > 4000) break;
       if (!el || el.nodeType !== 1) continue;
       if (window.isOwn && window.isOwn(el)) continue;
       if (el.closest && el.closest("svg") && el.tagName.toLowerCase() !== "svg") continue;
@@ -183,8 +269,8 @@
         const vb = el.getAttribute("viewBox");
         const inner = el.innerHTML;
         if (inner && inner.trim()) {
-          layers.push(
-            `  <svg id="${name}" x="${x}" y="${y}" width="${w}" height="${h}"${vb ? ` viewBox="${escXml(vb)}"` : ""}${opacityAttr}>${inner}</svg>`
+          vectorLayers.push(
+            `    <svg id="${name}" x="${x}" y="${y}" width="${w}" height="${h}"${vb ? ` viewBox="${escXml(vb)}"` : ""}${opacityAttr}>${inner}</svg>`
           );
           count++;
         }
@@ -205,13 +291,27 @@
             try { pngDataUrl = innerCanvas.toDataURL("image/png"); } catch {}
           }
         }
-        // Fallback: crop the exact 3D/GLB bounding box directly from the live screen capture!
-        if (isCanvasBlank(pngDataUrl) && screenImg) {
-          pngDataUrl = cropRectFromScreenshot(screenImg, r);
+        if (isCanvasBlank(pngDataUrl)) {
+          pngDataUrl = cropMediaFallback(r, x, y, w, h);
         }
         if (pngDataUrl) {
-          layers.push(
-            `  <image id="3d-${name}" x="${x}" y="${y}" width="${w}" height="${h}" href="${escXml(pngDataUrl)}" preserveAspectRatio="xMidYMid meet"${opacityAttr} />`
+          const clipAttr = makeClipAttr(x, y, w, h, cs);
+          mediaLayers.push(
+            `    <image id="3d-${name}" x="${x}" y="${y}" width="${w}" height="${h}" href="${escXml(pngDataUrl)}" preserveAspectRatio="xMidYMid meet"${clipAttr}${opacityAttr} />`
+          );
+          count++;
+        }
+        continue;
+      }
+
+      // 2B. <video> -> capture frame or stitched full-page crop
+      if (tag === "video") {
+        let vidDataUrl = videoElToDataUrl(el);
+        if (!vidDataUrl) vidDataUrl = cropMediaFallback(r, x, y, w, h);
+        if (vidDataUrl) {
+          const clipAttr = makeClipAttr(x, y, w, h, cs);
+          mediaLayers.push(
+            `    <image id="video-${name}" x="${x}" y="${y}" width="${w}" height="${h}" href="${escXml(vidDataUrl)}" preserveAspectRatio="xMidYMid slice"${clipAttr}${opacityAttr} />`
           );
           count++;
         }
@@ -221,12 +321,13 @@
       // 3. <img> -> embedded base64 data URL so Figma always displays every picture
       if (tag === "img") {
         let dataUrl = await imageElToDataUrl(el);
-        if (!dataUrl && screenImg) {
-          dataUrl = cropRectFromScreenshot(screenImg, r);
+        if (!dataUrl) {
+          dataUrl = cropMediaFallback(r, x, y, w, h);
         }
         if (dataUrl) {
-          layers.push(
-            `  <image id="${name}" x="${x}" y="${y}" width="${w}" height="${h}" href="${escXml(dataUrl)}" preserveAspectRatio="xMidYMid slice"${opacityAttr} />`
+          const clipAttr = makeClipAttr(x, y, w, h, cs);
+          mediaLayers.push(
+            `    <image id="${name}" x="${x}" y="${y}" width="${w}" height="${h}" href="${escXml(dataUrl)}" preserveAspectRatio="xMidYMid slice"${clipAttr}${opacityAttr} />`
           );
           count++;
         }
@@ -244,8 +345,9 @@
           bgUrlCache.set(bgSrc, bgData);
         }
         if (bgData) {
-          layers.push(
-            `  <image id="bg-${name}" x="${x}" y="${y}" width="${w}" height="${h}" href="${escXml(bgData)}" preserveAspectRatio="xMidYMid slice"${opacityAttr} />`
+          const clipAttr = makeClipAttr(x, y, w, h, cs);
+          mediaLayers.push(
+            `    <image id="bg-${name}" x="${x}" y="${y}" width="${w}" height="${h}" href="${escXml(bgData)}" preserveAspectRatio="xMidYMid slice"${clipAttr}${opacityAttr} />`
           );
           count++;
         }
@@ -271,8 +373,8 @@
         const fill = hasSolidBg ? escXml(bg) : (gradColor ? escXml(gradColor) : (isControl ? "#FFFFFF" : "none"));
         const strokeColor = cs.borderTopColor || cs.borderColor || "#D4D4D8";
         const strokeAttr = hasBorder ? ` stroke="${escXml(strokeColor)}" stroke-width="${bw}"` : "";
-        layers.push(
-          `  <rect id="${name}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}"${strokeAttr}${opacityAttr} />`
+        bgLayers.push(
+          `    <rect id="${name}" x="${x}" y="${y}" width="${w}" height="${h}" rx="${rx}" fill="${fill}"${strokeAttr}${opacityAttr} />`
         );
         count++;
       }
@@ -290,8 +392,8 @@
           const padL = Math.round(parseFloat(cs.paddingLeft) || 10);
           const fam = (cs.fontFamily || "Inter, sans-serif").split(",")[0].replace(/["']/g, "").trim();
           const fill = el.value ? (cs.color || "#111111") : "#9CA3AF";
-          layers.push(
-            `  <text id="input-${name}" x="${x + padL}" y="${Math.round(y + h / 2 + fs * 0.35)}" font-family="${escXml(fam)}" font-size="${fs}" font-weight="${escXml(cs.fontWeight || "400")}" fill="${escXml(fill)}"${opacityAttr}>${escXml(ctrlText)}</text>`
+          textLayers.push(
+            `    <text id="input-${name}" x="${x + padL}" y="${Math.round(y + h / 2 + fs * 0.35)}" font-family="${escXml(fam)}" font-size="${fs}" font-weight="${escXml(cs.fontWeight || "400")}" fill="${escXml(fill)}"${opacityAttr}>${escXml(ctrlText)}</text>`
           );
           count++;
         }
@@ -314,22 +416,42 @@
           const fam = (cs.fontFamily || "Inter, sans-serif").split(",")[0].replace(/["']/g, "").trim();
           const fw = cs.fontWeight || "400";
           const fill = cs.color || "#111111";
-          layers.push(
-            `  <text id="text-${name}" x="${tx}" y="${ty}" font-family="${escXml(fam)}" font-size="${fs}" font-weight="${escXml(fw)}" fill="${escXml(fill)}"${opacityAttr}>${escXml(txt)}</text>`
+          textLayers.push(
+            `    <text id="text-${name}" x="${tx}" y="${ty}" font-family="${escXml(fam)}" font-size="${fs}" font-weight="${escXml(fw)}" fill="${escXml(fill)}"${opacityAttr}>${escXml(txt)}</text>`
           );
           count++;
         } catch {}
       }
     }
 
+    const groups = [];
+    if (defs.length > 0) {
+      groups.push(`  <defs>\n${defs.join("\n")}\n  </defs>`);
+    }
+    if (stitched.dataUrl) {
+      groups.push(
+        `  <g id="00-FullPage-Reference" opacity="0">\n    <image id="FullPage-Screenshot" x="0" y="0" width="${docW}" height="${docH}" href="${escXml(stitched.dataUrl)}" preserveAspectRatio="none" />\n  </g>`
+      );
+    }
+    groups.push(`  <g id="01-Sections-and-Backgrounds">\n${bgLayers.join("\n")}\n  </g>`);
+    groups.push(`  <g id="02-Images-and-Media">\n${mediaLayers.join("\n")}\n  </g>`);
+    groups.push(`  <g id="03-Vectors-and-Icons">\n${vectorLayers.join("\n")}\n  </g>`);
+    groups.push(`  <g id="04-Editable-Text">\n${textLayers.join("\n")}\n  </g>`);
+
     const svg = [
       `<?xml version="1.0" encoding="UTF-8"?>`,
       `<svg xmlns="http://www.w3.org/2000/svg" width="${docW}" height="${docH}" viewBox="0 0 ${docW} ${docH}">`,
-      ...layers,
+      ...groups,
       `</svg>`
     ].join("\n");
 
-    return { svg, layerCount: count, width: docW, height: docH };
+    return {
+      svg,
+      layerCount: count,
+      width: docW,
+      height: docH,
+      sliceCount: isSliceList ? slicesOrScreenshot.length : (slicesOrScreenshot ? 1 : 0)
+    };
   }
 
   SP.figmaFreeForm = { buildFreeFormFigmaSvg };

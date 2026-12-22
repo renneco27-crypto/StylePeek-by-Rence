@@ -2193,40 +2193,120 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   document.getElementById("btnExportFullSpecMd")?.addEventListener("click", downloadFullSpecMarkdown);
 
-  // Open Live in Figma (Free-Form, Zero Auto-Layout — inlines images, buttons & isolated 3D/GLB cutouts, then opens Figma!)
+  // GoFullPage -> HTML to Figma (Scroll-stitched full-page capture + editable SVG layers for Figma!)
   document.getElementById("btnOpenFigmaFreeForm")?.addEventListener("click", async () => {
+    let tabId = null;
+    let origX = 0;
+    let origY = 0;
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab?.id) throw new Error("No active tab");
-      setStatus("Capturing images, buttons & 3D/GLB cutouts for Figma...");
+      tabId = tab.id;
+      setStatus("Measuring full page for GoFullPage -> Figma capture...");
 
-      let tabScreenshot = "";
-      try {
-        tabScreenshot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
-      } catch {}
+      const [{ result: metrics } = {}] = await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => ({
+          sw: Math.max(window.innerWidth || 1280, document.documentElement.scrollWidth || 0),
+          sh: Math.max(window.innerHeight || 800, Math.min(document.documentElement.scrollHeight || 0, 16000)),
+          vw: window.innerWidth || 1280,
+          vh: window.innerHeight || 800,
+          origX: window.scrollX || 0,
+          origY: window.scrollY || 0
+        })
+      });
+      if (!metrics) throw new Error("Cannot access page metrics");
+      origX = metrics.origX;
+      origY = metrics.origY;
 
+      const offsets = [];
+      for (let y = 0; y < metrics.sh && offsets.length < 18; y += metrics.vh) {
+        offsets.push(y);
+      }
+      if (offsets.length === 0) offsets.push(0);
+
+      const slices = [];
+      for (let i = 0; i < offsets.length; i++) {
+        setStatus(`GoFullPage capture ${i + 1}/${offsets.length}...`);
+        const [{ result: pos } = {}] = await chrome.scripting.executeScript({
+          target: { tabId },
+          func: (y, hideFixed) => {
+            window.scrollTo(0, y);
+            if (hideFixed) {
+              document.querySelectorAll("body *").forEach((el) => {
+                const p = getComputedStyle(el).position;
+                if (p === "fixed" || p === "sticky") {
+                  el.setAttribute("data-sp-gfp-hid", el.style.visibility || "__empty__");
+                  el.style.visibility = "hidden";
+                }
+              });
+            }
+            return { actualY: window.scrollY || 0, vw: window.innerWidth || 1280, vh: window.innerHeight || 800 };
+          },
+          args: [offsets[i], i > 0]
+        });
+        await new Promise((r) => setTimeout(r, 550));
+        try {
+          const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "png" });
+          slices.push({
+            scrollY: pos?.actualY ?? offsets[i],
+            dataUrl,
+            viewportW: pos?.vw || metrics.vw,
+            viewportH: pos?.vh || metrics.vh
+          });
+        } catch {}
+      }
+
+      // Restore fixed/sticky elements & scroll to top before reading DOM coordinates
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        func: () => {
+          document.querySelectorAll("[data-sp-gfp-hid]").forEach((el) => {
+            const prev = el.getAttribute("data-sp-gfp-hid");
+            el.style.visibility = prev === "__empty__" ? "" : prev;
+            el.removeAttribute("data-sp-gfp-hid");
+          });
+          window.scrollTo(0, 0);
+        }
+      });
+
+      setStatus("Building editable Figma layers (text, shapes, vectors, images)...");
       const [{ result } = {}] = await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        func: async (screenDataUrl) => {
+        target: { tabId },
+        func: async (capturedSlices) => {
           if (typeof window.spBuildFreeFormFigmaSvg !== "function") return { ok: false };
-          return { ok: true, ...(await window.spBuildFreeFormFigmaSvg(screenDataUrl)) };
+          return { ok: true, ...(await window.spBuildFreeFormFigmaSvg(capturedSlices)) };
         },
-        args: [tabScreenshot]
+        args: [slices]
       });
       if (!result || !result.ok || !result.svg) {
         setStatus("Refresh this page once after reloading StylePeek", "err");
         return;
       }
 
-      // Copy directly to clipboard (paste straight into Figma with Ctrl+V!) + download .svg backup + open Figma!
       try { await navigator.clipboard.writeText(result.svg); } catch {}
       const slug = toFolderName(tab.url || "page");
       const blob = new Blob([result.svg], { type: "image/svg+xml;charset=utf-8" });
-      await downloadBlobOrDataUrl(blob, `${slug}-figma-freeform.svg`);
+      await downloadBlobOrDataUrl(blob, `${slug}-gofullpage-figma.svg`);
       await chrome.tabs.create({ url: "https://www.figma.com/design/new" });
-      setStatus(`Copied ${result.layerCount} layers & opened Figma — press Ctrl+V!`, "ok");
+      setStatus(`GoFullPage -> Figma: ${result.layerCount} editable layers (${result.sliceCount} slices) copied — Ctrl+V!`, "ok");
     } catch (e) {
       setStatus(`Figma export error: ${e.message || e}`, "err");
+    } finally {
+      if (tabId) {
+        chrome.scripting.executeScript({
+          target: { tabId },
+          func: (x, y) => {
+            document.querySelectorAll("[data-sp-gfp-hid]").forEach((el) => {
+              const prev = el.getAttribute("data-sp-gfp-hid");
+              el.style.visibility = prev === "__empty__" ? "" : prev;
+              el.removeAttribute("data-sp-gfp-hid");
+            });
+            window.scrollTo(x, y);
+          },
+          args: [origX, origY]
+        }).catch(() => {});
+      }
     }
   });
   document.getElementById("btnToggleAnimPause")?.addEventListener("click", () =>
