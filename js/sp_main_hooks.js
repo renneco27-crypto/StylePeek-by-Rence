@@ -582,8 +582,13 @@
       };
     };
 
-    if (typeof WebGLRenderingContext !== "undefined") patchGlProto(WebGLRenderingContext.prototype);
-    if (typeof WebGL2RenderingContext !== "undefined") patchGlProto(WebGL2RenderingContext.prototype);
+    let glHooksInstalled = false;
+    const ensureGlHooksInstalled = () => {
+      if (glHooksInstalled) return;
+      glHooksInstalled = true;
+      if (typeof WebGLRenderingContext !== "undefined") patchGlProto(WebGLRenderingContext.prototype);
+      if (typeof WebGL2RenderingContext !== "undefined") patchGlProto(WebGL2RenderingContext.prototype);
+    };
 
     async function packMeshesToGlb(meshes) {
       if (!meshes || meshes.length === 0) return null;
@@ -741,6 +746,10 @@
 
     window.addEventListener("__stylepeek_export_webgl_glb", async () => {
       try {
+        ensureGlHooksInstalled();
+        if (capturedMeshes.length === 0) {
+          await new Promise((r) => setTimeout(r, 250));
+        }
         const glbBuf = await packMeshesToGlb(capturedMeshes);
         if (!glbBuf) return;
         const base64Body = arrayBufferToBase64(glbBuf);
