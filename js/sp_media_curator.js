@@ -166,16 +166,196 @@
     return "";
   }
 
+  function stripRangeParams(url) {
+    try {
+      const u = new URL(url, location.href);
+      ["bytestart", "byteend", "range"].forEach((k) => u.searchParams.delete(k));
+      return u.href;
+    } catch {
+      return url;
+    }
+  }
+
+  function findVideoUrlFromReactFiber(el) {
+    try {
+      let cur = el;
+      for (let depth = 0; cur && depth < 12; depth++, cur = cur.parentElement) {
+        const fiberKey = Object.keys(cur).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactProps$"));
+        if (!fiberKey) continue;
+        let node = cur[fiberKey];
+        for (let step = 0; node && step < 18; step++, node = node.return) {
+          const props = node.memoizedProps || node;
+          if (!props || typeof props !== "object") continue;
+          const queue = [props];
+          const seen = new Set();
+          let scanned = 0;
+          while (queue.length > 0 && scanned < 80) {
+            const obj = queue.shift();
+            if (!obj || typeof obj !== "object" || seen.has(obj)) continue;
+            seen.add(obj);
+            scanned++;
+            for (const [k, v] of Object.entries(obj)) {
+              if (typeof v === "string" && /^https?:\/\//i.test(v)) {
+                if (/(video_url|playable_url|videoUrl|mp4Url|playbackUrl|contentUrl)/i.test(k) || /\.(mp4|webm|m4v)(\?|$)/i.test(v)) {
+                  return stripRangeParams(v);
+                }
+              } else if (Array.isArray(v) && /video_versions|sources|representations/i.test(k)) {
+                for (const item of v) {
+                  if (item && typeof item.url === "string" && /^https?:\/\//i.test(item.url)) {
+                    return stripRangeParams(item.url);
+                  }
+                }
+              } else if (v && typeof v === "object" && !Array.isArray(v) && scanned < 60 && /(media|post|item|video|clip|reel|dash|data|node)/i.test(k)) {
+                queue.push(v);
+              }
+            }
+          }
+        }
+      }
+    } catch {}
+    return "";
+  }
+
+  function findRecentPerfVideoUrl() {
+    try {
+      const entries = performance.getEntriesByType ? performance.getEntriesByType("resource") : [];
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const u = entries[i]?.name || "";
+        if (!/^https?:\/\//i.test(u)) continue;
+        if (/\.(mp4|webm|m4v)(\?|#|$)/i.test(u) || /[?&]mime_type=video/i.test(u)) {
+          return stripRangeParams(u);
+        }
+      }
+    } catch {}
+    const og = document.querySelector('meta[property="og:video"], meta[property="og:video:secure_url"]');
+    if (og && og.content && /^https?:\/\//i.test(og.content)) return og.content;
+    return "";
+  }
+
   function getVideoPrimaryUrl(video) {
-    if (video.dataset.spOrigVideoSrc) return video.dataset.spOrigVideoSrc;
+    if (video.dataset.spOrigVideoSrc && !video.dataset.spOrigVideoSrc.startsWith("blob:")) {
+      return video.dataset.spOrigVideoSrc;
+    }
     const direct = video.currentSrc || video.getAttribute("src") || "";
-    if (direct && !direct.startsWith("blob:")) return direct;
+    if (direct && !direct.startsWith("blob:")) return stripRangeParams(direct);
     const srcEl = video.querySelector("source[src]");
     if (srcEl) {
       const s = srcEl.getAttribute("src") || "";
-      if (s && !s.startsWith("blob:")) return s;
+      if (s && !s.startsWith("blob:")) return stripRangeParams(s);
+    }
+    // For blob: MSE players (Instagram, Reels, X, TikTok, etc.), resolve real MP4 URL from React/DOM state or performance entries
+    const reactUrl = findVideoUrlFromReactFiber(video);
+    if (reactUrl) {
+      video.dataset.spOrigVideoSrc = reactUrl;
+      return reactUrl;
+    }
+    const perfUrl = findRecentPerfVideoUrl();
+    if (perfUrl) {
+      video.dataset.spOrigVideoSrc = perfUrl;
+      return perfUrl;
     }
     return direct || "";
+  }
+
+  function triggerExtensionDownload(url, filename) {
+    return new Promise((resolve) => {
+      if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+        try {
+          chrome.runtime.sendMessage({ action: "downloadFile", url, filename }, (resp) => {
+            if (!chrome.runtime.lastError && resp && (resp.ok || resp.success)) {
+              resolve(true);
+              return;
+            }
+            resolve(false);
+          });
+          setTimeout(() => resolve(false), 1500);
+          return;
+        } catch {}
+      }
+      resolve(false);
+    });
+  }
+
+  async function downloadRenderedVideo(video) {
+    if (!video) {
+      // Fall back to the most centered visible <video> on screen
+      const vids = Array.from(document.querySelectorAll("video")).filter((v) => {
+        const r = v.getBoundingClientRect();
+        return r.width > 40 && r.height > 40 && r.bottom > 0 && r.top < (window.innerHeight || 800);
+      });
+      if (vids.length === 0) {
+        if (window.showToast) window.showToast("No rendered video visible on screen right now.");
+        return;
+      }
+      vids.sort((a, b) => {
+        const mid = (window.innerHeight || 800) / 2;
+        const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+        return Math.abs((ra.top + ra.bottom) / 2 - mid) - Math.abs((rb.top + rb.bottom) / 2 - mid);
+      });
+      video = vids[0];
+    }
+
+    const baseName = `${getSiteSlug()}_video_${Date.now()}`;
+    const realUrl = getVideoPrimaryUrl(video);
+    if (realUrl && /^https?:\/\//i.test(realUrl)) {
+      const ext = /\.webm(\?|$)/i.test(realUrl) ? "webm" : "mp4";
+      const ok = await triggerExtensionDownload(realUrl, `${baseName}.${ext}`);
+      if (ok) {
+        if (window.showToast) window.showToast(`Downloading ${baseName}.${ext}...`);
+        return;
+      }
+      // Fallback anchor download
+      const a = document.createElement("a");
+      a.href = realUrl;
+      a.download = `${baseName}.${ext}`;
+      a.target = "_blank";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      return;
+    }
+
+    // Universal fallback for pure blob: MSE streams: capture rendered stream via MediaRecorder
+    if (typeof video.captureStream === "function" && typeof MediaRecorder !== "undefined") {
+      try {
+        if (window.showToast) window.showToast("Recording rendered video stream (plays once & saves automatically)...");
+        video.muted = false;
+        const wasLoop = video.loop;
+        video.loop = false;
+        video.currentTime = 0;
+        await video.play().catch(() => { video.muted = true; return video.play(); });
+        const stream = video.captureStream();
+        const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
+          ? "video/webm;codecs=vp9,opus"
+          : (MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "");
+        const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        const chunks = [];
+        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
+        rec.onstop = () => {
+          video.loop = wasLoop;
+          const blob = new Blob(chunks, { type: mime || "video/webm" });
+          const burl = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = burl;
+          a.download = `${baseName}.webm`;
+          document.body.appendChild(a);
+          a.click();
+          a.remove();
+          setTimeout(() => URL.revokeObjectURL(burl), 5000);
+          if (window.showToast) window.showToast(`Saved rendered video: ${baseName}.webm`);
+        };
+        rec.start(250);
+        const maxMs = Math.min(60000, Math.max(4000, Math.round((video.duration || 15) * 1000) + 500));
+        const stopRec = () => { if (rec.state === "recording") rec.stop(); };
+        video.addEventListener("ended", stopRec, { once: true });
+        setTimeout(stopRec, maxMs);
+        return;
+      } catch (err) {
+        if (window.showToast) window.showToast("Video stream protected by DRM/CORS — couldn't record.");
+        return;
+      }
+    }
+    if (window.showToast) window.showToast("Could not extract downloadable video URL from this player.");
   }
 
   function getVideoSources(video) {
@@ -404,7 +584,7 @@
     <div class="sp-brick-meta">
       <span class="sp-brick-num">#${index + 1}</span>
       <span class="sp-brick-label" title="${escapeHtml(brick.alt || brick.src)}">${escapeHtml(brick.alt || (brick.type === "video" ? "Picked Video" : "Picked Image"))}</span>
-      <a class="sp-brick-link" href="${escapeHtml(brick.src)}" target="_blank" rel="noopener">Open ↗</a>
+      <a class="sp-brick-link" href="${escapeHtml(brick.src)}" download target="_blank" rel="noopener">Download ⬇</a>
     </div>
   </article>`;
   }
@@ -548,27 +728,60 @@ ${brickMarkup}
   }
 
   /* ── 3. Client-Side Click-to-Pick (Blocks Site Popups & Navigation) ── */
-  function resolveMediaTarget(target) {
+  function resolveMediaTarget(target, clientX, clientY) {
     if (!target || target.nodeType !== 1) return null;
     if (target.closest("#sp-curator-bar") || target.closest("#sp-root")) return null;
 
-    // Direct <img> or <video>
-    if (target.tagName === "IMG" || target.tagName === "VIDEO") return target;
+    // 1. Pierce through ANY transparent overlay divs / play scrims at exact pointer coordinates (Instagram, Reels, TikTok, X, etc.)
+    if (typeof clientX === "number" && typeof clientY === "number" && typeof document.elementsFromPoint === "function") {
+      try {
+        const stack = document.elementsFromPoint(clientX, clientY);
+        let firstImg = null;
+        for (const el of stack) {
+          if (!el || el.nodeType !== 1) continue;
+          if (el.id === "sp-curator-hover-ring" || el.classList?.contains("sp-cur-picked-badge")) continue;
+          if (el.closest("#sp-curator-bar") || el.closest("#sp-root")) return null;
+          if (el.tagName === "VIDEO") {
+            const r = el.getBoundingClientRect();
+            if (r.width >= 40 && r.height >= 40) return el;
+          }
+          if (!firstImg && el.tagName === "IMG") {
+            const r = el.getBoundingClientRect();
+            if (r.width >= 48 && r.height >= 48) firstImg = el;
+          }
+        }
+        // Check ancestor wrappers of top-most hit element for sibling <video> covering the pointer
+        let cur = target;
+        for (let depth = 0; cur && depth < 6 && cur !== document.body; depth++, cur = cur.parentElement) {
+          const vids = cur.querySelectorAll("video");
+          for (const v of vids) {
+            const r = v.getBoundingClientRect();
+            if (r.width >= 40 && r.height >= 40 && clientX >= r.left && clientX <= r.right && clientY >= r.top && clientY <= r.bottom) {
+              return v;
+            }
+          }
+        }
+        if (firstImg) return firstImg;
+      } catch {}
+    }
 
-    // Inside a <picture> or link/card tightly wrapping a single image or video
-    const container = target.closest("picture, figure, a, [role='button'], article, li, div");
-    if (container) {
-      const vid = container.querySelector("video");
+    // 2. Direct <img> or <video> fallback
+    if (target.tagName === "VIDEO" || target.tagName === "IMG") return target;
+
+    // 3. Walk up card/container wrappers for tightly wrapped media
+    let cur = target.parentElement;
+    for (let depth = 0; cur && depth < 5 && cur !== document.body; depth++, cur = cur.parentElement) {
+      const vid = cur.querySelector("video");
       if (vid) {
         const vr = vid.getBoundingClientRect();
         if (vr.width >= 60 && vr.height >= 60) return vid;
       }
-      const img = container.querySelector("img");
+      const img = cur.querySelector("img");
       if (img) {
         const ir = img.getBoundingClientRect();
-        if (ir.width >= 60 && ir.height >= 60) {
-          const cr = container.getBoundingClientRect();
-          if (cr.width <= ir.width * 1.6 && cr.height <= ir.height * 1.8) return img;
+        const cr = cur.getBoundingClientRect();
+        if (ir.width >= 60 && ir.height >= 60 && cr.width <= ir.width * 1.6 && cr.height <= ir.height * 1.8) {
+          return img;
         }
       }
     }
@@ -676,7 +889,7 @@ ${brickMarkup}
       hoveredMedia = null;
       return;
     }
-    const media = resolveMediaTarget(e.target);
+    const media = resolveMediaTarget(e.target, e.clientX, e.clientY);
     if (media && media !== hoveredMedia) {
       hoveredMedia = media;
       // Immediately hydrate & render hovered image/video in memory so it is NEVER blank!
@@ -699,7 +912,7 @@ ${brickMarkup}
   function interceptClientClick(e) {
     if (!active || pickPaused || e.altKey) return;
     if (e.target && e.target.closest && e.target.closest("#sp-curator-bar")) return;
-    const media = resolveMediaTarget(e.target);
+    const media = resolveMediaTarget(e.target, e.clientX, e.clientY);
     if (!media) return;
     // Block site popup/modal/navigation completely — click is strictly client-side!
     e.preventDefault();
@@ -872,6 +1085,7 @@ ${brickMarkup}
       <strong id="sp-cur-count">0 picked</strong>
       <span id="sp-cur-meta" class="sp-cur-meta">Low-RAM active</span>
       <button type="button" id="sp-curator-pause" title="Pause picking so you can click site buttons normally (or hold Alt)">Pause</button>
+      <button type="button" id="sp-curator-dl-vid" title="Download the currently visible/hovered rendered video (.mp4 / .webm)" style="background:#3B82F6 !important;color:#FFFFFF !important;">⬇ Video</button>
       <button type="button" id="sp-curator-save" title="Download brick-by-brick curated .HTML">Save .HTML</button>
       <button type="button" id="sp-curator-close" title="Exit Pick & Record Media">✕</button>
     `;
@@ -885,6 +1099,10 @@ ${brickMarkup}
       pBtn.classList.toggle("paused", pickPaused);
       pBtn.textContent = pickPaused ? "Resume Pick" : "Pause";
       if (pickPaused && hoverRingEl) hoverRingEl.style.display = "none";
+    });
+    barEl.querySelector("#sp-curator-dl-vid").addEventListener("click", () => {
+      const targetVid = (hoveredMedia && hoveredMedia.tagName === "VIDEO") ? hoveredMedia : null;
+      downloadRenderedVideo(targetVid);
     });
     barEl.querySelector("#sp-curator-save").addEventListener("click", downloadCuratedHtml);
     barEl.querySelector("#sp-curator-close").addEventListener("click", stopMediaCurator);
