@@ -865,6 +865,14 @@ $ErrorActionPreference = "Stop"
 Write-Host "=== StylePeek Android Builder (${cfg.appName || "App"} - ${isRelease ? "SIGNED RELEASE + R8" : "DEBUG"}) ===" -ForegroundColor Cyan
 
 # 1. Locate Android SDK & ADB
+$statusFile = Join-Path $PSScriptRoot "build_status.json"
+function Write-SpStatus([string]$state, [int]$pct, [string]$msg) {
+    try {
+        @{ state = $state; percent = $pct; message = $msg; updatedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress | Set-Content -Path $statusFile -Encoding UTF8
+    } catch {}
+}
+Write-SpStatus "building" 40 "Preparing Android SDK & signing key..."
+
 $sdkDir = if ($env:ANDROID_HOME -and (Test-Path $env:ANDROID_HOME)) { $env:ANDROID_HOME } elseif (Test-Path (Join-Path $env:LOCALAPPDATA "Android\\Sdk")) { Join-Path $env:LOCALAPPDATA "Android\\Sdk" } else { "" }
 $adb = Get-Command adb -ErrorAction SilentlyContinue
 if (-not $adb) {
@@ -926,7 +934,11 @@ if (-not (Test-Path $ksFile)) {
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
     $pass = [Convert]::ToBase64String($bytes) -replace '[^a-zA-Z0-9]', 'A'
     $dname = "CN=${devName}, O=${devOrg}, C=${devCountry}"
-    & keytool -genkeypair -v -keystore $ksFile -alias stylepeek_release -keyalg RSA -keysize 2048 -validity 10000 -storepass $pass -keypass $pass -dname $dname
+    $prevKsEap = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+    & keytool -genkeypair -v -keystore $ksFile -alias stylepeek_release -keyalg RSA -keysize 2048 -validity 10000 -storepass $pass -keypass $pass -dname $dname 2>&1 | Out-Null
+    $ksExit = $LASTEXITCODE
+    $ErrorActionPreference = $prevKsEap
+    if ($ksExit -ne 0 -and -not (Test-Path $ksFile)) { throw "keytool failed to create signing keystore (exit $ksExit)" }
     Set-Content -Path $ksPassFile -Value $pass -Encoding ASCII
     Set-Content -Path $verFile -Value "1" -Encoding ASCII
     $nextVer = 1
@@ -948,14 +960,7 @@ versionCode=$nextVer
 "@ | Set-Content -Path $ksProps -Encoding ASCII
 ` : ""}
 
-# Helper: report live status back to StylePeek Android Studio progress bar
-$statusFile = Join-Path $PSScriptRoot "build_status.json"
-function Write-SpStatus([string]$state, [int]$pct, [string]$msg) {
-    try {
-        @{ state = $state; percent = $pct; message = $msg; updatedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() } | ConvertTo-Json -Compress | Set-Content -Path $statusFile -Encoding UTF8
-    } catch {}
-}
-Write-SpStatus "building" 45 "Compiling APK with shared Gradle cache..."
+Write-SpStatus "building" 48 "Compiling APK with shared Gradle cache..."
 
 # 3. Build ${isRelease ? "Signed Release" : "Debug"} APK (using persistent build cache + daemon)
 $gradleArgs = @("${gradleTask}", "--build-cache", "--parallel", "--daemon")

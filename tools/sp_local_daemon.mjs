@@ -179,28 +179,70 @@ const server = http.createServer((req, res) => {
         }
 
         const statusPath = path.join(buildDir, "build_status.json");
-        fs.writeFileSync(
-          statusPath,
-          JSON.stringify({ state: "building", percent: 35, message: `Launching PowerShell cached build for ${appName || packageId}...`, updatedAt: Date.now() }),
-          "utf8"
-        );
+        const logPath = path.join(buildDir, "build.log");
+        const writeStatus = (state, percent, message) => {
+          try {
+            fs.writeFileSync(
+              statusPath,
+              JSON.stringify({ state, percent, message, updatedAt: Date.now() }),
+              "utf8"
+            );
+          } catch {}
+        };
+        writeStatus("building", 38, `Starting cached Android build for ${appName || packageId}...`);
+        try { fs.writeFileSync(logPath, `=== StylePeek Build Log (${appName || packageId}) ===\r\n`, "utf8"); } catch {}
 
         const ps1Path = path.join(buildDir, "install_to_phone.ps1");
         if (process.platform === "win32") {
-          // Launch a visible foreground PowerShell window safely (no cmd.exe `&` parsing bugs with app names like "Design & Development")
-          const escPs = (s) => String(s).replace(/'/g, "''");
-          const launchCmd = `Start-Process -FilePath 'powershell.exe' -WorkingDirectory '${escPs(buildDir)}' -ArgumentList @('-NoExit','-ExecutionPolicy','Bypass','-File','${escPs(ps1Path)}')`;
-          const child = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", launchCmd], {
+          // Run install_to_phone.ps1 directly and stream live stdout/stderr into build.log + build_status.json
+          // so the website progress bar ALWAYS moves and NEVER gets stuck silently!
+          const proc = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1Path], {
             cwd: buildDir,
-            detached: true,
-            stdio: "ignore",
             windowsHide: true
           });
-          child.unref();
+
+          let curPct = 40;
+          let lastErrorLine = "";
+          const handleChunk = (chunk, isErr) => {
+            const text = chunk.toString("utf8");
+            try { fs.appendFileSync(logPath, text, "utf8"); } catch {}
+            const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+            for (const line of lines) {
+              if (isErr && !/Picked up _JAVA_OPTIONS|Generating 2,048|Storing /i.test(line)) {
+                lastErrorLine = line.slice(0, 140);
+              }
+              if (/^> Task :app:/i.test(line)) {
+                curPct = Math.min(72, curPct + 2);
+                writeStatus("building", curPct, `Gradle ${line.replace(/^> Task\s+/i, "")}...`);
+              } else if (/Waiting for your phone|wait-for-device/i.test(line)) {
+                curPct = 76;
+                writeStatus("waiting_for_device", 76, "APK built! Plug in your phone via USB to install automatically...");
+              } else if (/Performing Streamed Install|Installing APK/i.test(line)) {
+                curPct = 90;
+                writeStatus("installing", 90, "Phone detected! Installing APK onto your phone...");
+              } else if (/Installed and launched/i.test(line)) {
+                curPct = 100;
+                writeStatus("done", 100, line);
+              }
+            }
+          };
+
+          proc.stdout.on("data", (d) => handleChunk(d, false));
+          proc.stderr.on("data", (d) => handleChunk(d, true));
+          proc.on("error", (err) => {
+            writeStatus("error", 100, `Failed to start PowerShell: ${err.message}`);
+          });
+          proc.on("close", (code) => {
+            if (code === 0) {
+              writeStatus("done", 100, `Installed and launched ${appName || packageId} on your phone!`);
+            } else {
+              writeStatus("error", 100, `Build failed (exit ${code}): ${lastErrorLine || "See build.log"}`);
+            }
+          });
         }
 
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, buildDir, packageId }));
+        res.end(JSON.stringify({ ok: true, buildDir, logPath, packageId }));
       } catch (err) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: false, error: err.message }));
