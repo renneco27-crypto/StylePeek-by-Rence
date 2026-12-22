@@ -16,19 +16,21 @@ const RULES_DIR = path.resolve(__dirname, "..", "rules");
 
 const SOURCES = {
   ads: [
-    // High-signal curated ad/tracker server lists FIRST (Peter Lowe + uBlock Origin uAssets + EasyList)
+    // High-signal curated ad/tracker server lists FIRST (Peter Lowe + uBlock Origin uAssets + AdGuard Base + EasyList)
     "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=0&mimetype=plaintext",
     "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt",
     "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt",
+    "https://filters.adtidy.org/extension/ublock/filters/2.txt",
     "https://easylist.to/easylist/easylist.txt"
   ],
   privacy: [
     "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt",
+    "https://filters.adtidy.org/extension/ublock/filters/3.txt",
     "https://easylist.to/easylist/easyprivacy.txt"
   ]
 };
 
-const ALL_SUB_TYPES = ["sub_frame", "script", "image", "xmlhttprequest", "ping", "media", "other"];
+const ALL_SUB_TYPES = ["sub_frame", "script", "image", "object", "xmlhttprequest", "ping", "media", "other"];
 const MAX_RULES_PER_SET = 14900; // 29,800 total (fits cleanly under Chrome MV3 30,000 guaranteed static rule floor)
 
 // High-priority dedicated ad & tracker networks (always included first, without domainType:"thirdParty"
@@ -96,12 +98,12 @@ function parseDomainsFromFilterList(text, isHostsFormat = false) {
 function parseGenericPathRules(text, outSet) {
   for (const rawLine of text.split(/\r?\n/)) {
     const l = rawLine.trim();
-    if (!l.startsWith("/") || l.startsWith("//") || l.startsWith("/^")) continue;
-    if (l.includes("$domain=") || l.includes("third-party") || l.includes("elemhide") || l.includes("popup")) continue;
+    if (!l || l.startsWith("!") || l.startsWith("[") || l.startsWith("@@") || l.includes("##") || l.includes("#@#")) continue;
+    if (l.startsWith("||") || l.startsWith("/^")) continue;
+    if (l.includes("$domain=") || l.includes("third-party") || l.includes("elemhide") || l.includes("popup") || l.includes("csp=")) continue;
     const clean = l.split("$")[0];
-    if (clean.length < 5 || clean.length > 42) continue;
-    if (/^\/[a-z0-9._/*^-]+$/i.test(clean) && /(ad|banner|sponsor|promo|vast|preroll)/i.test(clean)) {
-      // Prefix with * so DNR urlFilter matches the path on any host cleanly
+    if (clean.length < 6 || clean.length > 48) continue;
+    if (/^[a-z0-9._/*^-]+$/i.test(clean) && /(ad[_-]?banner|ads_banner|advertising|adserver|admanager|adanalytics|adscript|\/banners\/|\/ads\/|\/pagead|sponsor|preroll|vast\.xml)/i.test(clean)) {
       const uf = clean.startsWith("*") ? clean : `*${clean}`;
       outSet.add(uf);
     }
@@ -188,7 +190,7 @@ async function buildRulesets() {
     { id: 17, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/whob.gif*", resourceTypes: ["image", "xmlhttprequest", "other"] } }
   ];
   let nextId = 25;
-  for (const uf of Array.from(genericPaths).slice(0, 400)) {
+  for (const uf of Array.from(genericPaths).slice(0, 1200)) {
     if (adRules.length >= MAX_RULES_PER_SET) break;
     adRules.push({
       id: nextId++,
@@ -196,7 +198,7 @@ async function buildRulesets() {
       action: { type: "block" },
       condition: {
         urlFilter: uf,
-        resourceTypes: ["script", "image", "sub_frame", "xmlhttprequest", "other"]
+        resourceTypes: ["script", "image", "object", "sub_frame", "xmlhttprequest", "other"]
       }
     });
   }
