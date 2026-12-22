@@ -71,14 +71,13 @@
     if (stealthGraceStarted) return;
     stealthGraceStarted = true;
     // Leave bait elements unhidden in normal layout flow until DOMContentLoaded + 2s so offsetParent & hydration checks pass,
-    // then remove data-sp-ad-stealth and inject all 2,500+ cosmetic rules via chrome.scripting.insertCSS!
+    // then remove data-sp-ad-stealth and hide ONLY existent real ads on demand (no blanket CSS injection in Stealth Mode)!
     docEl.dataset.spAdStealth = "1";
     document.getElementById("sp-stealth-css")?.remove();
     const startPurgeTimer = () => {
       clearTimeout(stealthTimer);
       stealthTimer = setTimeout(() => {
         delete docEl.dataset.spAdStealth;
-        requestCosmeticCssInjection();
         sweepDynamicAdOverlays();
       }, 2000);
     };
@@ -381,6 +380,68 @@
     } catch {}
   }
 
+  const EXPLICIT_AD_TAG_SELECTOR =
+    'ins.adsbygoogle, amp-ad, amp-embed[type="adsense"], iframe[id^="google_ads"], iframe[id^="aswift_"], [id^="div-gpt-ad"], ytd-ad-slot-renderer, ytd-in-feed-ad-layout-renderer, ytd-promoted-sparkles-web-renderer, ytd-display-ad-renderer, ytd-companion-slot-renderer, #player-ads, .ytp-ad-module, .ytp-ad-overlay-container, yt-mealbar-promo-renderer, [id^="__clb-"], #interads, .interads';
+
+  const CANDIDATE_AD_CONTAINER_SELECTOR =
+    ".ad-banner, .ad-container, .ad-slot, .ad-unit, .ad-wrapper, .advertisement, .sponsored-ad, .sponsored-content, .native-ad, .sticky-ad, .interstitial-ad, .OUTBRAIN, .TRC_RelatedList";
+
+  function hasRealAdPayload(el) {
+    if (!el || el.nodeType !== 1 || el.dataset?.spOverlayHidden === "1") return false;
+    if (el.id && el.id.startsWith("sp-")) return false;
+    if (hasProtectedLongVideo(el)) return false;
+    try {
+      const iframes = el.querySelectorAll?.("iframe");
+      if (iframes) {
+        for (let i = 0; i < iframes.length; i++) {
+          const fr = iframes[i];
+          const frRect = fr.getBoundingClientRect();
+          if ((fr.getAttribute("src") || "").trim() || (frRect.width > 0 && frRect.height > 0)) {
+            return true;
+          }
+        }
+      }
+      const videos = el.querySelectorAll?.("video");
+      if (videos) {
+        for (let i = 0; i < videos.length; i++) {
+          const v = videos[i];
+          if (Number.isFinite(v.duration) && v.duration > 0 && v.duration <= LONG_VIDEO_SECONDS) {
+            return true;
+          }
+        }
+      }
+      const links = el.querySelectorAll?.("a[href]");
+      if (links) {
+        for (let i = 0; i < links.length; i++) {
+          try {
+            const rawHref = links[i].getAttribute("href") || "";
+            const u = new URL(links[i].href, location.href);
+            if (u.origin !== location.origin || matchesAdRedirectHost(u.href) || /(\/click|\/redirect|utm_|sponsor|adserver)/i.test(rawHref)) {
+              return true;
+            }
+          } catch {}
+        }
+      }
+      const imgs = el.querySelectorAll?.("img");
+      if (imgs) {
+        for (let i = 0; i < imgs.length; i++) {
+          const img = imgs[i];
+          const ir = img.getBoundingClientRect();
+          if (ir.width < 60 || ir.height < 40) continue;
+          const rawSrc = img.currentSrc || img.src || "";
+          if (!rawSrc) continue;
+          try {
+            const iu = new URL(rawSrc, location.href);
+            if (/\.gif(\?|$|#)/i.test(rawSrc) || iu.origin !== location.origin || matchesAdRedirectHost(iu.href)) {
+              return true;
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+    return false;
+  }
+
   let sweepScheduled = false;
   function scheduleOverlaySweep() {
     if (!sweepScheduled) {
@@ -395,6 +456,19 @@
     const root = document.body || document.documentElement;
     if (!root) return;
     try {
+      const explicitAds = root.querySelectorAll(EXPLICIT_AD_TAG_SELECTOR);
+      for (let i = 0; i < explicitAds.length; i++) {
+        const el = explicitAds[i];
+        if (el.dataset?.spOverlayHidden === "1" || hasProtectedLongVideo(el)) continue;
+        hideAdContainer(el);
+      }
+      const candidateAds = root.querySelectorAll(CANDIDATE_AD_CONTAINER_SELECTOR);
+      for (let i = 0; i < candidateAds.length; i++) {
+        const el = candidateAds[i];
+        if (hasRealAdPayload(el)) {
+          hideAdContainer(el);
+        }
+      }
       const candidates = root.querySelectorAll("div, section, aside, iframe");
       for (let i = 0; i < candidates.length; i++) {
         const el = candidates[i];
@@ -406,8 +480,18 @@
     } catch {}
   }
 
-  const mo = new MutationObserver(() => {
-    scheduleOverlaySweep();
+  const mo = new MutationObserver((mutations) => {
+    for (let i = 0; i < mutations.length; i++) {
+      const added = mutations[i].addedNodes;
+      if (!added || added.length === 0) continue;
+      for (let j = 0; j < added.length; j++) {
+        const n = added[j];
+        if (n.nodeType === 1 && !(n.id && n.id.startsWith("sp-"))) {
+          scheduleOverlaySweep();
+          return;
+        }
+      }
+    }
   });
   mo.observe(document.documentElement, { childList: true, subtree: true });
 })();
