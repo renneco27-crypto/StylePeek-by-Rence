@@ -862,7 +862,7 @@ allprojects {
 
     const ps1 = `# StylePeek Local Android APK Builder & ADB Installer (${cfg.appName || "App"})
 $ErrorActionPreference = "Stop"
-Write-Host "=== StylePeek Android Builder (${cfg.appName || "App"} · ${isRelease ? "SIGNED RELEASE + R8" : "DEBUG"}) ===" -ForegroundColor Cyan
+Write-Host "=== StylePeek Android Builder (${cfg.appName || "App"} - ${isRelease ? "SIGNED RELEASE + R8" : "DEBUG"}) ===" -ForegroundColor Cyan
 
 # 1. Locate Android SDK & ADB
 $sdkDir = if ($env:ANDROID_HOME -and (Test-Path $env:ANDROID_HOME)) { $env:ANDROID_HOME } elseif (Test-Path (Join-Path $env:LOCALAPPDATA "Android\\Sdk")) { Join-Path $env:LOCALAPPDATA "Android\\Sdk" } else { "" }
@@ -879,11 +879,11 @@ Set-Location "$PSScriptRoot"
 
 # 1b. Package Manager Pre-Build Check (catch frontend/TS/Vite/Next errors BEFORE Android Gradle!)
 if (Test-Path ".\\package.json") {
-    Write-Host "[Pre-Build] package.json detected — running 'pnpm run build' first..." -ForegroundColor Cyan
+    Write-Host "[Pre-Build] package.json detected - running 'pnpm run build' first..." -ForegroundColor Cyan
     pnpm run build
     if ($LASTEXITCODE -ne 0) { throw "Frontend 'pnpm run build' failed. Fix errors above before building APK." }
 } elseif (Test-Path "..\\package.json") {
-    Write-Host "[Pre-Build] Parent package.json detected — running 'pnpm run build' first..." -ForegroundColor Cyan
+    Write-Host "[Pre-Build] Parent package.json detected - running 'pnpm run build' first..." -ForegroundColor Cyan
     Push-Location ".."
     pnpm run build
     $buildCode = $LASTEXITCODE
@@ -896,7 +896,7 @@ if (Get-Command node -ErrorAction SilentlyContinue) {
     $jsAssets = Get-ChildItem -Path "$PSScriptRoot\\android\\app\\src\\main\\assets\\public" -Filter "*.js" -Recurse -ErrorAction SilentlyContinue
     foreach ($jf in $jsAssets) {
         node --check $jf.FullName
-        if ($LASTEXITCODE -ne 0) { throw "JS syntax error in $($jf.Name) — fix before Android build." }
+        if ($LASTEXITCODE -ne 0) { throw "JS syntax error in $($jf.Name) - fix before Android build." }
     }
 }
 
@@ -935,7 +935,7 @@ if (-not (Test-Path $ksFile)) {
     $curVer = if (Test-Path $verFile) { [int]((Get-Content -Path $verFile -Raw).Trim()) } else { 1 }
     $nextVer = $curVer + 1
     Set-Content -Path $verFile -Value "$nextVer" -Encoding ASCII
-    Write-Host "Reusing persistent signing key for ${pkgId} — bumping versionCode to $nextVer for in-place app update!" -ForegroundColor Green
+    Write-Host "Reusing persistent signing key for ${pkgId} - bumping versionCode to $nextVer for in-place app update!" -ForegroundColor Green
 }
 
 $ksEscaped = $ksFile -replace '\\\\', '/'
@@ -970,7 +970,7 @@ Write-Host "Connecting via Wireless ADB to $target..." -ForegroundColor Cyan
 & $adb connect $target
 $installOut = & $adb -s $target install -r $apkPath 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0 -and $installOut -match "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
-    Write-Host "Old test signature detected — migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
+    Write-Host "Old test signature detected - migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
     & $adb -s $target uninstall ${pkgId} | Out-Null
     & $adb -s $target install -r $apkPath
 } elseif ($LASTEXITCODE -ne 0) { throw $installOut }
@@ -981,13 +981,13 @@ Write-Host "Plug in your phone via USB (USB Debugging enabled)..." -ForegroundCo
 & $adb wait-for-device
 $installOut = & $adb install -r $apkPath 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0 -and $installOut -match "INSTALL_FAILED_UPDATE_INCOMPATIBLE") {
-    Write-Host "Old test signature detected — migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
+    Write-Host "Old test signature detected - migrating once to persistent StylePeek keystore..." -ForegroundColor Yellow
     & $adb uninstall ${pkgId} | Out-Null
     & $adb install -r $apkPath
 } elseif ($LASTEXITCODE -ne 0) { throw $installOut }
 & $adb shell monkey -p ${pkgId} -c android.intent.category.LAUNCHER 1
 `}
-Write-Host "Installed & launched ${cfg.appName || "App"} on your phone!" -ForegroundColor Green
+Write-Host "Installed and launched ${cfg.appName || "App"} on your phone!" -ForegroundColor Green
 `;
 
     const bat = `@echo off
