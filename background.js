@@ -991,7 +991,35 @@ chrome.debugger?.onDetach.addListener((source) => {
    from page load — works with ZERO page refresh!
    ────────────────────────────────────────────────────────── */
 const tabDetected3DModels = new Map(); // tabId -> Map(url -> { url, format, size, contentType })
+const tabDetectedVideos = new Map();   // tabId -> Map(canonicalUrl -> { url, rawUrl, mime, size, isManifest, ts })
 const BG_3D_EXT_RE = /\.(glb|gltf|obj|mtl|fbx|stl|usdz|usd|usda|usdc|dae|3ds|ply|3mf|amf|step|stp|iges|igs|babylon|splinecode|splat|ksplat|spz|vrm|bvh|abc|x3d|wrl|off)(\?|#|$)/i;
+
+function classifyMediaVideoRequest(url, contentType, contentLength) {
+  if (!url || !/^https?:\/\//i.test(url)) return null;
+  const ct = String(contentType || "").toLowerCase().split(";")[0].trim();
+  const isVideoMime = /^video\/(mp4|webm|quicktime|ogg|x-matroska|mp2t)$/i.test(ct);
+  const isManifestMime = /^(application\/(vnd\.apple\.mpegurl|x-mpegurl|dash\+xml)|audio\/mpegurl)$/i.test(ct);
+  const isVideoExt = /\.(mp4|webm|m4v|mov)(\?|#|$)/i.test(url);
+  const isManifestExt = /\.(m3u8|mpd)(\?|#|$)/i.test(url);
+  if (!isVideoMime && !isManifestMime && !isVideoExt && !isManifestExt) return null;
+  // Skip tiny init/probe segments (<12KB) unless it's a playlist manifest
+  const isManifest = isManifestMime || isManifestExt;
+  if (!isManifest && contentLength > 0 && contentLength < 12 * 1024) return null;
+  let canonicalUrl = url;
+  try {
+    const u = new URL(url);
+    ["bytestart", "byteend", "range"].forEach((k) => u.searchParams.delete(k));
+    canonicalUrl = u.href;
+  } catch {}
+  return {
+    url: canonicalUrl,
+    rawUrl: url,
+    mime: ct || (isManifest ? "application/vnd.apple.mpegurl" : "video/mp4"),
+    size: contentLength || 0,
+    isManifest,
+    ts: Date.now()
+  };
+}
 
 function classify3DRequest(url, contentType, contentLength) {
   if (!url || !/^https?:\/\//i.test(url)) return null;
@@ -1024,14 +1052,25 @@ if (chrome.webRequest?.onHeadersReceived) {
         else if (k === "content-length") size = Number(h.value || 0) || 0;
       }
       const format = classify3DRequest(details.url, ct, size);
-      if (!format) return;
-      if (!tabDetected3DModels.has(details.tabId)) tabDetected3DModels.set(details.tabId, new Map());
-      tabDetected3DModels.get(details.tabId).set(details.url, {
-        url: details.url,
-        format,
-        size,
-        contentType: ct
-      });
+      if (format) {
+        if (!tabDetected3DModels.has(details.tabId)) tabDetected3DModels.set(details.tabId, new Map());
+        tabDetected3DModels.get(details.tabId).set(details.url, {
+          url: details.url,
+          format,
+          size,
+          contentType: ct
+        });
+      }
+      const videoHit = classifyMediaVideoRequest(details.url, ct, size);
+      if (videoHit) {
+        if (!tabDetectedVideos.has(details.tabId)) tabDetectedVideos.set(details.tabId, new Map());
+        const vMap = tabDetectedVideos.get(details.tabId);
+        vMap.set(videoHit.url, videoHit);
+        if (vMap.size > 40) {
+          const oldestKey = vMap.keys().next().value;
+          if (oldestKey) vMap.delete(oldestKey);
+        }
+      }
     },
     { urls: ["<all_urls>"] },
     ["responseHeaders"]
@@ -1040,13 +1079,24 @@ if (chrome.webRequest?.onHeadersReceived) {
 
 chrome.tabs?.onRemoved?.addListener((tabId) => {
   tabDetected3DModels.delete(tabId);
+  tabDetectedVideos.delete(tabId);
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (!msg || msg.action !== "getDetected3DModels") return false;
-  const tabId = msg.tabId || sender?.tab?.id;
-  const map = tabId ? tabDetected3DModels.get(tabId) : null;
-  sendResponse({ ok: true, models: map ? Array.from(map.values()) : [] });
+  if (!msg) return false;
+  if (msg.action === "getDetected3DModels") {
+    const tabId = msg.tabId || sender?.tab?.id;
+    const map = tabId ? tabDetected3DModels.get(tabId) : null;
+    sendResponse({ ok: true, models: map ? Array.from(map.values()) : [] });
+    return false;
+  }
+  if (msg.action === "getDetectedMedia") {
+    const tabId = msg.tabId || sender?.tab?.id;
+    const map = tabId ? tabDetectedVideos.get(tabId) : null;
+    const videos = map ? Array.from(map.values()).sort((a, b) => (b.ts || 0) - (a.ts || 0)) : [];
+    sendResponse({ ok: true, videos });
+    return false;
+  }
   return false;
 });
 

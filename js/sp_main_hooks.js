@@ -186,7 +186,15 @@
       URL.createObjectURL = function (obj) {
         const blobUrl = origCreateObjectURL.call(this, obj);
         try {
-          if (obj instanceof Blob && obj.size >= 64 && obj.size <= MAX_SINGLE_ASSET_BYTES) {
+          if (typeof MediaSource !== "undefined" && obj instanceof MediaSource) {
+            obj.__spBlobUrl = blobUrl;
+            window.__spMediaSources = window.__spMediaSources || new Map();
+            window.__spMediaSources.set(blobUrl, obj);
+            if (window.__spMediaSources.size > 4) {
+              const oldest = window.__spMediaSources.keys().next().value;
+              if (oldest) window.__spMediaSources.delete(oldest);
+            }
+          } else if (obj instanceof Blob && obj.size >= 64 && obj.size <= MAX_SINGLE_ASSET_BYTES) {
             obj.slice(0, 32).arrayBuffer().then((head) => {
               const sniffed = sniff3DFormatFromBytes(head);
               if (sniffed || /model\/(gltf|obj|stl|vnd\.usdz|3mf)/i.test(obj.type || "")) {
@@ -199,6 +207,66 @@
         } catch {}
         return blobUrl;
       };
+    }
+  } catch {}
+
+  // 4e. Universal MediaSource / SourceBuffer.appendBuffer hook (lossless capture of blob: MSE video streams, zero site-specific hacks)
+  try {
+    if (typeof MediaSource !== "undefined" && MediaSource.prototype && !MediaSource.prototype.__spMsePatched) {
+      MediaSource.prototype.__spMsePatched = true;
+      const MAX_MSE_BYTES = 45 * 1024 * 1024;
+      const origAddSB = MediaSource.prototype.addSourceBuffer;
+      MediaSource.prototype.addSourceBuffer = function (mimeType) {
+        const sb = origAddSB.apply(this, arguments);
+        try {
+          this.__spBuffers = this.__spBuffers || [];
+          const record = { mime: String(mimeType || "video/mp4"), chunks: [], bytes: 0 };
+          this.__spBuffers.push(record);
+          const origAppend = sb.appendBuffer;
+          if (typeof origAppend === "function") {
+            sb.appendBuffer = function (data) {
+              try {
+                if (data && record.bytes < MAX_MSE_BYTES) {
+                  const view = data instanceof ArrayBuffer
+                    ? new Uint8Array(data)
+                    : (ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : null);
+                  if (view && view.byteLength > 0 && record.bytes + view.byteLength <= MAX_MSE_BYTES) {
+                    record.chunks.push(view.slice());
+                    record.bytes += view.byteLength;
+                  }
+                }
+              } catch {}
+              return origAppend.apply(this, arguments);
+            };
+          }
+        } catch {}
+        return sb;
+      };
+
+      window.addEventListener("__stylepeek_export_mse_video", (ev) => {
+        const reqId = ev?.detail?.reqId || "";
+        const blobUrl = ev?.detail?.blobUrl || "";
+        try {
+          const map = window.__spMediaSources;
+          const ms = (map && blobUrl && map.get(blobUrl)) || (map && Array.from(map.values()).pop());
+          const buffers = ms && Array.isArray(ms.__spBuffers) ? ms.__spBuffers : [];
+          const vidTrack = buffers
+            .filter((b) => /^video\//i.test(b.mime) && b.chunks.length > 0)
+            .sort((a, b) => b.bytes - a.bytes)[0] || buffers.sort((a, b) => b.bytes - a.bytes)[0];
+          if (!vidTrack || vidTrack.chunks.length === 0) {
+            window.dispatchEvent(new CustomEvent("__stylepeek_mse_video_ready", { detail: { reqId, ok: false } }));
+            return;
+          }
+          const baseMime = vidTrack.mime.split(";")[0].trim() || "video/mp4";
+          const outBlob = new Blob(vidTrack.chunks, { type: baseMime });
+          const outUrl = URL.createObjectURL(outBlob);
+          window.dispatchEvent(new CustomEvent("__stylepeek_mse_video_ready", {
+            detail: { reqId, ok: true, url: outUrl, mime: baseMime, size: outBlob.size }
+          }));
+        } catch {
+          window.dispatchEvent(new CustomEvent("__stylepeek_mse_video_ready", { detail: { reqId, ok: false } }));
+        }
+      });
     }
   } catch {}
 

@@ -176,60 +176,41 @@
     }
   }
 
-  function findVideoUrlFromReactFiber(el) {
-    try {
-      let cur = el;
-      for (let depth = 0; cur && depth < 12; depth++, cur = cur.parentElement) {
-        const fiberKey = Object.keys(cur).find((k) => k.startsWith("__reactFiber$") || k.startsWith("__reactProps$"));
-        if (!fiberKey) continue;
-        let node = cur[fiberKey];
-        for (let step = 0; node && step < 18; step++, node = node.return) {
-          const props = node.memoizedProps || node;
-          if (!props || typeof props !== "object") continue;
-          const queue = [props];
-          const seen = new Set();
-          let scanned = 0;
-          while (queue.length > 0 && scanned < 80) {
-            const obj = queue.shift();
-            if (!obj || typeof obj !== "object" || seen.has(obj)) continue;
-            seen.add(obj);
-            scanned++;
-            for (const [k, v] of Object.entries(obj)) {
-              if (typeof v === "string" && /^https?:\/\//i.test(v)) {
-                if (/(video_url|playable_url|videoUrl|mp4Url|playbackUrl|contentUrl)/i.test(k) || /\.(mp4|webm|m4v)(\?|$)/i.test(v)) {
-                  return stripRangeParams(v);
-                }
-              } else if (Array.isArray(v) && /video_versions|sources|representations/i.test(k)) {
-                for (const item of v) {
-                  if (item && typeof item.url === "string" && /^https?:\/\//i.test(item.url)) {
-                    return stripRangeParams(item.url);
-                  }
-                }
-              } else if (v && typeof v === "object" && !Array.isArray(v) && scanned < 60 && /(media|post|item|video|clip|reel|dash|data|node)/i.test(k)) {
-                queue.push(v);
-              }
+  function querySniffedNetworkVideos() {
+    return new Promise((resolve) => {
+      if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+        try {
+          chrome.runtime.sendMessage({ action: "getDetectedMedia" }, (resp) => {
+            if (!chrome.runtime.lastError && resp?.ok && Array.isArray(resp.videos)) {
+              resolve(resp.videos);
+              return;
             }
-          }
-        }
+            resolve([]);
+          });
+          setTimeout(() => resolve([]), 1200);
+          return;
+        } catch {}
       }
-    } catch {}
-    return "";
+      resolve([]);
+    });
   }
 
-  function findRecentPerfVideoUrl() {
-    try {
-      const entries = performance.getEntriesByType ? performance.getEntriesByType("resource") : [];
-      for (let i = entries.length - 1; i >= 0; i--) {
-        const u = entries[i]?.name || "";
-        if (!/^https?:\/\//i.test(u)) continue;
-        if (/\.(mp4|webm|m4v)(\?|#|$)/i.test(u) || /[?&]mime_type=video/i.test(u)) {
-          return stripRangeParams(u);
-        }
+  function exportMseSourceBufferVideo(blobUrl) {
+    return new Promise((resolve) => {
+      const reqId = `mse_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const timer = setTimeout(() => {
+        window.removeEventListener("__stylepeek_mse_video_ready", onReady);
+        resolve(null);
+      }, 1800);
+      function onReady(ev) {
+        if (ev?.detail?.reqId !== reqId) return;
+        clearTimeout(timer);
+        window.removeEventListener("__stylepeek_mse_video_ready", onReady);
+        resolve(ev.detail.ok ? ev.detail : null);
       }
-    } catch {}
-    const og = document.querySelector('meta[property="og:video"], meta[property="og:video:secure_url"]');
-    if (og && og.content && /^https?:\/\//i.test(og.content)) return og.content;
-    return "";
+      window.addEventListener("__stylepeek_mse_video_ready", onReady);
+      window.dispatchEvent(new CustomEvent("__stylepeek_export_mse_video", { detail: { reqId, blobUrl } }));
+    });
   }
 
   function getVideoPrimaryUrl(video) {
@@ -242,17 +223,6 @@
     if (srcEl) {
       const s = srcEl.getAttribute("src") || "";
       if (s && !s.startsWith("blob:")) return stripRangeParams(s);
-    }
-    // For blob: MSE players (Instagram, Reels, X, TikTok, etc.), resolve real MP4 URL from React/DOM state or performance entries
-    const reactUrl = findVideoUrlFromReactFiber(video);
-    if (reactUrl) {
-      video.dataset.spOrigVideoSrc = reactUrl;
-      return reactUrl;
-    }
-    const perfUrl = findRecentPerfVideoUrl();
-    if (perfUrl) {
-      video.dataset.spOrigVideoSrc = perfUrl;
-      return perfUrl;
     }
     return direct || "";
   }
@@ -283,79 +253,58 @@
         const r = v.getBoundingClientRect();
         return r.width > 40 && r.height > 40 && r.bottom > 0 && r.top < (window.innerHeight || 800);
       });
-      if (vids.length === 0) {
-        if (window.showToast) window.showToast("No rendered video visible on screen right now.");
-        return;
+      if (vids.length > 0) {
+        vids.sort((a, b) => {
+          const mid = (window.innerHeight || 800) / 2;
+          const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+          return Math.abs((ra.top + ra.bottom) / 2 - mid) - Math.abs((rb.top + rb.bottom) / 2 - mid);
+        });
+        video = vids[0];
       }
-      vids.sort((a, b) => {
-        const mid = (window.innerHeight || 800) / 2;
-        const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
-        return Math.abs((ra.top + ra.bottom) / 2 - mid) - Math.abs((rb.top + rb.bottom) / 2 - mid);
-      });
-      video = vids[0];
     }
 
     const baseName = `${getSiteSlug()}_video_${Date.now()}`;
-    const realUrl = getVideoPrimaryUrl(video);
-    if (realUrl && /^https?:\/\//i.test(realUrl)) {
-      const ext = /\.webm(\?|$)/i.test(realUrl) ? "webm" : "mp4";
-      const ok = await triggerExtensionDownload(realUrl, `${baseName}.${ext}`);
+
+    // Tier 1: Direct http(s) <video> URL (lossless original)
+    const directUrl = video ? getVideoPrimaryUrl(video) : "";
+    if (directUrl && /^https?:\/\//i.test(directUrl)) {
+      const ext = /\.webm(\?|$)/i.test(directUrl) ? "webm" : "mp4";
+      const ok = await triggerExtensionDownload(directUrl, `${baseName}.${ext}`);
       if (ok) {
         if (window.showToast) window.showToast(`Downloading ${baseName}.${ext}...`);
         return;
       }
-      // Fallback anchor download
-      const a = document.createElement("a");
-      a.href = realUrl;
-      a.download = `${baseName}.${ext}`;
-      a.target = "_blank";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      return;
     }
 
-    // Universal fallback for pure blob: MSE streams: capture rendered stream via MediaRecorder
-    if (typeof video.captureStream === "function" && typeof MediaRecorder !== "undefined") {
-      try {
-        if (window.showToast) window.showToast("Recording rendered video stream (plays once & saves automatically)...");
-        video.muted = false;
-        const wasLoop = video.loop;
-        video.loop = false;
-        video.currentTime = 0;
-        await video.play().catch(() => { video.muted = true; return video.play(); });
-        const stream = video.captureStream();
-        const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus")
-          ? "video/webm;codecs=vp9,opus"
-          : (MediaRecorder.isTypeSupported("video/webm") ? "video/webm" : "");
-        const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-        const chunks = [];
-        rec.ondataavailable = (ev) => { if (ev.data && ev.data.size > 0) chunks.push(ev.data); };
-        rec.onstop = () => {
-          video.loop = wasLoop;
-          const blob = new Blob(chunks, { type: mime || "video/webm" });
-          const burl = URL.createObjectURL(blob);
-          const a = document.createElement("a");
-          a.href = burl;
-          a.download = `${baseName}.webm`;
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(burl), 5000);
-          if (window.showToast) window.showToast(`Saved rendered video: ${baseName}.webm`);
-        };
-        rec.start(250);
-        const maxMs = Math.min(60000, Math.max(4000, Math.round((video.duration || 15) * 1000) + 500));
-        const stopRec = () => { if (rec.state === "recording") rec.stop(); };
-        video.addEventListener("ended", stopRec, { once: true });
-        setTimeout(stopRec, maxMs);
-        return;
-      } catch (err) {
-        if (window.showToast) window.showToast("Video stream protected by DRM/CORS — couldn't record.");
+    // Tier 2: Network MIME Sniffer (chrome.webRequest.onHeadersReceived in background.js — zero DOM/React hacks!)
+    const sniffed = await querySniffedNetworkVideos();
+    const bestDirect = sniffed.find((v) => !v.isManifest && /^https?:\/\//i.test(v.url));
+    if (bestDirect) {
+      const ext = /webm/i.test(bestDirect.mime) ? "webm" : "mp4";
+      const ok = await triggerExtensionDownload(bestDirect.url, `${baseName}.${ext}`);
+      if (ok) {
+        if (window.showToast) window.showToast(`Downloading sniffed ${ext.toUpperCase()} (${Math.round((bestDirect.size || 0) / 1024) || "?"} KB)...`);
         return;
       }
     }
-    if (window.showToast) window.showToast("Could not extract downloadable video URL from this player.");
+
+    // Tier 3: Lossless SourceBuffer.appendBuffer capture (for pure blob: MSE streams!)
+    const blobSrc = (video && (video.currentSrc || video.getAttribute("src") || "")) || "";
+    const mseResult = await exportMseSourceBufferVideo(blobSrc);
+    if (mseResult && mseResult.url) {
+      const ext = /webm/i.test(mseResult.mime || "") ? "webm" : "mp4";
+      const a = document.createElement("a");
+      a.href = mseResult.url;
+      a.download = `${baseName}.${ext}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(mseResult.url), 10000);
+      if (window.showToast) window.showToast(`Saved buffered MSE video: ${baseName}.${ext}`);
+      return;
+    }
+
+    if (window.showToast) window.showToast("Play the video for 1-2s first so the browser buffers it, then click ⬇ Video.");
   }
 
   function getVideoSources(video) {
