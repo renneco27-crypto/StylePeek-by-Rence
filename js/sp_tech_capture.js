@@ -948,10 +948,12 @@
     };
   }
   // Patch #1: Synchronous <script type="importmap"> from cached ES modules with recursive relative-import rewriting
-  // so Framer, Vite, Three.js, R3F & Spline module graphs boot 100% offline & on file:// without relative specifier errors!
+  // Supports single, double, and backtick quotes, inline /* comments */, and import.meta.url across all bundlers (Vite, Rollup, esbuild, Framer, Astro, Three.js)
   try{
     var imImports={};
+    var imBaseMap={};
     var imCount=0;
+    var relImportRe=/(\\b(?:import|export)\\b[^'"\\x60\\n;]*?\\bfrom\\s*|\\bimport\\s*\\(\\s*(?:\\/\\*[\\s\\S]*?\\*\\/\\s*)?|\\bimport\\s*)(['"\\x60])(\\.\\.?\\/[^'"\\x60$]+)\\2/g;
     Object.keys(C).forEach(function(k){
       var du=C[k];
       if(!du||typeof du!=="string")return;
@@ -960,18 +962,32 @@
         try{
           var p=dataUrlToParts(du);
           var txt=new TextDecoder().decode(p.buf);
-          // Rewrite relative ES module specifiers ("./...", "../...") to absolute URLs against original module URL k
           if(/^https?:\\/\\//i.test(k)){
-            txt=txt.replace(/(\\b(?:import|export)\\b[^'"\\n;]*?\\bfrom\\s*|\\bimport\\s*\\(\\s*|\\bimport\\s*)(['"])(\\.\\.?\\/[^'"]+)\\2/g,function(m,pre,q,rel){
+            // Rewrite relative ES module specifiers (single, double, or template quotes) to absolute URLs against original module URL k
+            txt=txt.replace(relImportRe,function(m,pre,q,rel){
               try{return pre+q+new URL(rel,k).href+q;}catch(e){return m;}
             });
+            // Preserve import.meta.url inside blob: modules so new URL('./asset', import.meta.url) resolves cleanly
+            txt=txt.replace(/\\bimport\\.meta\\.url\\b/g,JSON.stringify(k));
           }
           var bu=URL.createObjectURL(new Blob([txt],{type:"text/javascript"}));
           imImports[k]=bu;
           imCount++;
-          try{var pu=new URL(k);imImports[pu.pathname]=bu;imImports[pu.pathname+pu.search]=bu;}catch(e){}
+          try{
+            var pu=new URL(k);
+            imImports[pu.pathname]=bu;
+            imImports[pu.pathname+pu.search]=bu;
+            var seg=pu.pathname.split("/").pop();
+            if(seg&&/\\.m?js$/i.test(seg)){
+              var relKey="./"+seg;
+              imBaseMap[relKey]=imBaseMap[relKey]===undefined?bu:null;
+            }
+          }catch(e){}
         }catch(e){}
       }
+    });
+    Object.keys(imBaseMap).forEach(function(rk){
+      if(imBaseMap[rk]&&!imImports[rk])imImports[rk]=imBaseMap[rk];
     });
     if(imCount>0&&document.currentScript){
       var mapEl=document.createElement("script");
