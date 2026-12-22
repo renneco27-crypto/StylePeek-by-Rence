@@ -945,9 +945,9 @@ ${brickMarkup}
     const metaEl = barEl.querySelector("#sp-cur-meta");
     if (countEl) countEl.textContent = `${bricks.length} picked`;
     if (metaEl) {
-      metaEl.textContent = diskSavePath
-        ? `${evictedCount} freed · auto-saved`
-        : `${evictedCount} off-screen freed`;
+      metaEl.textContent = pickPaused
+        ? "Picker OFF — click site normally"
+        : (diskSavePath ? `${evictedCount} freed · auto-saved` : `${evictedCount} off-screen freed`);
     }
   }
 
@@ -1096,9 +1096,12 @@ ${brickMarkup}
     barEl.querySelector("#sp-curator-pause").addEventListener("click", () => {
       pickPaused = !pickPaused;
       const pBtn = barEl.querySelector("#sp-curator-pause");
+      const dot = barEl.querySelector(".sp-cur-dot");
       pBtn.classList.toggle("paused", pickPaused);
       pBtn.textContent = pickPaused ? "Resume Pick" : "Pause";
+      if (dot) dot.style.setProperty("background", pickPaused ? "#F59E0B" : "#10B981", "important");
       if (pickPaused && hoverRingEl) hoverRingEl.style.display = "none";
+      updateBarText();
     });
     barEl.querySelector("#sp-curator-dl-vid").addEventListener("click", () => {
       const targetVid = (hoveredMedia && hoveredMedia.tagName === "VIDEO") ? hoveredMedia : null;
