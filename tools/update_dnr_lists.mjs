@@ -37,6 +37,7 @@ const PRIORITY_AD_HOSTS = [
   "doubleclick.net", "googlesyndication.com", "googleadservices.com", "imasdk.googleapis.com",
   "adservice.google.com", "fundingchoicesmessages.google.com", "adeventtracker.appspot.com",
   "afs.googlesyndication.com", "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
+  "steadfastsystem.com", "getadmiral.com", "bannersnack.com", "cdn.bannersnack.com",
   "adnxs.com", "amazon-adsystem.com", "criteo.com", "criteo.net", "outbrain.com", "taboola.com",
   "rubiconproject.com", "pubmatic.com", "openx.net", "casalemedia.com", "adsrvr.org", "media.net",
   "smartadserver.com", "teads.tv", "spotxchange.com", "mgid.com", "revcontent.com", "adform.net",
@@ -92,20 +93,50 @@ function parseDomainsFromFilterList(text, isHostsFormat = false) {
   return Array.from(domains);
 }
 
+// Automatically extract generic CSS cosmetic hiding selectors (##.class / ###id / ##[attr]) from upstream EasyList/uAssets
+function parseGenericCosmeticSelectors(text, outSet) {
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line.startsWith("##")) continue;
+    const sel = line.slice(2).trim();
+    // Skip uBO procedural/extended selectors (:has-text, :upward, +js, etc.)
+    if (!sel || sel.length > 90 || /[:()]/.test(sel) && !/^\[[^\]]+\]$/.test(sel)) {
+      if (/:(has-text|xpath|upward|matches-css|matches-path|style|remove|watch-attr)|\+js\(/i.test(sel)) continue;
+    }
+    if (/^[.#\[]/.test(sel) && !/[,{}]/.test(sel) && !/script|style|head|body|html/i.test(sel)) {
+      outSet.add(sel);
+    }
+  }
+}
+
 async function buildRulesets() {
   fs.mkdirSync(RULES_DIR, { recursive: true });
 
-  // 1. Compile Priority Ad Networks + Peter Lowe + EasyList Ads ruleset
+  // 1. Compile Priority Ad Networks + Peter Lowe + EasyList Ads ruleset + Upstream Cosmetic CSS
   const adDomains = new Set(PRIORITY_AD_HOSTS);
+  const genericSelectors = new Set();
   for (const url of SOURCES.ads) {
     try {
       const txt = await fetchText(url);
       const isHosts = url.includes("hostformat=hosts");
       for (const d of parseDomainsFromFilterList(txt, isHosts)) adDomains.add(d);
-      console.log(`[DNR] Loaded ${url} -> total ad domains: ${adDomains.size}`);
+      if (!isHosts) parseGenericCosmeticSelectors(txt, genericSelectors);
+      console.log(`[DNR] Loaded ${url} -> total ad domains: ${adDomains.size}, cosmetic selectors: ${genericSelectors.size}`);
     } catch (err) {
       console.warn(`[DNR] Failed ${url}: ${err.message}`);
     }
+  }
+
+  // Write compiled generic cosmetic CSS from upstream EasyList + uAssets (capped at top 2,500 safe selectors)
+  const safeSelectors = Array.from(genericSelectors).slice(0, 2500);
+  if (safeSelectors.length > 0) {
+    const cssPath = path.resolve(__dirname, "..", "css", "sp_cosmetic_upstream.css");
+    fs.mkdirSync(path.dirname(cssPath), { recursive: true });
+    const cssBody = `/* Auto-compiled from upstream EasyList + uBlock Origin uAssets (${safeSelectors.length} generic selectors) */\n` +
+      safeSelectors.join(",\n") +
+      ` {\n  display: none !important;\n  visibility: hidden !important;\n  height: 0 !important;\n  min-height: 0 !important;\n  width: 0 !important;\n  overflow: hidden !important;\n  pointer-events: none !important;\n}\n`;
+    fs.writeFileSync(cssPath, cssBody, "utf8");
+    console.log(`[COSMETIC] Wrote css/sp_cosmetic_upstream.css (${safeSelectors.length} selectors)`);
   }
 
   // Known pop-under / main_frame redirector domains
@@ -126,7 +157,8 @@ async function buildRulesets() {
     { id: 6, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/api/stats/ads", resourceTypes: ALL_SUB_TYPES } },
     { id: 7, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/ptracking", resourceTypes: ALL_SUB_TYPES } },
     { id: 8, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtube.com/get_midroll_info", resourceTypes: ALL_SUB_TYPES } },
-    { id: 9, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtubei.googleapis.com/youtubei/v1/player/ad_break", resourceTypes: ALL_SUB_TYPES } }
+    { id: 9, priority: 3, action: { type: "block" }, condition: { urlFilter: "||youtubei.googleapis.com/youtubei/v1/player/ad_break", resourceTypes: ALL_SUB_TYPES } },
+    { id: 10, priority: 3, action: { type: "block" }, condition: { urlFilter: "*/wp-content/plugins/interstitial-ads/*", resourceTypes: ALL_SUB_TYPES } }
   ];
   let nextId = 20;
   for (const host of adDomains) {

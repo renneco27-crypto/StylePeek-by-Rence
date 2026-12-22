@@ -106,7 +106,15 @@ ytd-companion-slot-renderer,
 #player-ads,
 .ytp-ad-module,
 .ytp-ad-overlay-container,
-yt-mealbar-promo-renderer {
+yt-mealbar-promo-renderer,
+/* Interstitial & WordPress Ad Plugins (canyoublockit / streaming portals) */
+#interads,
+.interads,
+.interads-bar,
+.interads-cnt,
+.an-advert-banner,
+.an-sponsored,
+[class*="sg-popup-overlay"] {
   display: none !important;
   visibility: hidden !important;
   height: 0 !important;
