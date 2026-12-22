@@ -1098,6 +1098,8 @@ chrome.tabs?.onRemoved?.addListener((tabId) => {
    - Per-tab Strict "Lock Redirects" state machine + session DNR CSP option
    ────────────────────────────────────────────────────────── */
 const lockedRedirectTabs = new Set();        // tabIds with strict anti-redirect lock ON
+const AD_BLOCKER_RULESETS = ["sp_ad_redirect_rules", "sp_privacy_tracker_rules"];
+let adBlockerMasterEnabled = true;             // Master Ad & Tracker Blocker toggle (Export tab), ON by default
 let adStealthGlobalEnabled = true;             // Global Anti-Adblock Stealth (1s render & purge + inert surrogates), ON by default
 const tabBlockedRedirectCount = new Map();   // tabId -> count of blocked redirects/pop-unders
 const recentSpawnedTabs = new Map();         // spawnedTabId -> { sourceTabId, ts } (3.5s window)
@@ -1260,26 +1262,57 @@ async function syncGlobalStealthDnrRules(enabled) {
   } catch {}
 }
 
+async function syncAdBlockerMasterState(enabled) {
+  try {
+    if (chrome.declarativeNetRequest?.updateEnabledRulesets) {
+      await chrome.declarativeNetRequest.updateEnabledRulesets({
+        enableRulesetIds: enabled ? AD_BLOCKER_RULESETS : [],
+        disableRulesetIds: enabled ? [] : AD_BLOCKER_RULESETS
+      });
+    }
+  } catch {}
+  await syncGlobalStealthDnrRules(Boolean(enabled && adStealthGlobalEnabled));
+}
+
 async function initGlobalStealth() {
   try {
-    const data = await chrome.storage.local.get("spAdStealthGlobal");
+    const data = await chrome.storage.local.get(["spAdBlockerEnabled", "spAdStealthGlobal"]);
+    adBlockerMasterEnabled = data?.spAdBlockerEnabled !== false;
     adStealthGlobalEnabled = data?.spAdStealthGlobal !== false;
   } catch {
+    adBlockerMasterEnabled = true;
     adStealthGlobalEnabled = true;
   }
-  await syncGlobalStealthDnrRules(adStealthGlobalEnabled);
+  await syncAdBlockerMasterState(adBlockerMasterEnabled);
 }
 
 initGlobalStealth();
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return false;
+  if (msg.action === "toggleAdBlocker") {
+    const tabId = msg.tabId || sender?.tab?.id;
+    const nextEnabled = typeof msg.enabled === "boolean" ? msg.enabled : !adBlockerMasterEnabled;
+    adBlockerMasterEnabled = nextEnabled;
+    chrome.storage.local.set({ spAdBlockerEnabled: nextEnabled }).catch(() => {});
+    syncAdBlockerMasterState(nextEnabled).then(() => {
+      if (tabId) {
+        chrome.tabs.sendMessage(tabId, { action: "setAdBlockerState", enabled: nextEnabled }).catch(() => {});
+      }
+      sendResponse({ ok: true, enabled: nextEnabled });
+    });
+    return true;
+  }
+  if (msg.action === "getAdBlockerStatus") {
+    sendResponse({ ok: true, enabled: adBlockerMasterEnabled });
+    return false;
+  }
   if (msg.action === "toggleAdStealth") {
     const tabId = msg.tabId || sender?.tab?.id;
     const nextStealth = typeof msg.stealth === "boolean" ? msg.stealth : !adStealthGlobalEnabled;
     adStealthGlobalEnabled = nextStealth;
     chrome.storage.local.set({ spAdStealthGlobal: nextStealth }).catch(() => {});
-    syncGlobalStealthDnrRules(nextStealth);
+    syncGlobalStealthDnrRules(adBlockerMasterEnabled && nextStealth);
     if (tabId) {
       chrome.tabs.sendMessage(tabId, { action: "setAdStealthState", stealth: nextStealth }).catch(() => {});
     }
@@ -1291,6 +1324,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
   if (msg.action === "injectCosmeticCss") {
+    if (!adBlockerMasterEnabled) { sendResponse({ ok: false }); return false; }
     const tabId = sender?.tab?.id;
     const frameId = typeof sender?.frameId === "number" ? sender.frameId : 0;
     if (!tabId) { sendResponse({ ok: false }); return false; }

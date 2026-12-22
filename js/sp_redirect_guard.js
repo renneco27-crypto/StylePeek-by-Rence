@@ -39,13 +39,51 @@
     }
   }
 
-  // Hydrate initial global stealth state synchronously at document_start (2s post-DOMContentLoaded purge)
+  // Hydrate initial global ad blocker + stealth state synchronously at document_start
+  let adBlockerEnabled = true;
+  try {
+    if (sessionStorage.getItem("sp_ad_blocker_enabled") === "0") {
+      adBlockerEnabled = false;
+    }
+  } catch {}
+
   let stealthTimer = null;
   let stealthGraceStarted = false;
   let cosmeticCssInjected = false;
 
+  function restoreHiddenAdContainers() {
+    try {
+      const hidden = document.querySelectorAll('[data-sp-overlay-hidden="1"]');
+      for (let i = 0; i < hidden.length; i++) {
+        const cur = hidden[i];
+        cur.style.removeProperty("display");
+        cur.style.removeProperty("position");
+        cur.style.removeProperty("left");
+        cur.style.removeProperty("top");
+        cur.style.removeProperty("opacity");
+        cur.style.removeProperty("pointer-events");
+        cur.style.removeProperty("clip-path");
+        cur.style.removeProperty("z-index");
+        delete cur.dataset.spOverlayHidden;
+      }
+    } catch {}
+  }
+
+  function applyAdBlockerState(enabled) {
+    adBlockerEnabled = Boolean(enabled);
+    try {
+      sessionStorage.setItem("sp_ad_blocker_enabled", adBlockerEnabled ? "1" : "0");
+    } catch {}
+    if (!adBlockerEnabled) {
+      clearTimeout(stealthTimer);
+      restoreHiddenAdContainers();
+    } else {
+      scheduleOverlaySweep();
+    }
+  }
+
   function requestCosmeticCssInjection() {
-    if (cosmeticCssInjected) return;
+    if (!adBlockerEnabled || cosmeticCssInjected) return;
     cosmeticCssInjected = true;
     try {
       chrome.runtime?.sendMessage?.({ action: "injectCosmeticCss" }, () => {
@@ -102,6 +140,11 @@
           isTabLocked = resp.locked;
         }
       });
+      chrome.runtime.sendMessage({ action: "getAdBlockerStatus" }, (resp) => {
+        if (!chrome.runtime.lastError && resp && typeof resp.enabled === "boolean") {
+          applyAdBlockerState(resp.enabled);
+        }
+      });
       chrome.runtime.sendMessage({ action: "getAdStealthStatus" }, (resp) => {
         if (!chrome.runtime.lastError && resp) {
           applyAdStealthGrace(resp.stealth !== false);
@@ -109,6 +152,11 @@
       });
       chrome.runtime.onMessage.addListener((msg, _, res) => {
         if (!msg || typeof msg !== "object") return false;
+        if (msg.action === "setAdBlockerState") {
+          applyAdBlockerState(Boolean(msg.enabled));
+          res({ ok: true, enabled: adBlockerEnabled });
+          return false;
+        }
         if (msg.action === "setRedirectLockState") {
           isTabLocked = Boolean(msg.locked);
           res({ ok: true, locked: isTabLocked });
@@ -464,6 +512,7 @@
 
   function sweepDynamicAdOverlays() {
     sweepScheduled = false;
+    if (!adBlockerEnabled) return;
     if (document.documentElement?.dataset?.spAdStealth === "1") return;
     const root = document.body || document.documentElement;
     if (!root) return;

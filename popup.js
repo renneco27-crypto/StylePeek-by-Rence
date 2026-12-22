@@ -1602,6 +1602,35 @@ document.addEventListener("DOMContentLoaded", async () => {
   btnExportPptx?.addEventListener("click", () => triggerPptxExport(false));
   btnSendLivePptx?.addEventListener("click", () => triggerPptxExport(true));
 
+  // Master Ad Blocker Toggle on Export tab
+  const btnToggleAdBlocker = document.getElementById("btnToggleAdBlocker");
+  const adBlockerLabel = document.getElementById("adBlockerLabel");
+  const adBlockerDot = document.getElementById("adBlockerDot");
+  function renderAdBlockerUi(enabled) {
+    if (!btnToggleAdBlocker || !adBlockerLabel) return;
+    adBlockerLabel.textContent = enabled ? "Ad Blocker: ON" : "Ad Blocker: OFF";
+    btnToggleAdBlocker.style.color = enabled ? "#15803D" : "";
+    if (adBlockerDot) adBlockerDot.style.background = enabled ? "#10B981" : "#9CA3AF";
+  }
+  chrome.runtime.sendMessage({ action: "getAdBlockerStatus" }, (resp) => {
+    if (!chrome.runtime.lastError && resp?.ok) renderAdBlockerUi(resp.enabled);
+  });
+  btnToggleAdBlocker?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      chrome.runtime.sendMessage({ action: "toggleAdBlocker", tabId: tab?.id }, (resp) => {
+        if (chrome.runtime.lastError || !resp?.ok) return;
+        renderAdBlockerUi(resp.enabled);
+        setStatus(
+          resp.enabled
+            ? "Ad Blocker ON — reload page to apply network & stealth protection"
+            : "Ad Blocker OFF — reload page for unfiltered requests",
+          "ok"
+        );
+      });
+    } catch {}
+  });
+
   // Mode 3G: Per-tab Anti-Adblock Stealth (1.2s off-screen render + inert noop_ads.js stub + memory purge)
   const btnToggleAdStealth = document.getElementById("btnToggleAdStealth");
   const adStealthLabel = document.getElementById("adStealthLabel");
