@@ -168,9 +168,28 @@
     return direct || "";
   }
 
+  function getVideoSources(video) {
+    if (video.dataset.spOrigSources) {
+      try { return JSON.parse(video.dataset.spOrigSources); } catch {}
+    }
+    const list = [];
+    video.querySelectorAll("source").forEach((s) => {
+      const src = s.getAttribute("src") || s.getAttribute("data-src") || "";
+      if (src) list.push({ src, type: s.getAttribute("type") || "" });
+    });
+    return list;
+  }
+
   function evictVideo(video) {
     if (video.dataset.spEvicted === "1") return;
+    if (video === hoveredMedia) return; // Never evict the video currently under the user's cursor
     const url = getVideoPrimaryUrl(video);
+    const sources = getVideoSources(video);
+    // Do not evict if we have no restorable URL (e.g., pure MSE blob stream with no fallback URL)
+    if ((!url || url.startsWith("blob:")) && sources.length === 0) {
+      try { video.pause(); } catch {}
+      return;
+    }
     const poster = captureVideoPosterQuick(video);
     const r = video.getBoundingClientRect();
     if (r.width > 0 && r.height > 0 && !video.dataset.spOrigStyle) {
@@ -178,7 +197,8 @@
       video.style.minWidth = `${Math.round(r.width)}px`;
       video.style.minHeight = `${Math.round(r.height)}px`;
     }
-    if (url) video.dataset.spOrigVideoSrc = url;
+    if (url && !url.startsWith("blob:")) video.dataset.spOrigVideoSrc = url;
+    if (sources.length > 0) video.dataset.spOrigSources = JSON.stringify(sources);
     if (poster) {
       video.dataset.spCurPoster = poster;
       video.setAttribute("poster", poster);
@@ -188,12 +208,9 @@
     }
     try {
       video.pause();
-      // Only strip non-blob src so MSE/blob streams aren't permanently broken; still pause + contentVisibility
-      if (url && !url.startsWith("blob:")) {
-        video.removeAttribute("src");
-        video.querySelectorAll("source").forEach((s) => s.remove());
-        video.load(); // Forces Chromium to free hardware GPU video decoder immediately
-      }
+      video.removeAttribute("src");
+      video.querySelectorAll("source").forEach((s) => s.remove());
+      video.load(); // Forces Chromium to free hardware GPU video decoder immediately
     } catch {}
     video.style.contentVisibility = "auto";
     video.dataset.spEvicted = "1";
@@ -201,18 +218,36 @@
   }
 
   function restoreVideo(video, allowPlay) {
+    if (!video) return;
+    video.style.contentVisibility = "visible";
     if (video.dataset.spEvicted === "1") {
+      const sources = getVideoSources(video);
       const url = video.dataset.spOrigVideoSrc || "";
-      if (url && !url.startsWith("blob:") && !video.getAttribute("src")) {
+      if (sources.length > 0 && video.querySelectorAll("source").length === 0) {
+        sources.forEach((item) => {
+          const s = document.createElement("source");
+          s.src = item.src;
+          if (item.type) s.type = item.type;
+          video.appendChild(s);
+        });
+      } else if (url && !url.startsWith("blob:") && !video.getAttribute("src")) {
         video.setAttribute("src", url);
-        try { video.load(); } catch {}
       }
+      try { video.load(); } catch {}
       video.dataset.spEvicted = "0";
       evictedCount = Math.max(0, evictedCount - 1);
+    } else {
+      // Promote lazy data-src on videos that haven't loaded yet
+      const lazySrc = video.getAttribute("data-src") || video.getAttribute("data-video-src");
+      if (lazySrc && !video.getAttribute("src") && !video.currentSrc) {
+        video.setAttribute("src", lazySrc);
+        try { video.load(); } catch {}
+      }
     }
     if (allowPlay) {
       try {
         video.muted = true;
+        video.playsInline = true;
         video.play().catch(() => {});
       } catch {}
     }
@@ -220,8 +255,11 @@
 
   function evictImage(img) {
     if (img.dataset.spEvicted === "1") return;
+    if (img === hoveredMedia) return; // Never evict the image currently under the user's cursor
     const src = img.currentSrc || img.getAttribute("src") || "";
     if (!src || src === BLANK_GIF || src.startsWith("data:image/svg")) return;
+    // Never evict an image that hasn't finished decoding yet (keeps blank placeholders from getting frozen)
+    if (!img.complete || img.naturalWidth === 0) return;
     const r = img.getBoundingClientRect();
     if (r.width < 48 || r.height < 48) return; // Don't bother evicting tiny UI icons
     img.dataset.spOrigSrc = img.getAttribute("src") || src;
@@ -240,19 +278,56 @@
   }
 
   function restoreImage(img) {
-    if (img.dataset.spEvicted !== "1") return;
-    if (img.dataset.spOrigSrc) img.setAttribute("src", img.dataset.spOrigSrc);
-    if (img.dataset.spOrigSrcset) img.setAttribute("srcset", img.dataset.spOrigSrcset);
-    img.dataset.spEvicted = "0";
-    evictedCount = Math.max(0, evictedCount - 1);
+    if (!img) return;
+    img.style.contentVisibility = "visible";
+    if (img.loading === "lazy") img.loading = "eager";
+    if (img.dataset.spEvicted === "1") {
+      if (img.dataset.spOrigSrcset) img.setAttribute("srcset", img.dataset.spOrigSrcset);
+      if (img.dataset.spOrigSrc) img.setAttribute("src", img.dataset.spOrigSrc);
+      img.dataset.spEvicted = "0";
+      evictedCount = Math.max(0, evictedCount - 1);
+    } else {
+      // Promote site lazy-load attributes so blank on-screen images render immediately
+      const lazySrc =
+        img.getAttribute("data-src") ||
+        img.getAttribute("data-lazy-src") ||
+        img.getAttribute("data-original") ||
+        img.getAttribute("data-lazy");
+      const cur = img.getAttribute("src") || "";
+      if (lazySrc && (!cur || cur === BLANK_GIF || cur.startsWith("data:image/svg") || cur.startsWith("data:image/gif"))) {
+        img.setAttribute("src", lazySrc);
+      }
+      const lazySrcset = img.getAttribute("data-srcset");
+      if (lazySrcset && !img.getAttribute("srcset")) {
+        img.setAttribute("srcset", lazySrcset);
+      }
+    }
+  }
+
+  // Instant hover-to-hydrate: hovering ANY media forces it to load & render in memory immediately
+  function hydrateMediaOnDemand(el) {
+    if (!el) return;
+    if (el.tagName === "VIDEO") {
+      restoreVideo(el, true);
+    } else if (el.tagName === "IMG") {
+      restoreImage(el);
+      try {
+        el.decoding = "sync";
+        if (typeof el.decode === "function") el.decode().catch(() => {});
+      } catch {}
+    }
   }
 
   function runDirectionalVirtualizer(isIdle = false) {
     if (!active) return;
     const vh = window.innerHeight || 800;
-    // Directional window: keep 0.5x screen behind, 1.6x screen ahead in swipe/scroll direction!
-    const topBound = scrollDir >= 0 ? -vh * 0.5 : -vh * 1.6;
-    const bottomBound = scrollDir >= 0 ? vh * 2.6 : vh * 1.5;
+    const vw = window.innerWidth || 1200;
+    // Generous safe window around viewport so NOTHING visible on screen is ever blank,
+    // while still keeping far off-screen media evicted in the opposite scroll direction!
+    const topBound = scrollDir >= 0 ? -vh * 1.1 : -vh * 2.2;
+    const bottomBound = scrollDir >= 0 ? vh * 3.0 : vh * 2.1;
+    const leftBound = -vw * 0.5;
+    const rightBound = vw * 1.5;
 
     // 1. Virtualize images
     const imgs = document.querySelectorAll("img");
@@ -260,20 +335,25 @@
       const img = imgs[i];
       if (img.closest("#sp-curator-bar")) continue;
       const r = img.getBoundingClientRect();
-      const inWindow = r.bottom >= topBound && r.top <= bottomBound;
-      if (inWindow) restoreImage(img);
+      // Ignore collapsed/hidden elements so we never corrupt off-tab images
+      if (r.width === 0 && r.height === 0) continue;
+      const inWindow =
+        r.bottom >= topBound && r.top <= bottomBound &&
+        r.right >= leftBound && r.left <= rightBound;
+      if (inWindow || img === hoveredMedia) restoreImage(img);
       else evictImage(img);
     }
 
-    // 2. Virtualize videos (max MAX_ACTIVE_VIDEOS active; all others frozen to static poster!)
+    // 2. Virtualize videos (max MAX_ACTIVE_VIDEOS active + hovered video; all others frozen to static poster!)
     const videos = Array.from(document.querySelectorAll("video"));
     const onScreenVideos = [];
     for (const v of videos) {
       if (v.closest("#sp-curator-bar")) continue;
       const r = v.getBoundingClientRect();
-      const visible = r.bottom > 0 && r.top < vh;
-      if (visible) {
-        const centerDist = Math.abs((r.top + r.bottom) / 2 - vh / 2);
+      if (r.width === 0 && r.height === 0) continue;
+      const visible = r.bottom > -vh * 0.25 && r.top < vh * 1.25 && r.right > 0 && r.left < vw;
+      if (visible || v === hoveredMedia) {
+        const centerDist = v === hoveredMedia ? -1 : Math.abs((r.top + r.bottom) / 2 - vh / 2);
         onScreenVideos.push({ v, centerDist });
       } else {
         evictVideo(v);
@@ -281,8 +361,8 @@
     }
     onScreenVideos.sort((a, b) => a.centerDist - b.centerDist);
     onScreenVideos.forEach((item, idx) => {
-      if (idx < MAX_ACTIVE_VIDEOS) {
-        restoreVideo(item.v, isIdle && idx === 0);
+      if (idx < MAX_ACTIVE_VIDEOS || item.v === hoveredMedia) {
+        restoreVideo(item.v, item.v === hoveredMedia || (isIdle && idx === 0));
       } else {
         evictVideo(item.v);
       }
@@ -587,7 +667,13 @@ ${brickMarkup}
       return;
     }
     const media = resolveMediaTarget(e.target);
-    hoveredMedia = media;
+    if (media && media !== hoveredMedia) {
+      hoveredMedia = media;
+      // Immediately hydrate & render hovered image/video in memory so it is NEVER blank!
+      hydrateMediaOnDemand(media);
+    } else if (!media) {
+      hoveredMedia = null;
+    }
     if (!media || !hoverRingEl) {
       if (hoverRingEl) hoverRingEl.style.display = "none";
       return;
