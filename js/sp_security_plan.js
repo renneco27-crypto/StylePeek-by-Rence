@@ -66,13 +66,15 @@ Do not guess rules from memory — fetch the latest official guidance from these
 
 ## 4. Curated Security Setup Checklist (Execute in Order)
 
-### Step A — Edge Bot & Brute-Force Protection (Cloudflare)
-- [ ] Enable **Cloudflare Turnstile** on \`/login\`, \`/signup\`, and public forms (verify token server-side via Siteverify).
-- [ ] Add **Cloudflare WAF Geo-Lock** on \`/admin/*\` and \`/api/admin/*\` blocking all countries except your home country (\`ip.geoip.country ne "PH"\` or your ISO code).
+### Step A — Edge Bot, Turnstile, Bandwidth Logs & IP Blocking (Cloudflare)
+- [ ] Enable **Cloudflare Turnstile** on \`/login\`, \`/signup\`, and heavy endpoints (verify token server-side via Siteverify).
+- [ ] Add **Post-Turnstile Behavioral Blocking**: track per-IP request bursts & \`bytes_sent\` in \`traffic_logs\` and auto-block or manually block/rate-limit abusive IPs in \`ip_rules\` synced to **Cloudflare WAF / Edge KV** (stops bandwidth drain at the edge even if a bot passes Turnstile).
+- [ ] Add **Cloudflare Access / WAF Geo-Lock** on \`/admin/*\` and \`/api/admin/*\` blocking all countries except your home country (\`ip.geoip.country ne "PH"\` or your ISO code).
 - [ ] Add **WAF Rate Limiting** on auth & write endpoints (e.g., max 5 login attempts / 10 min per IP).
 
-### Step B — Supabase Region + Boolean Update Kill-Switch + Row-Scoped RLS
-- [ ] Create \`public.admin_access_policy\` (\`allowed_country\`, \`allowed_region\`, \`allowed_ip_hash\`, \`allow_updates boolean NOT NULL DEFAULT false\`) with RLS enabled and **zero** public write policies.
+### Step B — Bulletproof Backend-Only \`/admin\` + Supabase Kill-Switch + Row-Scoped RLS
+- [ ] **Zero Frontend Admin Bypass**: Every \`/api/admin/*\` route MUST verify \`Authorization: Bearer <token>\` on the backend using \`supabaseAdmin.auth.getUser(token)\` + check \`public.admin_users\` (server-only RLS) + check \`admin_access_policy.allow_updates = true\`; return \`403\`/\`404\` on any failure.
+- [ ] Create \`public.admin_access_policy\` (\`allowed_country\`, \`allowed_region\`, \`allowed_ip_hash\`, \`allow_updates boolean NOT NULL DEFAULT false\`), \`public.traffic_logs\`, \`public.ip_rules\`, and \`public.top_bandwidth_ips\` view with RLS enabled and **zero** public write policies.
 - [ ] Enable RLS on **every** \`public.*\` table (\`ALTER TABLE ... ENABLE ROW LEVEL SECURITY\`).
 - [ ] Verify all user-write tables enforce \`WITH CHECK (auth.uid() = user_id)\` + a Postgres per-user rate-limit trigger (e.g., max 10 inserts/min).
 - [ ] Never use \`USING (true)\` or \`WITH CHECK (true)\` on \`INSERT\` / \`UPDATE\` / \`DELETE\`.
