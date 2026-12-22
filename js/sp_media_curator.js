@@ -77,6 +77,16 @@
         box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42) !important;
         user-select: none !important;
         pointer-events: auto !important;
+        cursor: grab !important;
+        touch-action: none !important;
+      }
+      #sp-curator-bar.dragging { cursor: grabbing !important; }
+      #sp-curator-bar .sp-cur-grip {
+        color: #71717A !important;
+        font-size: 12px !important;
+        letter-spacing: -1px !important;
+        line-height: 1 !important;
+        margin-right: -2px !important;
       }
       #sp-curator-bar .sp-cur-dot {
         width: 9px !important;
@@ -764,6 +774,82 @@ ${brickMarkup}
     restoreAllEvictedMedia();
   }
 
+  function applySavedBarPosition(el, pos) {
+    if (!el || !pos || typeof pos.left !== "number" || typeof pos.top !== "number") return;
+    const rect = el.getBoundingClientRect();
+    const maxL = Math.max(8, (window.innerWidth || 1200) - (rect.width || 280) - 8);
+    const maxT = Math.max(8, (window.innerHeight || 800) - (rect.height || 44) - 8);
+    const left = Math.max(8, Math.min(maxL, Math.round(pos.left)));
+    const top = Math.max(8, Math.min(maxT, Math.round(pos.top)));
+    el.style.setProperty("left", `${left}px`, "important");
+    el.style.setProperty("top", `${top}px`, "important");
+    el.style.setProperty("right", "auto", "important");
+    el.style.setProperty("bottom", "auto", "important");
+  }
+
+  function loadSavedBarPosition(el) {
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.get(["sp_curator_bar_pos"], (res) => {
+          if (res && res.sp_curator_bar_pos) applySavedBarPosition(el, res.sp_curator_bar_pos);
+        });
+        return;
+      }
+    } catch {}
+    try {
+      const raw = localStorage.getItem("sp_curator_bar_pos");
+      if (raw) applySavedBarPosition(el, JSON.parse(raw));
+    } catch {}
+  }
+
+  function saveBarPosition(pos) {
+    try {
+      if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+        chrome.storage.local.set({ sp_curator_bar_pos: pos });
+      }
+    } catch {}
+    try { localStorage.setItem("sp_curator_bar_pos", JSON.stringify(pos)); } catch {}
+  }
+
+  function makeBarDraggable(el) {
+    let dragging = false;
+    let startX = 0, startY = 0, origL = 0, origT = 0;
+
+    el.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest("button")) return;
+      dragging = true;
+      el.classList.add("dragging");
+      const r = el.getBoundingClientRect();
+      startX = e.clientX;
+      startY = e.clientY;
+      origL = r.left;
+      origT = r.top;
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    el.addEventListener("pointermove", (e) => {
+      if (!dragging) return;
+      const nextPos = { left: origL + (e.clientX - startX), top: origT + (e.clientY - startY) };
+      applySavedBarPosition(el, nextPos);
+      e.preventDefault();
+      e.stopPropagation();
+    });
+
+    const finishDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      el.classList.remove("dragging");
+      try { el.releasePointerCapture(e.pointerId); } catch {}
+      const r = el.getBoundingClientRect();
+      saveBarPosition({ left: Math.round(r.left), top: Math.round(r.top) });
+    };
+    el.addEventListener("pointerup", finishDrag);
+    el.addEventListener("pointercancel", finishDrag);
+  }
+
   function startMediaCurator() {
     if (active) {
       updateBarText();
@@ -779,7 +865,9 @@ ${brickMarkup}
 
     barEl = document.createElement("div");
     barEl.id = "sp-curator-bar";
+    barEl.title = "Drag anywhere to move";
     barEl.innerHTML = `
+      <span class="sp-cur-grip" aria-hidden="true">⋮⋮</span>
       <span class="sp-cur-dot"></span>
       <strong id="sp-cur-count">0 picked</strong>
       <span id="sp-cur-meta" class="sp-cur-meta">Low-RAM active</span>
@@ -788,6 +876,8 @@ ${brickMarkup}
       <button type="button" id="sp-curator-close" title="Exit Pick & Record Media">✕</button>
     `;
     document.body.appendChild(barEl);
+    makeBarDraggable(barEl);
+    loadSavedBarPosition(barEl);
 
     barEl.querySelector("#sp-curator-pause").addEventListener("click", () => {
       pickPaused = !pickPaused;
