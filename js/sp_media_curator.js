@@ -269,22 +269,27 @@
     const bestDirect = sniffed.find((v) => !v.isManifest && /^https?:\/\//i.test(v.url));
     const bestManifest = sniffed.find((v) => v.isManifest && /^https?:\/\//i.test(v.url));
 
-    // Tier 0 (Best): Local yt-dlp + ffmpeg daemon (lossless MP4 + audio on 1,800+ sites: Instagram, TikTok, X, YouTube, Reddit, HLS/DASH)
+    // Tier 0 (Best): Local yt-dlp + ffmpeg daemon via background.js bridge (immune to CSP/Mixed Content!)
     try {
-      if (window.showToast) window.showToast("Downloading lossless MP4 via yt-dlp + ffmpeg...");
-      const res = await fetch("http://127.0.0.1:47821/download-video", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          pageUrl: location.href,
-          directUrl: (/^https?:\/\//i.test(directUrl) ? directUrl : (bestDirect?.url || "")),
-          manifestUrl: bestManifest?.url || "",
-          title: getSiteSlug()
-        })
+      if (window.showToast) window.showToast("Downloading merged MP4 via yt-dlp + ffmpeg...");
+      const postUrl = resolvePostUrlForMedia(video);
+      const data = await postToLocalDaemon("/download-video", {
+        pageUrl: postUrl,
+        directUrl: (/^https?:\/\//i.test(directUrl) ? directUrl : (bestDirect?.url || "")),
+        manifestUrl: bestManifest?.url || "",
+        title: getSiteSlug()
       });
-      const data = await res.json().catch(() => null);
-      if (res.ok && data?.ok) {
-        if (window.showToast) window.showToast(data.message || "Saved lossless MP4 to Downloads\\StylePeek-Videos!");
+      if (data?.ok) {
+        if (video) {
+          const existingId = pickedElToId.get(video);
+          const b = existingId ? bricks.find((x) => x.id === existingId) : null;
+          if (b && data.localUrl) {
+            b.src = data.relPath || data.localUrl;
+            b.localUrl = data.localUrl;
+            persistBrickToDiskAsync();
+          }
+        }
+        if (window.showToast) window.showToast(data.message || "Saved MP4 to Downloads\\StylePeek-Videos!");
         return;
       }
     } catch {}
@@ -538,10 +543,64 @@
     evictedCount = 0;
   }
 
+  function postToLocalDaemon(reqPath, body) {
+    return new Promise((resolve) => {
+      try {
+        if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+          chrome.runtime.sendMessage({ action: "spDaemonPost", path: reqPath, body }, (resp) => {
+            if (!chrome.runtime.lastError && resp && resp.data) {
+              resolve(resp.data);
+              return;
+            }
+            fetch(`http://127.0.0.1:47821${reqPath}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(body || {})
+            })
+              .then((r) => r.json())
+              .then(resolve)
+              .catch(() => resolve(null));
+          });
+          return;
+        }
+      } catch {}
+      fetch(`http://127.0.0.1:47821${reqPath}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body || {})
+      })
+        .then((r) => r.json())
+        .then(resolve)
+        .catch(() => resolve(null));
+    });
+  }
+
+  function resolvePostUrlForMedia(el) {
+    try {
+      if (el && el.closest) {
+        const link = el.closest("a[href]");
+        if (link && link.href && /\/(p|reel|reels|tv|watch|video|status)\//i.test(link.href)) {
+          return link.href;
+        }
+        const art = el.closest("article, [role='presentation'], [role='dialog']");
+        if (art) {
+          const postLink = art.querySelector("a[href*='/p/'], a[href*='/reel/'], a[href*='/reels/'], a[href*='/watch'], a[href*='/status/']");
+          if (postLink && postLink.href) return postLink.href;
+        }
+      }
+    } catch {}
+    return location.href;
+  }
+
   /* ── 2. Brick-by-Brick Live HTML Builder ── */
   function buildBrickHtml(brick, index) {
+    const playableSrc = brick.localUrl || (/^blob:/i.test(brick.src || "") ? "" : brick.src);
+    const needsDaemon = brick.type === "video" && !playableSrc;
+    const dlHref = playableSrc || "#";
+    const postUrl = brick.pageUrl || location.href;
+
     const mediaTag = brick.type === "video"
-      ? `<div class="sp-media-box" data-type="video" data-src="${escapeHtml(brick.src)}" data-poster="${escapeHtml(brick.poster || "")}">
+      ? `<div class="sp-media-box" data-type="video" data-src="${escapeHtml(playableSrc)}" data-page-url="${escapeHtml(postUrl)}" data-poster="${escapeHtml(brick.poster || "")}">
            ${brick.poster ? `<img class="sp-poster" src="${escapeHtml(brick.poster)}" alt="${escapeHtml(brick.alt)}" loading="lazy">` : `<div class="sp-poster-ph">VIDEO</div>`}
            <span class="sp-play-pill">▶ Video</span>
          </div>`
@@ -554,7 +613,7 @@
     <div class="sp-brick-meta">
       <span class="sp-brick-num">#${index + 1}</span>
       <span class="sp-brick-label" title="${escapeHtml(brick.alt || brick.src)}">${escapeHtml(brick.alt || (brick.type === "video" ? "Picked Video" : "Picked Image"))}</span>
-      <a class="sp-brick-link" href="${escapeHtml(brick.src)}" download target="_blank" rel="noopener">Download ⬇</a>
+      <a class="sp-brick-link" href="${escapeHtml(dlHref)}" data-page-url="${escapeHtml(postUrl)}" data-needs-daemon="${needsDaemon ? "1" : "0"}" ${needsDaemon ? "" : 'download target="_blank" rel="noopener"'}>Download ⬇</a>
     </div>
   </article>`;
   }
@@ -619,13 +678,40 @@ ${brickMarkup}
       if(activeVid.parentNode) activeVid.remove();
       activeVid = null; activeBox = null;
     }
-    function mountVideo(box){
+    async function resolveVideoViaDaemon(pageUrl, btnEl){
+      if(!pageUrl) return "";
+      try {
+        if(btnEl) btnEl.textContent = "Fetching MP4...";
+        var res = await fetch("http://127.0.0.1:47821/download-video", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pageUrl: pageUrl, title: document.title || "video" })
+        });
+        var data = await res.json();
+        if(res.ok && data && data.ok && data.localUrl){
+          return data.localUrl;
+        }
+      } catch(e){}
+      return "";
+    }
+    async function mountVideo(box){
       var src = box.getAttribute("data-src");
+      if(!src || src.indexOf("blob:") === 0){
+        var pill = box.querySelector(".sp-play-pill");
+        src = await resolveVideoViaDaemon(box.getAttribute("data-page-url"), pill);
+        if(src){
+          box.setAttribute("data-src", src);
+          var art = box.closest(".sp-brick");
+          var lnk = art && art.querySelector(".sp-brick-link");
+          if(lnk){ lnk.href = src + "&download=1"; lnk.setAttribute("data-needs-daemon", "0"); lnk.setAttribute("download", ""); }
+        }
+        if(pill) pill.textContent = src ? "▶ Playing" : "▶ Video (Start daemon)";
+      }
       if(!src) return;
       if(activeBox === box && activeVid) return;
       freeVideo();
       var v = document.createElement("video");
-      v.src = src; v.controls = true; v.autoplay = true; v.muted = true; v.loop = true; v.playsInline = true;
+      v.src = src; v.controls = true; v.autoplay = true; v.muted = false; v.loop = true; v.playsInline = true;
       v.style.cssText = "position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000;";
       box.appendChild(v);
       activeVid = v; activeBox = box;
@@ -648,7 +734,30 @@ ${brickMarkup}
         if(br.bottom < 0 || br.top > vh) freeVideo();
       }
     }
-    document.getElementById("spGrid").addEventListener("click", function(e){
+    document.getElementById("spGrid").addEventListener("click", async function(e){
+      var lnk = e.target.closest(".sp-brick-link");
+      if(lnk){
+        var href = lnk.getAttribute("href") || "";
+        if(lnk.getAttribute("data-needs-daemon") === "1" || href === "#" || href.indexOf("blob:") === 0){
+          e.preventDefault();
+          var localUrl = await resolveVideoViaDaemon(lnk.getAttribute("data-page-url"), lnk);
+          if(localUrl){
+            lnk.href = localUrl + "&download=1";
+            lnk.setAttribute("data-needs-daemon", "0");
+            lnk.setAttribute("download", "");
+            lnk.textContent = "Download ⬇";
+            var a = document.createElement("a");
+            a.href = localUrl + "&download=1";
+            a.download = "";
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+          } else {
+            lnk.textContent = "Run daemon first";
+          }
+        }
+        return;
+      }
       var box = e.target.closest(".sp-media-box[data-type='video']");
       if(box) mountVideo(box);
     });
@@ -680,21 +789,14 @@ ${brickMarkup}
   function persistBrickToDiskAsync() {
     const filename = `${getSiteSlug()}.html`;
     const html = assembleCuratedHtmlDocument();
-    try {
-      fetch("http://127.0.0.1:47821/curator-brick", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename, html, count: bricks.length })
+    postToLocalDaemon("/curator-brick", { filename, html, count: bricks.length })
+      .then((d) => {
+        if (d?.ok && d.filePath) {
+          diskSavePath = d.filePath;
+          updateBarText();
+        }
       })
-        .then((r) => r.json())
-        .then((d) => {
-          if (d?.ok && d.filePath) {
-            diskSavePath = d.filePath;
-            updateBarText();
-          }
-        })
-        .catch(() => {});
-    } catch {}
+      .catch(() => {});
   }
 
   /* ── 3. Client-Side Click-to-Pick (Blocks Site Popups & Navigation) ── */
@@ -842,7 +944,8 @@ ${brickMarkup}
     const info = extractMediaInfo(el);
     if (!info) return;
     const id = `b_${++brickSeq}`;
-    const brick = { id, ...info, pageUrl: location.href };
+    const postUrl = resolvePostUrlForMedia(el);
+    const brick = { id, ...info, pageUrl: postUrl, localUrl: "" };
     bricks.push(brick);
     pickedElToId.set(el, id);
     idToEl.set(id, el);
@@ -851,6 +954,19 @@ ${brickMarkup}
     updateBarText();
     // Build & persist brick immediately on click!
     persistBrickToDiskAsync();
+
+    // If picked video is an MSE blob: stream, pre-resolve merged MP4 via daemon in background
+    if (brick.type === "video" && /^blob:/i.test(brick.src || "")) {
+      postToLocalDaemon("/download-video", { pageUrl: postUrl, title: getSiteSlug() })
+        .then((d) => {
+          if (d?.ok && d.localUrl) {
+            brick.localUrl = d.localUrl;
+            brick.src = d.relPath || d.localUrl;
+            persistBrickToDiskAsync();
+          }
+        })
+        .catch(() => {});
+    }
   }
 
   function onPointerMove(e) {

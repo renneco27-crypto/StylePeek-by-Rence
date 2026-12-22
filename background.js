@@ -1348,6 +1348,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     });
     return true;
   }
+  if (msg.action === "spDaemonPost") {
+    const reqPath = String(msg.path || "");
+    if (!reqPath.startsWith("/")) {
+      sendResponse({ ok: false, error: "Invalid daemon path" });
+      return false;
+    }
+    fetch(`http://127.0.0.1:47821${reqPath}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(msg.body || {})
+    })
+      .then(async (r) => {
+        const data = await r.json().catch(() => null);
+        sendResponse({ ok: r.ok, status: r.status, data });
+      })
+      .catch((err) => {
+        sendResponse({ ok: false, error: err?.message || "Local daemon not reachable" });
+      });
+    return true;
+  }
   if (msg.action === "toggleRedirectLock") {
     const tabId = msg.tabId || sender?.tab?.id;
     if (!tabId) { sendResponse({ ok: false }); return false; }

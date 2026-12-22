@@ -144,6 +144,62 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === "GET" && req.url && req.url.startsWith("/video-file")) {
+    try {
+      const u = new URL(req.url, `http://127.0.0.1:${PORT}`);
+      const rawName = u.searchParams.get("name") || "";
+      const safeName = path.basename(rawName);
+      if (!safeName || safeName === "." || safeName === "..") {
+        res.writeHead(400);
+        res.end("Missing file name");
+        return;
+      }
+      const outDir = path.join(os.homedir(), "Downloads", "StylePeek-Videos");
+      const filePath = path.join(outDir, safeName);
+      if (!fs.existsSync(filePath)) {
+        res.writeHead(404);
+        res.end("Video not found");
+        return;
+      }
+      const stat = fs.statSync(filePath);
+      const total = stat.size;
+      const ext = path.extname(safeName).toLowerCase();
+      const mime = ext === ".webm" ? "video/webm" : (ext === ".m4a" ? "audio/mp4" : "video/mp4");
+      const forceDl = u.searchParams.get("download") === "1";
+      const baseHeaders = {
+        "Content-Type": mime,
+        "Accept-Ranges": "bytes",
+        "Access-Control-Allow-Origin": "*"
+      };
+      if (forceDl) {
+        baseHeaders["Content-Disposition"] = `attachment; filename="${safeName.replace(/"/g, "")}"`;
+      }
+      const range = req.headers.range;
+      if (range && !forceDl) {
+        const m = /^bytes=(\d+)-(\d*)$/i.exec(range);
+        if (m) {
+          const start = parseInt(m[1], 10);
+          const end = m[2] ? Math.min(parseInt(m[2], 10), total - 1) : total - 1;
+          if (start >= 0 && start < total && end >= start) {
+            res.writeHead(206, {
+              ...baseHeaders,
+              "Content-Range": `bytes ${start}-${end}/${total}`,
+              "Content-Length": end - start + 1
+            });
+            fs.createReadStream(filePath, { start, end }).pipe(res);
+            return;
+          }
+        }
+      }
+      res.writeHead(200, { ...baseHeaders, "Content-Length": total });
+      fs.createReadStream(filePath).pipe(res);
+    } catch (err) {
+      res.writeHead(500);
+      res.end(err?.message || "Stream error");
+    }
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/download-video") {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -156,10 +212,33 @@ const server = http.createServer((req, res) => {
           res.end(JSON.stringify({ ok: false, error: "No valid http(s) video URL" }));
           return;
         }
+        const reqStartedAt = Date.now() - 1000;
         const outDir = path.join(os.homedir(), "Downloads", "StylePeek-Videos");
         fs.mkdirSync(outDir, { recursive: true });
         const safeTitle = String(title || "video").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 48) || "video";
         const outTpl = path.join(outDir, `${safeTitle}_%(id)s.%(ext)s`);
+
+        const findFfmpegDir = () => {
+          try {
+            const localApp = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+            const linksExe = path.join(localApp, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
+            if (fs.existsSync(linksExe)) return path.dirname(linksExe);
+            const pkgsDir = path.join(localApp, "Microsoft", "WinGet", "Packages");
+            if (fs.existsSync(pkgsDir)) {
+              for (const pkg of fs.readdirSync(pkgsDir)) {
+                if (!pkg.toLowerCase().includes("ffmpeg")) continue;
+                const p1 = path.join(pkgsDir, pkg);
+                for (const sub of fs.readdirSync(p1)) {
+                  const candidate = path.join(p1, sub, "bin", "ffmpeg.exe");
+                  if (fs.existsSync(candidate)) return path.dirname(candidate);
+                }
+              }
+            }
+            if (fs.existsSync("C:\\ffmpeg\\bin\\ffmpeg.exe")) return "C:\\ffmpeg\\bin";
+          } catch {}
+          return "";
+        };
+        const ffmpegDir = findFfmpegDir();
 
         // Prefer pageUrl for yt-dlp (supports 1,800+ sites: Instagram, TikTok, X, YouTube, Reddit, Vimeo)
         const ytdlpUrl = (pageUrl && /^https?:\/\//i.test(pageUrl)) ? pageUrl : targetUrl;
@@ -168,12 +247,14 @@ const server = http.createServer((req, res) => {
           "-f", "bv*+ba/b",
           "--merge-output-format", "mp4",
           "--no-playlist",
+          "--print", "after_move:filepath",
+          ...(ffmpegDir ? ["--ffmpeg-location", ffmpegDir] : []),
           "-o", outTpl,
           ytdlpUrl
         ];
 
-        const runYtDlp = (extraArgs = []) => new Promise((resolve) => {
-          const p = spawn("python", [...baseArgs.slice(0, -1), ...extraArgs, ytdlpUrl], {
+        const runYtDlp = (extraArgs = [], urlOverride = ytdlpUrl) => new Promise((resolve) => {
+          const p = spawn("python", [...baseArgs.slice(0, -1), ...extraArgs, urlOverride], {
             cwd: outDir,
             windowsHide: true
           });
@@ -184,6 +265,22 @@ const server = http.createServer((req, res) => {
           p.on("error", (e) => resolve({ code: 1, out: "", err: e.message }));
         });
 
+        const resolveFinalFilename = (stdoutText) => {
+          const lines = String(stdoutText || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          for (let i = lines.length - 1; i >= 0; i--) {
+            if (fs.existsSync(lines[i])) return path.basename(lines[i]);
+          }
+          try {
+            const files = fs.readdirSync(outDir)
+              .filter((f) => /\.(mp4|webm|mkv|mov)$/i.test(f))
+              .map((f) => ({ f, mtime: fs.statSync(path.join(outDir, f)).mtimeMs }))
+              .filter((x) => x.mtime >= reqStartedAt)
+              .sort((a, b) => b.mtime - a.mtime);
+            if (files.length > 0) return files[0].f;
+          } catch {}
+          return "";
+        };
+
         (async () => {
           let r = await runYtDlp([]);
           // If site requires login (e.g. Instagram / X), retry using Edge browser cookies automatically
@@ -191,27 +288,42 @@ const server = http.createServer((req, res) => {
             r = await runYtDlp(["--cookies-from-browser", "edge"]);
           }
           if (r.code === 0) {
+            const filename = resolveFinalFilename(r.out);
+            const localUrl = filename ? `http://127.0.0.1:${PORT}/video-file?name=${encodeURIComponent(filename)}` : "";
+            const relPath = filename ? `./StylePeek-Videos/${filename}` : "";
             res.writeHead(200, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ ok: true, outDir, engine: "yt-dlp", message: `Saved MP4 to Downloads\\StylePeek-Videos` }));
+            res.end(JSON.stringify({
+              ok: true,
+              outDir,
+              filename,
+              relPath,
+              localUrl,
+              engine: "yt-dlp",
+              message: filename ? `Saved ${filename} to Downloads\\StylePeek-Videos` : `Saved MP4 to Downloads\\StylePeek-Videos`
+            }));
             return;
           }
           // Fallback: if a direct/manifest URL was sniffed, try yt-dlp directly on that URL
           if (targetUrl !== ytdlpUrl) {
-            const p2 = spawn("python", ["-m", "yt_dlp", "-f", "bv*+ba/b", "--merge-output-format", "mp4", "--no-playlist", "-o", outTpl, targetUrl], {
-              cwd: outDir,
-              windowsHide: true
-            });
-            let err2 = "";
-            p2.stderr.on("data", (d) => { err2 += d.toString("utf8"); });
-            p2.on("close", (code2) => {
-              if (code2 === 0) {
-                res.writeHead(200, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ ok: true, outDir, engine: "yt-dlp-direct", message: `Saved MP4 to Downloads\\StylePeek-Videos` }));
-              } else {
-                res.writeHead(500, { "Content-Type": "application/json" });
-                res.end(JSON.stringify({ ok: false, error: (err2 || r.err || "yt-dlp failed").slice(0, 220) }));
-              }
-            });
+            const r2 = await runYtDlp([], targetUrl);
+            if (r2.code === 0) {
+              const filename = resolveFinalFilename(r2.out);
+              const localUrl = filename ? `http://127.0.0.1:${PORT}/video-file?name=${encodeURIComponent(filename)}` : "";
+              const relPath = filename ? `./StylePeek-Videos/${filename}` : "";
+              res.writeHead(200, { "Content-Type": "application/json" });
+              res.end(JSON.stringify({
+                ok: true,
+                outDir,
+                filename,
+                relPath,
+                localUrl,
+                engine: "yt-dlp-direct",
+                message: filename ? `Saved ${filename} to Downloads\\StylePeek-Videos` : `Saved MP4 to Downloads\\StylePeek-Videos`
+              }));
+              return;
+            }
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: (r2.err || r.err || "yt-dlp failed").slice(0, 220) }));
             return;
           }
           res.writeHead(500, { "Content-Type": "application/json" });
