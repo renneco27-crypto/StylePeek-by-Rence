@@ -660,7 +660,7 @@
           } catch {}
         }
         const txt = sc.textContent || "";
-        const importRe = /(?:import\s+[^'"]*?from\s*|import\s*\(\s*)(['"])(https?:\/\/[^'"]+)\1/g;
+        const importRe = /(?:(?:import|export)\s+[^'"`\n;]*?from\s*|import\s*\(\s*(?:\/\*[\s\S]*?\*\/\s*)?|import\s*)(['"`])(https?:\/\/[^'"`$]+)\1/g;
         let m;
         while ((m = importRe.exec(txt)) !== null) {
           if (m[2] && !AD_SCRIPT_OR_FRAME_RE.test(m[2])) netUrls.add(m[2]);
