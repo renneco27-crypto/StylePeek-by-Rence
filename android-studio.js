@@ -49,10 +49,6 @@
       btn.classList.add("active");
       const target = $("sec-" + btn.dataset.sec);
       if (target) target.classList.add("active");
-      if (btn.dataset.sec === "deploy" && $("cfgAutoBuild")?.checked && !autoBuildTriggeredForSession) {
-        autoBuildTriggeredForSession = true;
-        setTimeout(() => runAndroidBuild(false), 300);
-      }
     });
   });
 
