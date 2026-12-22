@@ -1631,6 +1631,31 @@ document.addEventListener("DOMContentLoaded", async () => {
     } catch {}
   });
 
+  // Open current page in StylePeek's local Ad-Purge Live Mirror (<site>.localhost:<port>)
+  document.getElementById("btnOpenAdPurgeMirror")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab?.url || !/^https?:\/\//i.test(tab.url)) {
+        setStatus("Open an http:// or https:// website first to mirror it.", "error");
+        return;
+      }
+      setStatus("Starting Ad-Purge Live Mirror...", "ok");
+      const res = await fetch("http://127.0.0.1:47821/ad-purge-mirror", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: tab.url, openBrowser: false })
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok || !data?.url) {
+        throw new Error(data?.error || "Mirror failed");
+      }
+      await chrome.tabs.create({ url: data.url });
+      setStatus(`Ad-Purge Mirror live at ${data.url}`, "ok");
+    } catch (err) {
+      setStatus(`Start StylePeek daemon (node tools/sp_local_daemon.mjs): ${err?.message || err}`, "error");
+    }
+  });
+
   // Mode 3G: Per-tab Anti-Adblock Stealth (1.2s off-screen render + inert noop_ads.js stub + memory purge)
   const btnToggleAdStealth = document.getElementById("btnToggleAdStealth");
   const adStealthLabel = document.getElementById("adStealthLabel");

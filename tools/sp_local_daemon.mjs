@@ -438,9 +438,147 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/ad-purge-mirror") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", async () => {
+      try {
+        const parsed = JSON.parse(body || "{}");
+        const result = await startOrReuseAdPurgeMirror(parsed.url || "");
+        if (parsed.openBrowser) {
+          openBrowser(result.url);
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, url: result.url, port: result.port }));
+      } catch (err) {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+      }
+    });
+    return;
+  }
+
   res.writeHead(404);
   res.end("Not found");
 });
+
+const activeMirrors = new Map();
+let nextMirrorPort = 8810;
+
+const MIRROR_AD_HOST_RE = /(googlesyndication|doubleclick|adservice\.google|adnxs|taboola|outbrain|criteo|popads|popcash|propellerads|adsterra|mgid|revcontent|getadmiral|antiadblocksystems|pagead|adsbygoogle|securepubads)/i;
+const MIRROR_AD_PATH_RE = /(\/pagead\/|\/adsbygoogle|doubleclick\.net|popads\.net|adsterra\.com)/i;
+
+function purgeMirrorHtml(html, targetOrigin, mirrorOrigin) {
+  let out = String(html || "");
+  out = out.replace(/<meta[^>]+http-equiv=["']?Content-Security-Policy["']?[^>]*>/gi, "");
+  out = out.replace(/<script\b[^>]*\bsrc=["'][^"']*(googlesyndication|doubleclick|adservice\.google|adnxs|taboola|outbrain|criteo|popads|popcash|propellerads|adsterra|mgid|revcontent|getadmiral|antiadblocksystems|pagead|adsbygoogle|securepubads)[^"']*["'][^>]*>[\s\S]*?<\/script>/gi, "");
+  out = out.replace(/<ins\b[^>]*class=["'][^"']*adsbygoogle[^"']*["'][^>]*>[\s\S]*?<\/ins>/gi, "");
+  out = out.replace(/<amp-ad\b[^>]*>[\s\S]*?<\/amp-ad>/gi, "");
+  out = out.replace(/<iframe\b[^>]*\bsrc=["'][^"']*(googlesyndication|doubleclick|adservice\.google|adnxs|taboola|outbrain|criteo|popads|popcash|propellerads|adsterra|mgid|revcontent)[^"']*["'][^>]*>[\s\S]*?<\/iframe>/gi, "");
+  if (targetOrigin && mirrorOrigin) {
+    const escaped = targetOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out = out.replace(new RegExp(`((?:href|src|action)=["'])${escaped}`, "gi"), `$1${mirrorOrigin}`);
+  }
+  const purgeStyle = `<style id="sp-mirror-purge">:is(ins.adsbygoogle,amp-ad,[id^="div-gpt-ad"],[id^="__clb-"]):not(:has(video[data-sp-protected-video="1"])){position:absolute!important;left:-99999px!important;top:-99999px!important;opacity:0!important;pointer-events:none!important;clip-path:inset(100%)!important;z-index:-2147483647!important;}</style>`;
+  if (/<head[^>]*>/i.test(out)) {
+    out = out.replace(/<head[^>]*>/i, `$&\n${purgeStyle}`);
+  } else {
+    out = `${purgeStyle}\n${out}`;
+  }
+  return out;
+}
+
+function bindMirrorServer(mirrorServer, port) {
+  return new Promise((resolve, reject) => {
+    const onErr = (err) => {
+      mirrorServer.removeListener("listening", onListen);
+      reject(err);
+    };
+    const onListen = () => {
+      mirrorServer.removeListener("error", onErr);
+      resolve(port);
+    };
+    mirrorServer.once("error", onErr);
+    mirrorServer.once("listening", onListen);
+    mirrorServer.listen(port, "127.0.0.1");
+  });
+}
+
+async function startOrReuseAdPurgeMirror(rawUrl) {
+  const u = new URL(rawUrl);
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error("Only http:// or https:// URLs can be mirrored.");
+  }
+  const targetOrigin = u.origin;
+  const entryPath = `${u.pathname || "/"}${u.search || ""}`;
+  if (activeMirrors.has(targetOrigin)) {
+    const m = activeMirrors.get(targetOrigin);
+    return { url: `http://${m.hostSlug}.localhost:${m.port}${entryPath}`, port: m.port };
+  }
+
+  const hostPart = u.hostname.replace(/^www\./i, "").split(".")[0] || "site";
+  const hostSlug = hostPart.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "site";
+
+  let boundPort = nextMirrorPort++;
+  let mirrorOrigin = `http://${hostSlug}.localhost:${boundPort}`;
+
+  const mirrorServer = http.createServer(async (mreq, mres) => {
+    try {
+      const reqUrl = mreq.url || "/";
+      const upstreamUrl = `${targetOrigin}${reqUrl.startsWith("/") ? reqUrl : "/" + reqUrl}`;
+      if (MIRROR_AD_PATH_RE.test(upstreamUrl) || MIRROR_AD_HOST_RE.test(reqUrl)) {
+        mres.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+        mres.end("/* StylePeek Ad-Purge Mirror Inert Stub */");
+        return;
+      }
+      const upstream = await fetch(upstreamUrl, {
+        method: mreq.method === "HEAD" ? "HEAD" : "GET",
+        redirect: "follow",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+          "Accept": mreq.headers["accept"] || "*/*",
+          "Accept-Language": "en-US,en;q=0.9"
+        }
+      });
+      const ct = upstream.headers.get("content-type") || "application/octet-stream";
+      if (mreq.method === "HEAD") {
+        mres.writeHead(upstream.status, { "Content-Type": ct, "Access-Control-Allow-Origin": "*" });
+        mres.end();
+        return;
+      }
+      if (ct.toLowerCase().includes("text/html")) {
+        const html = await upstream.text();
+        const cleaned = purgeMirrorHtml(html, targetOrigin, mirrorOrigin);
+        mres.writeHead(upstream.status, { "Content-Type": "text/html; charset=utf-8", "Access-Control-Allow-Origin": "*" });
+        mres.end(cleaned);
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      mres.writeHead(upstream.status, { "Content-Type": ct, "Access-Control-Allow-Origin": "*" });
+      mres.end(buf);
+    } catch (err) {
+      mres.writeHead(502, { "Content-Type": "text/plain; charset=utf-8" });
+      mres.end(`Mirror fetch failed: ${err?.message || err}`);
+    }
+  });
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    try {
+      await bindMirrorServer(mirrorServer, boundPort);
+      mirrorOrigin = `http://${hostSlug}.localhost:${boundPort}`;
+      break;
+    } catch (err) {
+      if (err?.code === "EADDRINUSE") {
+        boundPort = nextMirrorPort++;
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  activeMirrors.set(targetOrigin, { port: boundPort, hostSlug, server: mirrorServer });
+  return { url: `http://${hostSlug}.localhost:${boundPort}${entryPath}`, port: boundPort };
+}
 
 server.listen(PORT, "127.0.0.1", () => {
   console.log(`StylePeek Dev Server Bridge listening on http://127.0.0.1:${PORT} (cwd: ${DEFAULT_CWD})`);
