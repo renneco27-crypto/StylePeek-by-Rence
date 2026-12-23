@@ -438,45 +438,73 @@
         if (AD_SCRIPT_OR_FRAME_RE.test(fsrc)) f.remove();
       });
 
-      // Handle <script> tags: preserve all real frontend JS (Three.js, GSAP, animations, app logic)
-      // CORS-free text & binary fetch helpers via background.js service worker
+      // Live progress heartbeat to background.js (keeps MV3 service worker awake & prevents stuck 28% UI!)
+      const reportProgress = (percent, message) => {
+        try {
+          if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
+            chrome.runtime.sendMessage({ action: "captureProgress", percent, message }, () => {
+              void chrome.runtime.lastError;
+            });
+          }
+        } catch {}
+      };
+
+      // Concurrency helper with optional time budget so heavy CDN sites (e.g. Riot Games) never hang
+      const runPool = async (items, concurrency, fn, budgetMs = 15000) => {
+        const deadline = Date.now() + budgetMs;
+        let idx = 0;
+        const workers = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+          while (idx < items.length) {
+            if (Date.now() > deadline) return;
+            const cur = idx++;
+            try { await fn(items[cur], cur); } catch {}
+          }
+        });
+        await Promise.all(workers);
+      };
+
+      // CORS-free text & binary fetch helpers via background.js service worker (strict timeouts)
       const fetchCrossOriginText = async (absUrl) => {
         try {
-          const res = await fetch(absUrl);
+          const res = await fetch(absUrl, { signal: AbortSignal.timeout(4000) });
           if (res.ok) return await res.text();
         } catch {}
         if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
           return await new Promise((resolve) => {
+            let done = false;
+            const finish = (v) => { if (!done) { done = true; resolve(v); } };
             try {
               chrome.runtime.sendMessage({ action: "fetchText", url: absUrl }, (resp) => {
-                if (chrome.runtime.lastError || !resp || !resp.ok) resolve(null);
-                else resolve(resp.text || null);
+                if (chrome.runtime.lastError || !resp || !resp.ok) finish(null);
+                else finish(resp.text || null);
               });
-              setTimeout(() => resolve(null), 8500);
-            } catch { resolve(null); }
+              setTimeout(() => finish(null), 5000);
+            } catch { finish(null); }
           });
         }
         return null;
       };
 
-      const fetchCrossOriginBinaryDataUrl = async (absUrl, maxBytes = 10 * 1024 * 1024) => {
+      const fetchCrossOriginBinaryDataUrl = async (absUrl, maxBytes = 8 * 1024 * 1024) => {
         if (!absUrl || absUrl.startsWith("data:") || absUrl.startsWith("blob:")) return null;
         if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.sendMessage) {
           const bgRes = await new Promise((resolve) => {
+            let done = false;
+            const finish = (v) => { if (!done) { done = true; resolve(v); } };
             try {
               chrome.runtime.sendMessage({ action: "fetchBinaryBase64", url: absUrl, maxBytes }, (resp) => {
-                if (chrome.runtime.lastError || !resp || !resp.ok || !resp.base64) resolve(null);
-                else resolve(resp);
+                if (chrome.runtime.lastError || !resp || !resp.ok || !resp.base64) finish(null);
+                else finish(resp);
               });
-              setTimeout(() => resolve(null), 10500);
-            } catch { resolve(null); }
+              setTimeout(() => finish(null), 5500);
+            } catch { finish(null); }
           });
           if (bgRes && bgRes.base64) {
             return { dataUrl: `data:${bgRes.mime || "application/octet-stream"};base64,${bgRes.base64}`, size: bgRes.size || bgRes.base64.length };
           }
         }
         try {
-          const r = await fetch(absUrl);
+          const r = await fetch(absUrl, { signal: AbortSignal.timeout(3500) });
           if (!r.ok) return null;
           const blob = await r.blob();
           if (blob.size > maxBytes) return null;
@@ -493,9 +521,11 @@
       };
 
       // Handle <script> tags: preserve ALL real frontend JS (React/CRACO/Webpack, Three.js, Spline, GSAP, camera rigs, app logic)
+      reportProgress(32, "Inlining frontend scripts...");
       const cloneBodyForScripts = docClone.querySelector("body") || docClone;
       const deferredInlinedScripts = [];
       const clonedScripts = Array.from(docClone.querySelectorAll("script"));
+      const scriptsToInline = [];
       for (const s of clonedScripts) {
         if (isStylePeekOrAdScript(s)) {
           s.remove();
@@ -508,7 +538,6 @@
           }
           continue;
         }
-        // Inline external classic scripts CORS-free (e.g. CRA/CRACO main.js / bundle.js, three.min.js, gsap.min.js)
         const rawSrc = (s.getAttribute("src") || "").trim();
         const stype = (s.getAttribute("type") || "").toLowerCase();
         const wasDeferred = s.hasAttribute("defer") || s.hasAttribute("async");
@@ -518,25 +547,24 @@
             const absUrl = new URL(rawSrc, window.location.href).href;
             s.setAttribute("src", absUrl);
             if (stype !== "module" && (absUrl.startsWith("http://") || absUrl.startsWith("https://"))) {
-              const jsText = await fetchCrossOriginText(absUrl);
-              if (jsText && jsText.length < 18 * 1024 * 1024) {
-                s.removeAttribute("src");
-                s.removeAttribute("defer");
-                s.removeAttribute("async");
-                s.removeAttribute("integrity");
-                s.removeAttribute("crossorigin");
-                s.setAttribute("data-sp-inlined-src", absUrl);
-                s.textContent = jsText.replace(/<\/script/gi, "<\\/script");
-                // CRITICAL: HTML ignores `defer` on inline <script>! Move deferred/head bundles to end of <body>
-                // so React/CRACO/Webpack createRoot(document.getElementById('root')) runs AFTER <body> exists!
-                if (wasDeferred || inHead) {
-                  deferredInlinedScripts.push(s);
-                }
-              }
+              scriptsToInline.push({ s, absUrl, wasDeferred, inHead });
             }
           } catch {}
         }
       }
+      await runPool(scriptsToInline, 6, async ({ s, absUrl, wasDeferred, inHead }) => {
+        const jsText = await fetchCrossOriginText(absUrl);
+        if (jsText && jsText.length < 8 * 1024 * 1024) {
+          s.removeAttribute("src");
+          s.removeAttribute("defer");
+          s.removeAttribute("async");
+          s.removeAttribute("integrity");
+          s.removeAttribute("crossorigin");
+          s.setAttribute("data-sp-inlined-src", absUrl);
+          s.textContent = jsText.replace(/<\/script/gi, "<\\/script");
+          if (wasDeferred || inHead) deferredInlinedScripts.push(s);
+        }
+      }, 10000);
       for (const ds of deferredInlinedScripts) {
         try { cloneBodyForScripts.appendChild(ds); } catch {}
       }
@@ -598,11 +626,13 @@
         }
       }
 
-      // 6. Inline ALL visible images (with CORS-free background.js fallback for tainted cross-origin images!)
+      // 6. Inline ALL visible images in parallel (with CORS-free background.js fallback & strict time budget!)
+      reportProgress(38, "Inlining page images...");
       const cloneBody = docClone.querySelector("body") || docClone;
       const origImages = Array.from(document.querySelectorAll("img"));
       const cloneImages = Array.from(cloneBody.querySelectorAll("img")).filter(im => !im.hasAttribute("data-sp-webgl-poster"));
 
+      const crossOriginImgTasks = [];
       for (let i = 0; i < cloneImages.length; i++) {
         const cImg = cloneImages[i];
         const srcAttr = cImg.getAttribute("src") || "";
@@ -624,16 +654,24 @@
         if (!inlinedImg && (srcAttr || oImg?.currentSrc)) {
           try {
             const absUrl = new URL(oImg?.currentSrc || srcAttr, window.location.href).href;
-            const bin = await fetchCrossOriginBinaryDataUrl(absUrl, 6 * 1024 * 1024);
-            if (bin && bin.dataUrl) {
-              cImg.src = bin.dataUrl;
-              cImg.removeAttribute("srcset");
-            } else {
-              cImg.src = absUrl;
+            cImg.src = absUrl;
+            if (absUrl.startsWith("http://") || absUrl.startsWith("https://")) {
+              crossOriginImgTasks.push({ cImg, absUrl });
             }
           } catch {}
         }
       }
+      let imgBudgetBytes = 0;
+      const MAX_IMG_BUDGET = 12 * 1024 * 1024;
+      await runPool(crossOriginImgTasks.slice(0, 60), 8, async ({ cImg, absUrl }) => {
+        if (imgBudgetBytes >= MAX_IMG_BUDGET) return;
+        const bin = await fetchCrossOriginBinaryDataUrl(absUrl, 2.5 * 1024 * 1024);
+        if (bin && bin.dataUrl && imgBudgetBytes + bin.size <= MAX_IMG_BUDGET) {
+          imgBudgetBytes += bin.size;
+          cImg.src = bin.dataUrl;
+          cImg.removeAttribute("srcset");
+        }
+      }, 10000);
 
       // 6b. Record ALL network resources (3D .glb/.gltf/.hdr/.exr/.ktx2/.wasm/.splinecode, ES modules .js/.mjs, JSON, textures, fonts, media)
       //     into window.__SP_NET_CACHE so Three.js/Spline/GSAP/camera rigs replay 100% offline with zero CORS failures!
@@ -676,7 +714,8 @@
 
       const netCache = {};
       let netBudgetBytes = 0;
-      const MAX_NET_BUDGET = 40 * 1024 * 1024;
+      // Keep total embedded network payload under 22 MB so serialized HTML stays safely below Chrome's 64 MiB MV3 IPC limit
+      const MAX_NET_BUDGET = 22 * 1024 * 1024;
 
       // 6b-i. First import all live 3D/media/JSON payloads already captured at document_start by sp_main_hooks.js!
       if (SP.liveNetworkAssets && SP.liveNetworkAssets.size > 0) {
@@ -694,27 +733,30 @@
         }
       }
 
-      const netUrlList = Array.from(netUrls).filter(u => !netCache[u]).slice(0, 120);
+      // Prioritize 3D models, shaders, WASM, and ES modules first before generic images/media
+      const PRIORITY_3D_RE = /\.(glb|gltf|bin|hdr|exr|ktx2|dds|wasm|splinecode|draco|obj|mtl|fbx|usdz|glsl|vert|frag|m?js)(\?|#|$)/i;
+      const netUrlList = Array.from(netUrls)
+        .filter(u => !netCache[u] && !/\.(mp4|webm|m3u8|ts|mov|mkv)(\?|#|$)/i.test(u))
+        .sort((a, b) => (PRIORITY_3D_RE.test(b) ? 1 : 0) - (PRIORITY_3D_RE.test(a) ? 1 : 0))
+        .slice(0, 80);
+      reportProgress(44, `Caching ${netUrlList.length} 3D, shader & network assets...`);
       if (window.showToast && (netUrlList.length > 0 || Object.keys(netCache).length > 0)) {
         window.showToast(`Recording ${netUrlList.length + Object.keys(netCache).length} network/3D assets into HTML...`);
       }
-      const CONCURRENCY = 6;
-      for (let i = 0; i < netUrlList.length && netBudgetBytes < MAX_NET_BUDGET; i += CONCURRENCY) {
-        const batch = netUrlList.slice(i, i + CONCURRENCY);
-        await Promise.all(batch.map(async (u) => {
-          if (netBudgetBytes >= MAX_NET_BUDGET) return;
-          const res = await fetchCrossOriginBinaryDataUrl(u, 10 * 1024 * 1024);
-          if (res && res.dataUrl && netBudgetBytes + res.size <= MAX_NET_BUDGET) {
-            netBudgetBytes += res.size;
-            netCache[u] = res.dataUrl;
-            try {
-              const parsed = new URL(u);
-              const relKey = parsed.pathname + parsed.search;
-              if (relKey && !netCache[relKey]) netCache[relKey] = res.dataUrl;
-            } catch {}
-          }
-        }));
-      }
+      await runPool(netUrlList, 8, async (u) => {
+        if (netBudgetBytes >= MAX_NET_BUDGET) return;
+        const res = await fetchCrossOriginBinaryDataUrl(u, 8 * 1024 * 1024);
+        if (res && res.dataUrl && netBudgetBytes + res.size <= MAX_NET_BUDGET) {
+          netBudgetBytes += res.size;
+          netCache[u] = res.dataUrl;
+          try {
+            const parsed = new URL(u);
+            const relKey = parsed.pathname + parsed.search;
+            if (relKey && !netCache[relKey]) netCache[relKey] = res.dataUrl;
+          } catch {}
+        }
+      }, 12000);
+      reportProgress(52, "Inlining stylesheets & finalizing HTML...");
 
       // 6c. Convert cached <script type="module" src="..."> into inline import "..." so browser routes it through Patch #1 <script type="importmap"> offline!
       if (keepScripts) {

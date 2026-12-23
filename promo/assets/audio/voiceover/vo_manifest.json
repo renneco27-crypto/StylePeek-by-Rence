@@ -1,0 +1,55 @@
+{
+  "voice": "en-US-AndrewNeural",
+  "rate": "+5%",
+  "cues": [
+    {
+      "frame": 10,
+      "file": "assets/audio/voiceover/vo_00.mp3",
+      "volume": 1.15,
+      "text": "This is the extension for designers. Every website is already open source to your eyes.",
+      "sig": "8f48b3547e74d22a"
+    },
+    {
+      "frame": 118,
+      "file": "assets/audio/voiceover/vo_01.mp3",
+      "volume": 1.15,
+      "text": "Hover any live page to inspect elements, tweak colors in real time, and peel off tokens and 3D models.",
+      "sig": "b38aacd22df1a900"
+    },
+    {
+      "frame": 294,
+      "file": "assets/audio/voiceover/vo_02.mp3",
+      "volume": 1.15,
+      "text": "Peel any site into its building blocks\u2014from DOM and design tokens to editable Figma layers.",
+      "sig": "5ffe22048a658c32"
+    },
+    {
+      "frame": 420,
+      "file": "assets/audio/voiceover/vo_03.mp3",
+      "volume": 1.15,
+      "text": "Twelve built-in studio tools, with zero paywalls.",
+      "sig": "22663eb4e3a9853f"
+    },
+    {
+      "frame": 544,
+      "file": "assets/audio/voiceover/vo_04.mp3",
+      "volume": 1.15,
+      "text": "Export one website as a zip, a single HTML file, Figma slides, or a native offline Android app.",
+      "sig": "3239902b67e1aa4a"
+    },
+    {
+      "frame": 700,
+      "file": "assets/audio/voiceover/vo_05.mp3",
+      "volume": 1.15,
+      "text": "Build and deploy locally via ADB in seconds, complete with your site's own favicon and title.",
+      "sig": "1bb321fd9d755f1c"
+    },
+    {
+      "frame": 842,
+      "file": "assets/audio/voiceover/vo_06.mp3",
+      "volume": 1.15,
+      "text": "StylePeek by Rence. Inspect, edit, and ship offline.",
+      "sig": "be431d312dceedce"
+    }
+  ]
+}

@@ -693,7 +693,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   // 1b. CORS-free text fetch proxy for cross-origin S3/CDN stylesheets & scripts
   if (msg && msg.action === "fetchText" && msg.url) {
-    fetch(msg.url, { credentials: "omit", signal: AbortSignal.timeout(8000) })
+    fetch(msg.url, { credentials: "omit", signal: AbortSignal.timeout(4500) })
       .then(async (r) => {
         if (!r.ok) return sendResponse({ ok: false, status: r.status });
         const text = await r.text();
@@ -706,9 +706,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // 1c. CORS-free binary/network asset fetch proxy for 3D models (.glb/.gltf/.hdr/.wasm/.splinecode),
   //     textures, fonts, images, JSON, and scripts sent over the network
   if (msg && msg.action === "fetchBinaryBase64" && msg.url) {
-    const maxBytes = Number(msg.maxBytes) > 0 ? Number(msg.maxBytes) : 12 * 1024 * 1024;
-    fetch(msg.url, { credentials: "include", signal: AbortSignal.timeout(10000) })
-      .catch(() => fetch(msg.url, { credentials: "omit", signal: AbortSignal.timeout(10000) }))
+    const maxBytes = Number(msg.maxBytes) > 0 ? Number(msg.maxBytes) : 8 * 1024 * 1024;
+    fetch(msg.url, { credentials: "include", signal: AbortSignal.timeout(4500) })
+      .catch(() => fetch(msg.url, { credentials: "omit", signal: AbortSignal.timeout(4500) }))
       .then(async (r) => {
         if (!r || !r.ok) return sendResponse({ ok: false, status: r ? r.status : 0 });
         const cl = parseInt(r.headers.get("content-length") || "0", 10);
@@ -1432,6 +1432,15 @@ async function updateActiveJob(patch) {
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg && msg.action === "captureProgress") {
+    updateActiveJob({
+      status: "running",
+      percent: Number(msg.percent) || 35,
+      message: msg.message || "Capturing page assets..."
+    });
+    sendResponse({ ok: true });
+    return false;
+  }
   if (!msg || msg.action !== "startBackgroundExport") return false;
   const tabId = msg.tabId;
   if (!tabId) {
@@ -1469,8 +1478,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 
       await updateActiveJob({ percent: 28, message: "Capturing HTML, CSS, images & scripts..." });
 
+      const sendCaptureWithTimeout = (tid, opts, timeoutMs = 55000) => Promise.race([
+        chrome.tabs.sendMessage(tid, { action: "captureViewport", options: opts }).catch(() => null),
+        new Promise((resolve) => setTimeout(() => resolve({ success: false, error: "Capture timed out on this page — try toggling Keep Scripts or Auto-Scroll off." }), timeoutMs))
+      ]);
+
       const captureOpts = { keepScripts, autoScroll, returnHtmlOnly: true };
-      let res = await chrome.tabs.sendMessage(tabId, { action: "captureViewport", options: captureOpts }).catch(() => null);
+      let res = await sendCaptureWithTimeout(tabId, captureOpts, 55000);
       if (!res?.success || !res?.html) {
         const spContentFiles = [
           "technologies.js", "js/sp_utils.js", "js/sp_container_lock.js", "js/sp_panel.js", "js/sp_deep_layers.js",
@@ -1478,7 +1492,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
           "js/sp_tech_capture.js", "content.js"
         ];
         await chrome.scripting.executeScript({ target: { tabId }, files: spContentFiles }).catch(() => {});
-        res = await chrome.tabs.sendMessage(tabId, { action: "captureViewport", options: captureOpts }).catch(() => null);
+        res = await sendCaptureWithTimeout(tabId, captureOpts, 55000);
       }
 
       if (!res?.success || !res?.html) {

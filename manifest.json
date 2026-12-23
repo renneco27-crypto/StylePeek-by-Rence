@@ -3,7 +3,7 @@
   "name": "stylepeek_by_rence",
   "version": "2.1.0",
   "default_locale": "en",
-  "description": "Scroll & tree-crawl website code (.zip, single .html via zip2html, or Offline Android App), interactive element preview with parent/sibling & PNG/SVG/Figma copy, Website TechStack Detector, and mutually-exclusive VisBug live editing.",
+  "description": "Scroll & tree-crawl website code (.zip, single .html via zip2html, or Offline Android App), interactive element preview with parent/sibling & PNG/SVG/Figma copy, Website TechStack Detector, and Live Visual Editor.",
   "permissions": [
     "activeTab",
     "scripting",

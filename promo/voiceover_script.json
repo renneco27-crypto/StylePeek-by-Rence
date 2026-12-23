@@ -1,0 +1,43 @@
+{
+  "fps": 30,
+  "totalFrames": 960,
+  "voice": "en-US-AndrewNeural",
+  "rate": "+5%",
+  "bgm": "bgm_tech.mp3",
+  "bgmVolume": 0.14,
+  "cinemaPadColor": "0x0A0A0C",
+  "cinemaInnerWidth": 1600,
+  "cinemaInnerHeight": 900,
+  "voiceover": [
+    { "frame": 10,  "text": "This is the extension for designers. Every website is already open source to your eyes." },
+    { "frame": 118, "text": "Hover any live page to inspect elements, tweak colors in real time, and peel off tokens and 3D models." },
+    { "frame": 294, "text": "Peel any site into its building blocks—from DOM and design tokens to editable Figma layers." },
+    { "frame": 420, "text": "Twelve built-in studio tools, with zero paywalls." },
+    { "frame": 544, "text": "Export one website as a zip, a single HTML file, Figma slides, or a native offline Android app." },
+    { "frame": 700, "text": "Build and deploy locally via ADB in seconds, complete with your site's own favicon and title." },
+    { "frame": 842, "text": "StylePeek by Rence. Inspect, edit, and ship offline." }
+  ],
+  "sfx": [
+    { "frame": 6,   "file": "sfx_typing.mp3", "volume": 0.35, "trimSec": 0.75 },
+    { "frame": 28,  "file": "sfx_pop.mp3",    "volume": 0.40 },
+    { "frame": 54,  "file": "sfx_pop.mp3",    "volume": 0.40 },
+    { "frame": 120, "file": "sfx_click.mp3",  "volume": 0.45 },
+    { "frame": 142, "file": "sfx_click.mp3",  "volume": 0.45 },
+    { "frame": 164, "file": "sfx_click.mp3",  "volume": 0.45 },
+    { "frame": 188, "file": "sfx_whoosh.mp3", "volume": 0.38 },
+    { "frame": 230, "file": "sfx_pop.mp3",    "volume": 0.42 },
+    { "frame": 306, "file": "sfx_whoosh.mp3", "volume": 0.42 },
+    { "frame": 436, "file": "sfx_click.mp3",  "volume": 0.42 },
+    { "frame": 458, "file": "sfx_click.mp3",  "volume": 0.42 },
+    { "frame": 480, "file": "sfx_click.mp3",  "volume": 0.42 },
+    { "frame": 502, "file": "sfx_click.mp3",  "volume": 0.42 },
+    { "frame": 540, "file": "sfx_pop.mp3",    "volume": 0.42 },
+    { "frame": 578, "file": "sfx_pop.mp3",    "volume": 0.42 },
+    { "frame": 616, "file": "sfx_pop.mp3",    "volume": 0.42 },
+    { "frame": 652, "file": "sfx_whoosh.mp3", "volume": 0.40 },
+    { "frame": 739, "file": "sfx_click.mp3",  "volume": 0.50 },
+    { "frame": 766, "file": "sfx_chime.mp3",  "volume": 0.45 },
+    { "frame": 836, "file": "sfx_whoosh.mp3", "volume": 0.40 },
+    { "frame": 876, "file": "sfx_chime.mp3",  "volume": 0.48 }
+  ]
+}

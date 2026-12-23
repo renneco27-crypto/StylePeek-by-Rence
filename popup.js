@@ -2001,7 +2001,12 @@ document.addEventListener("DOMContentLoaded", async () => {
   function renderJobProgress(job) {
     if (!jobProgressWrap) return;
     const statusBar = document.getElementById("statusText");
-    if (!job || (job.status !== "running" && Date.now() - (job.updatedAt || 0) > 15000)) {
+    const ageMs = Date.now() - (job?.updatedAt || 0);
+    const isStaleRunning = job?.status === "running" && ageMs > 65000;
+    if (!job || isStaleRunning || (job.status !== "running" && ageMs > 15000)) {
+      if (isStaleRunning) {
+        chrome?.storage?.local?.remove?.(["sp_active_job"]);
+      }
       jobProgressWrap.style.display = "none";
       if (statusBar) statusBar.style.display = "";
       return;
