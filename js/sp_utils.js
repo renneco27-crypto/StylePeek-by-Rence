@@ -117,19 +117,52 @@
     return "";
   }
 
+  const DISTINGUISHING_ATTRS = [
+    "data-nav", "data-tab", "data-page", "data-section", "data-view",
+    "data-action", "data-testid", "data-test", "data-id", "data-key",
+    "data-name", "data-role", "name", "aria-label"
+  ];
+
+  function getDistinguishingAttr(el) {
+    if (!el || el.nodeType !== 1 || !el.getAttribute) return "";
+    for (const attr of DISTINGUISHING_ATTRS) {
+      const val = el.getAttribute(attr);
+      if (val && val.trim() && val.trim().length <= 36) {
+        return `[${attr}="${val.trim().replace(/"/g, '\\"')}"]`;
+      }
+    }
+    if (el.attributes) {
+      for (const a of el.attributes) {
+        if (
+          a.name.startsWith("data-") &&
+          !a.name.startsWith("data-sp-") &&
+          !a.name.startsWith("data-stylepeek-") &&
+          a.value &&
+          a.value.trim().length > 0 &&
+          a.value.trim().length <= 28
+        ) {
+          return `[${a.name}="${a.value.trim().replace(/"/g, '\\"')}"]`;
+        }
+      }
+    }
+    return "";
+  }
+
   function getPrimaryClass(el) {
     const raw = getClassName(el);
-    if (!raw) return "";
-    const valid = raw.trim().split(/\s+/).filter(c => !c.startsWith("sp-") && !c.startsWith("visbug-"));
-    return valid.length > 0 ? "." + valid[0] : "";
+    const valid = raw ? raw.trim().split(/\s+/).filter(c => !c.startsWith("sp-") && !c.startsWith("visbug-")) : [];
+    const clsPart = valid.length > 0 ? "." + valid[0] : "";
+    const attrPart = !el?.id ? getDistinguishingAttr(el) : "";
+    return `${clsPart}${attrPart}`;
   }
 
   function getElementSelector(el) {
     if (!el || el.nodeType !== 1) return "";
     let s = el.tagName.toLowerCase();
     if (el.id) s += "#" + el.id;
-    const c = getClassName(el).trim().split(/\s+/).filter(x => !x.startsWith("sp-"));
+    const c = getClassName(el).trim().split(/\s+/).filter(x => !x.startsWith("sp-") && !x.startsWith("visbug-"));
     if (c.length) s += "." + c.slice(0, 2).join(".");
+    if (!el.id) s += getDistinguishingAttr(el);
     return s;
   }
 
