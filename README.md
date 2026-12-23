@@ -165,21 +165,52 @@ The **Pinpoint Backgrounds** engine solves this automatically:
 
 ---
 
-## ⌨️ Keyboard Shortcuts
+## ⌨️ Keyboard & Mouse Shortcuts
 
-| Shortcut | Tool / Action | Description |
+### Tool Modes
+| Shortcut | Action | Source |
 | :--- | :--- | :--- |
-| <kbd>I</kbd> | **Inspect Mode** | Hover outline and click to select any element |
-| <kbd>M</kbd> | **Move Mode** | Drag and reposition elements freely on canvas |
-| <kbd>R</kbd> | **Resize Mode** | Stretch corner handles to resize containers |
-| <kbd>C</kbd> | **Style Drawer** | Open colors, typography, background fills, and borders |
-| <kbd>L</kbd> | **Layers Drawer** | Open depth stacking, DOM Relatives, and background pinpointer |
-| <kbd>K</kbd> | **Code Studio** | Open live code editor, preview sandbox, and morphing |
-| <kbd>A</kbd> | **Add Element** | Open modal to insert photos, divs, or custom HTML |
-| <kbd>D</kbd> | **Delete Mode** | Click any element to remove from page |
-| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | **Undo** | Undo last move, deletion, or insertion |
-| <kbd>Alt</kbd> + <kbd>C</kbd> | **Extract Viewport** | Download self-contained rendered viewport HTML |
-| <kbd>Esc</kbd> | **Close / Deselect** | Close drawer or deselect active target |
+| <kbd>I</kbd> | **Inspect Mode** — Hover outline & click to select any element | `content.js` |
+| <kbd>M</kbd> | **Move Mode** — Drag and reposition elements freely on canvas | `content.js` |
+| <kbd>S</kbd> | **Resize / Stretch Mode** — Stretch 4-corner handles to resize containers | `content.js` |
+| <kbd>C</kbd> | **Style Drawer** — Open colors, typography, background fills, and borders | `content.js` |
+| <kbd>P</kbd> | **Palette Modal** — Toggle page color palette inspector | `content.js` |
+| <kbd>D</kbd> / <kbd>Del</kbd> / <kbd>Backspace</kbd> | **Delete Element** — Remove selected element (persisted across reloads) | `content.js` |
+| <kbd>Esc</kbd> | **Close / Deselect** — Close active modal/drawer or deselect target | `content.js` |
+
+### Editing, Clipboard & Locking
+| Shortcut | Action | Source |
+| :--- | :--- | :--- |
+| <kbd>Ctrl</kbd> + <kbd>Z</kbd> | **Undo** — Undo move, resize (full snapshot), delete, insert, text, or style (works even after reload for persisted deletes) | `content.js` / `sp_transform.js` |
+| <kbd>Ctrl</kbd> + <kbd>Y</kbd> or <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>Z</kbd> | **Redo** — Redo last undone action | `content.js` / `sp_transform.js` |
+| <kbd>Ctrl</kbd> + <kbd>A</kbd> | **Select All** — Multi-select matching elements on canvas | `content.js` |
+| <kbd>Ctrl</kbd> + <kbd>C</kbd> | **Copy Element** — Copy selected element | `content.js` |
+| <kbd>Ctrl</kbd> + <kbd>X</kbd> | **Cut Element** — Temporarily cut selected element | `content.js` |
+| <kbd>Ctrl</kbd> + <kbd>V</kbd> | **Paste Element** — Paste copied/cut element | `content.js` |
+| <kbd>Ctrl</kbd> + <kbd>`</kbd> | **Lock / Unlock Element** — Prevent accidental drag, resize, or edit | `content.js` |
+| <kbd>Alt</kbd> + <kbd>C</kbd> | **Extract Viewport** — Capture & copy rendered viewport HTML | `content.js` |
+
+### Selection, Movement, Resizing & Layering
+| Shortcut | Action | Source |
+| :--- | :--- | :--- |
+| <kbd>Arrow Keys</kbd> | **Nudge 10px** — Move selected element(s) by 10px | `content.js` / `sp_move.js` |
+| <kbd>Shift</kbd> + <kbd>Arrow Keys</kbd> | **Nudge 50px** — Move selected element(s) by 50px | `content.js` / `sp_move.js` |
+| <kbd>[</kbd> / <kbd>]</kbd> | **Send Backward / Bring Forward** — Reorder element in DOM/z-index stack | `content.js` |
+| <kbd>Shift</kbd> + <kbd>Click</kbd> or <kbd>Ctrl</kbd> + <kbd>Click</kbd> | **Multi-Select Toggle** — Add/remove elements in multi-selection | `sp_inspect.js` |
+| <kbd>Shift</kbd> + <kbd>Drag Corner</kbd> | **Aspect-Ratio Lock Resize** — Uniformly scale width & height | `sp_inspect.js` |
+| <kbd>Alt</kbd> + <kbd>Drag</kbd> | **Bypass Snap Guides** — Move freely without snapping | `sp_move.js` |
+| <kbd>Double-Click</kbd> | **Inline Text Edit** — Edit text directly on the live page | `sp_inspect.js` |
+| <kbd>Right-Click</kbd> *(tag pill)* | **Copy Selector** — Copy full selector (e.g. `button.tb-nav-item[data-nav="reports"]`) from `#sp-badge-hide-trigger` | `sp_inspect.js` |
+| <kbd>Right-Click</kbd> *(canvas, Inspect mode)* | **Context Menu** — Open StylePeek quick actions menu | `sp_inspect.js` |
+
+### Modals, Text Editors & Pickers
+| Shortcut | Action | Source |
+| :--- | :--- | :--- |
+| <kbd>Space</kbd> | **Pause / Resume Pick** — Toggle picker in **Pick & Record Media (.HTML)** without scrolling page | `sp_media_curator.js` |
+| <kbd>Alt</kbd> *(hold)* | **Temporary Picker Bypass** — Click site links normally while **Pick & Record Media** is active | `sp_media_curator.js` |
+| <kbd>Ctrl</kbd> + <kbd>Enter</kbd> | **Apply Code Transform** — Apply changes inside Code Studio modal | `sp_transform.js` |
+| <kbd>Enter</kbd> | **Apply CSS / Font / Image URL / Text** — Commit inline edit (use <kbd>Shift</kbd>+<kbd>Enter</kbd> for newline) | `sp_style.js` / `sp_transform.js` |
+| <kbd>Esc</kbd> | **Exit Active Picker / Modal** — Cancel Smart Cut, Palette eyedropper, SVG Snap Picker, or Code Studio | `sp_smart_cut.js` / `sp_palette.js` / `sp_asset_tools.js` |
 
 ---
 
