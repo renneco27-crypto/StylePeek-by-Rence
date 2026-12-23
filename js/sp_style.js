@@ -530,6 +530,7 @@
 
       const newW = Math.max(8, curW + stepW);
       const newH = Math.max(8, curH + stepH);
+      const beforeSnapshot = window.captureResizeSnapshot ? window.captureResizeSnapshot(state.selectedEl) : null;
 
       if (inputW) inputW.value = newW;
       if (inputH) inputH.value = newH;
@@ -546,6 +547,11 @@
         SP.containerLock.scaleChildrenProportionallyOnDivResize(state.selectedEl, curW, newW);
       }
 
+      if (beforeSnapshot) {
+        state.redoStack = [];
+        state.undoStack.push({ type: "resize", node: state.selectedEl, beforeSnapshot });
+      }
+
       if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
       if (typeof window.syncMobileAdjuster === "function") window.syncMobileAdjuster(state.selectedEl, newW, newH);
       if (window.spPlayKeyClick) window.spPlayKeyClick(240);
@@ -558,18 +564,28 @@
 
     inputW?.addEventListener("change", () => {
       if (!state.selectedEl) return;
+      const beforeSnapshot = window.captureResizeSnapshot ? window.captureResizeSnapshot(state.selectedEl) : null;
       const newW = Math.max(8, parseInt(inputW.value, 10) || 24);
       const newH = inputH ? Math.max(8, parseInt(inputH.value, 10) || 24) : newW;
       if (window.applySizeToElement) window.applySizeToElement(state.selectedEl, newW, newH);
+      if (beforeSnapshot) {
+        state.redoStack = [];
+        state.undoStack.push({ type: "resize", node: state.selectedEl, beforeSnapshot });
+      }
       if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
       if (typeof window.syncMobileAdjuster === "function") window.syncMobileAdjuster(state.selectedEl, newW, newH);
     });
 
     inputH?.addEventListener("change", () => {
       if (!state.selectedEl) return;
+      const beforeSnapshot = window.captureResizeSnapshot ? window.captureResizeSnapshot(state.selectedEl) : null;
       const newW = inputW ? Math.max(8, parseInt(inputW.value, 10) || 24) : 24;
       const newH = Math.max(8, parseInt(inputH.value, 10) || 24);
       if (window.applySizeToElement) window.applySizeToElement(state.selectedEl, newW, newH);
+      if (beforeSnapshot) {
+        state.redoStack = [];
+        state.undoStack.push({ type: "resize", node: state.selectedEl, beforeSnapshot });
+      }
       if (typeof window.updateSelectBox === "function") window.updateSelectBox(state.selectedEl);
       if (typeof window.syncMobileAdjuster === "function") window.syncMobileAdjuster(state.selectedEl, newW, newH);
     });
@@ -598,9 +614,12 @@
         }
 
         const orig = el._spOrigScaleState;
+        const beforeSnapshot = window.captureResizeSnapshot ? window.captureResizeSnapshot(el) : null;
+        state.redoStack = [];
         state.undoStack.push({
-          type: "style",
+          type: "resize",
           node: el,
+          beforeSnapshot,
           oldStyle: el.getAttribute("style") || ""
         });
 

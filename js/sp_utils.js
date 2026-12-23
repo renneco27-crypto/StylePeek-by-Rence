@@ -480,6 +480,91 @@
     }
   }
 
+  /* ── Full Resize Snapshot & Restore (Root + Descendants + SVG Attrs) ── */
+  function captureResizeSnapshot(primaryEl, extraEls = []) {
+    const roots = [];
+    const seen = new Set();
+    const addRoot = (el) => {
+      if (!el || el.nodeType !== 1 || seen.has(el)) return;
+      seen.add(el);
+      roots.push(el);
+    };
+    addRoot(primaryEl);
+    if (extraEls && typeof extraEls.forEach === "function") {
+      extraEls.forEach(addRoot);
+    } else if (Array.isArray(extraEls)) {
+      extraEls.forEach(addRoot);
+    }
+
+    const entries = [];
+    const capturedNodes = new Set();
+    const recordNode = (node, isRoot) => {
+      if (!node || node.nodeType !== 1 || capturedNodes.has(node)) return;
+      if (isOwn(node)) return;
+      capturedNodes.add(node);
+      entries.push({
+        node,
+        isRoot,
+        style: node.getAttribute("style"),
+        hasW: node.hasAttribute("width"),
+        wAttr: node.getAttribute("width"),
+        hasH: node.hasAttribute("height"),
+        hAttr: node.getAttribute("height"),
+        hasVB: node.hasAttribute("viewBox"),
+        vbAttr: node.getAttribute("viewBox"),
+        lockedAttr: isRoot ? node.getAttribute("data-sp-container-locked") : undefined
+      });
+    };
+
+    for (const root of roots) {
+      recordNode(root, true);
+      if (root.querySelectorAll) {
+        root.querySelectorAll("*").forEach((child) => recordNode(child, false));
+      }
+    }
+    return { primaryEl, roots, entries };
+  }
+
+  function restoreResizeSnapshot(snapshot) {
+    if (!snapshot || !Array.isArray(snapshot.entries)) return;
+    for (const entry of snapshot.entries) {
+      const n = entry.node;
+      if (!n || !n.isConnected) continue;
+      if (entry.style === null || entry.style === undefined) n.removeAttribute("style");
+      else n.setAttribute("style", entry.style);
+
+      if (entry.hasW) n.setAttribute("width", entry.wAttr);
+      else n.removeAttribute("width");
+
+      if (entry.hasH) n.setAttribute("height", entry.hAttr);
+      else n.removeAttribute("height");
+
+      if (entry.hasVB) n.setAttribute("viewBox", entry.vbAttr);
+      else n.removeAttribute("viewBox");
+
+      if (entry.isRoot) {
+        if (entry.lockedAttr === null || entry.lockedAttr === undefined) {
+          n.removeAttribute("data-sp-container-locked");
+        } else {
+          n.setAttribute("data-sp-container-locked", entry.lockedAttr);
+        }
+      }
+    }
+    const target = snapshot.primaryEl;
+    if (target && target.isConnected) {
+      const r = target.getBoundingClientRect();
+      const inputW = document.getElementById("sp-input-width");
+      const inputH = document.getElementById("sp-input-height");
+      if (inputW) inputW.value = Math.round(r.width);
+      if (inputH) inputH.value = Math.round(r.height);
+      if (typeof window.syncMobileAdjuster === "function") {
+        window.syncMobileAdjuster(target, Math.round(r.width), Math.round(r.height));
+      }
+      if (typeof window.updateSelectBox === "function") window.updateSelectBox(target);
+    }
+    if (typeof window.updateMultiSelectUI === "function") window.updateMultiSelectUI();
+  }
+
   /* ── Export to window and StylePeek namespace ── */
   SP.utils = {
     SP_ICONS,
@@ -499,7 +584,9 @@
     buildComputedStyleCSS,
     buildInlineStyleHTML,
     findAnimatedAncestor,
-    applySizeToElement
+    applySizeToElement,
+    captureResizeSnapshot,
+    restoreResizeSnapshot
   };
 
   window.SP_ICONS = SP_ICONS;
@@ -514,4 +601,6 @@
   window.ensurePositioned = ensurePositioned;
   window.mineAllNeededRules = mineAllNeededRules;
   window.applySizeToElement = applySizeToElement;
+  window.captureResizeSnapshot = captureResizeSnapshot;
+  window.restoreResizeSnapshot = restoreResizeSnapshot;
 })();

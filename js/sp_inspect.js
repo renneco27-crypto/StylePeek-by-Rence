@@ -409,6 +409,8 @@
     const curTrans = window.getElementTranslate ? window.getElementTranslate(state.selectedEl) : { x: 0, y: 0 };
     const snap = SP.containerLock ? SP.containerLock.snapshotElementContentForResize(state.selectedEl) : null;
     const multiSnaps = SP.containerLock ? SP.containerLock.snapshotMultiResize(state.multiSelectedEls, state.selectedEl) : [];
+    const extraNodes = state.multiSelectedEls ? Array.from(state.multiSelectedEls) : [];
+    const beforeSnapshot = window.captureResizeSnapshot ? window.captureResizeSnapshot(state.selectedEl, extraNodes) : null;
     resizeStart = {
       mouseX: clientX,
       mouseY: clientY,
@@ -419,7 +421,9 @@
       transX: curTrans.x,
       transY: curTrans.y,
       contentSnap: snap,
-      multiSnaps
+      multiSnaps,
+      extraNodes,
+      beforeSnapshot
     };
     if (e) {
       e.preventDefault();
@@ -517,9 +521,12 @@
         SP.containerLock.lockElementToContainer(state.selectedEl).then(() => updateSelectBox(state.selectedEl));
       }
       const curTrans = window.getElementTranslate ? window.getElementTranslate(state.selectedEl) : { x: 0, y: 0 };
+      state.redoStack = [];
       state.undoStack.push({
         type: "resize",
         node: state.selectedEl,
+        extraNodes: resizeStart.extraNodes || [],
+        beforeSnapshot: resizeStart.beforeSnapshot || null,
         oldW: resizeStart.startStyleW,
         oldH: resizeStart.startStyleH,
         newW: state.selectedEl.style.width,

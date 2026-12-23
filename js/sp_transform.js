@@ -843,9 +843,13 @@
     } else if (action.type === "move" && action.node) {
       action.redoTranslate = window.getElementTranslate ? { ...window.getElementTranslate(action.node) } : { x: 0, y: 0 };
     } else if (action.type === "resize" && action.node) {
-      action.redoW = action.node.style.width;
-      action.redoH = action.node.style.height;
-      action.redoTranslate = window.getElementTranslate ? { ...window.getElementTranslate(action.node) } : { x: 0, y: 0 };
+      if (action.beforeSnapshot && window.captureResizeSnapshot) {
+        action.afterSnapshot = window.captureResizeSnapshot(action.node, action.extraNodes || []);
+      } else {
+        action.redoW = action.node.style.width;
+        action.redoH = action.node.style.height;
+        action.redoTranslate = window.getElementTranslate ? { ...window.getElementTranslate(action.node) } : { x: 0, y: 0 };
+      }
     } else if (action.type === "attr" && action.node) {
       action.redoVal = action.node.getAttribute(action.attr);
     }
@@ -949,12 +953,16 @@
       if (typeof window.updateMultiSelectUI === "function") window.updateMultiSelectUI();
       if (window.showToast) window.showToast(`Restored positions of ${action.items.length} elements`);
     } else if (action.type === "resize" && action.node) {
-      action.node.style.width = action.oldW;
-      action.node.style.height = action.oldH;
-      if (action.oldTranslate && window.setElementTranslate) {
-        window.setElementTranslate(action.node, action.oldTranslate.x, action.oldTranslate.y);
+      if (action.beforeSnapshot && window.restoreResizeSnapshot) {
+        window.restoreResizeSnapshot(action.beforeSnapshot);
+      } else {
+        action.node.style.width = action.oldW;
+        action.node.style.height = action.oldH;
+        if (action.oldTranslate && window.setElementTranslate) {
+          window.setElementTranslate(action.node, action.oldTranslate.x, action.oldTranslate.y);
+        }
+        if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
       }
-      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
       if (window.showToast) window.showToast("Restored original dimensions");
     } else if (action.type === "layer-reorder" && Array.isArray(action.items)) {
       for (const item of action.items) {
@@ -1009,12 +1017,16 @@
       if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
       if (window.showToast) window.showToast("Redid move");
     } else if (action.type === "resize" && action.node) {
-      if (action.redoW !== undefined) action.node.style.width = action.redoW;
-      if (action.redoH !== undefined) action.node.style.height = action.redoH;
-      if (action.redoTranslate && window.setElementTranslate) {
-        window.setElementTranslate(action.node, action.redoTranslate.x, action.redoTranslate.y);
+      if (action.afterSnapshot && window.restoreResizeSnapshot) {
+        window.restoreResizeSnapshot(action.afterSnapshot);
+      } else {
+        if (action.redoW !== undefined) action.node.style.width = action.redoW;
+        if (action.redoH !== undefined) action.node.style.height = action.redoH;
+        if (action.redoTranslate && window.setElementTranslate) {
+          window.setElementTranslate(action.node, action.redoTranslate.x, action.redoTranslate.y);
+        }
+        if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
       }
-      if (typeof window.updateSelectBox === "function") window.updateSelectBox(action.node);
       if (window.showToast) window.showToast("Redid resize");
     } else if (action.type === "attr" && action.node) {
       if (action.redoVal === null || action.redoVal === undefined) action.node.removeAttribute(action.attr);
