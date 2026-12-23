@@ -65,8 +65,31 @@ const FIRST_PARTY_PROTECTED_HOSTS = new Set([
   "youtube.com", "youtu.be", "google.com", "reddit.com", "facebook.com", "instagram.com",
   "twitter.com", "x.com", "tiktok.com", "linkedin.com", "github.com", "amazon.com",
   "vimeo.com", "twitch.tv", "spotify.com", "discord.com", "pinterest.com", "netflix.com",
-  "cloudflare.com", "microsoft.com", "apple.com", "whatsapp.com", "messenger.com", "threads.net"
+  "cloudflare.com", "microsoft.com", "apple.com", "whatsapp.com", "messenger.com", "threads.net",
+  "msn.com", "bing.com", "live.com", "outlook.com", "office.com", "yahoo.com", "duckduckgo.com",
+  "wikipedia.org", "stackoverflow.com", "gitlab.com", "vercel.com", "netlify.com", "supabase.com",
+  "riotgames.com", "leagueoflegends.com", "chess.com", "lichess.org", "zhihu.com", "cnn.com",
+  "bbc.com", "nytimes.com", "ebay.com", "paypal.com", "stripe.com", "shopify.com", "notion.so",
+  "figma.com", "canva.com"
 ]);
+
+const DEDICATED_TRACKER_SUBDOMAIN_RE = /^(?:ads?|adservice|adserver|analytics?|beacon|collect|events?|log|logs|metrics?|pixel|rum|stats?|tag|telemetry|track|tracker|tracking|vortex|zmetrics)\./i;
+
+const ABP_TYPE_TO_DNR = {
+  script: "script",
+  image: "image",
+  subdocument: "sub_frame",
+  xmlhttprequest: "xmlhttprequest",
+  xhr: "xmlhttprequest",
+  ping: "ping",
+  beacon: "ping",
+  media: "media",
+  object: "object",
+  other: "other",
+  stylesheet: "stylesheet",
+  font: "font",
+  websocket: "websocket"
+};
 
 async function fetchText(url) {
   const res = await fetch(url, { headers: { "User-Agent": "StylePeek-DNR-Compiler/1.0" } });
@@ -74,8 +97,27 @@ async function fetchText(url) {
   return await res.text();
 }
 
-function parseDomainsFromFilterList(text, isHostsFormat = false) {
-  const domains = new Set();
+function mergeDomainRule(map, host, { thirdParty, resourceTypes }) {
+  const prev = map.get(host);
+  if (!prev) {
+    map.set(host, {
+      thirdParty: Boolean(thirdParty),
+      resourceTypes: resourceTypes ? Array.from(new Set(resourceTypes)) : null
+    });
+    return;
+  }
+  // Keep the safer (more restrictive) scope when merging duplicate host entries
+  prev.thirdParty = prev.thirdParty && Boolean(thirdParty);
+  if (prev.resourceTypes && resourceTypes) {
+    prev.resourceTypes = Array.from(new Set([...prev.resourceTypes, ...resourceTypes]));
+  } else if (!prev.resourceTypes && resourceTypes) {
+    // Preserve narrower type scope if a later rule was type-restricted
+    prev.resourceTypes = Array.from(new Set(resourceTypes));
+  }
+}
+
+function parseDomainsFromFilterList(text, isHostsFormat = false, defaultThirdPartyForRoots = false) {
+  const entries = new Map();
   const domainRe = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
   for (const rawLine of text.split(/\r?\n/)) {
@@ -85,21 +127,48 @@ function parseDomainsFromFilterList(text, isHostsFormat = false) {
     if (isHostsFormat) {
       const parts = line.split(/\s+/);
       const host = (parts.length >= 2 ? parts[1] : parts[0]).toLowerCase();
-      if (domainRe.test(host) && host !== "localhost" && !FIRST_PARTY_PROTECTED_HOSTS.has(host)) domains.add(host);
+      if (domainRe.test(host) && host !== "localhost" && !FIRST_PARTY_PROTECTED_HOSTS.has(host)) {
+        const isApex = host.split(".").length <= 2;
+        mergeDomainRule(entries, host, { thirdParty: defaultThirdPartyForRoots && isApex, resourceTypes: null });
+      }
       continue;
     }
 
-    // Parse standard ABP/uBO domain rules: ||example.com^ or ||example.com^$third-party
+    // Parse standard ABP/uBO domain rules: ||example.com^ or ||example.com^$third-party,script
     const m = /^\|\|([a-z0-9.-]+)\^(?:\$([a-z0-9,=~_-]+))?$/i.exec(line);
     if (!m) continue;
     const host = m[1].toLowerCase();
-    const opts = (m[2] || "").toLowerCase();
-    // Skip rules with complex domain= exceptions or document/elemhide flags
-    if (opts.includes("domain=") || opts.includes("popup") || opts.includes("elemhide") || opts.includes("csp=")) continue;
+    const rawOpts = (m[2] || "").toLowerCase();
+    const opts = rawOpts ? rawOpts.split(",").filter(Boolean) : [];
+
+    // Skip complex/unsupported or modifier-only rules so we never over-block first-party sites
+    if (opts.some((o) =>
+      o.startsWith("domain=") || o.startsWith("from=") || o.startsWith("to=") ||
+      o.startsWith("csp=") || o.startsWith("redirect") || o.startsWith("removeparam") ||
+      o.startsWith("header=") || o.startsWith("permissions=") || o.startsWith("replace=") ||
+      o.startsWith("~") || o === "popup" || o === "popunder" || o === "elemhide" ||
+      o === "generichide" || o === "genericblock" || o === "badfilter" || o === "document" ||
+      o === "doc" || o === "all" || o === "first-party" || o === "1p" || o === "strict1p"
+    )) continue;
+
     if (!domainRe.test(host) || FIRST_PARTY_PROTECTED_HOSTS.has(host)) continue;
-    domains.add(host);
+
+    const explicitThirdParty = opts.includes("third-party") || opts.includes("3p") || opts.includes("strict3p");
+    const explicitTypes = [];
+    for (const o of opts) {
+      if (ABP_TYPE_TO_DNR[o]) explicitTypes.push(ABP_TYPE_TO_DNR[o]);
+    }
+    const isApex = host.split(".").length <= 2;
+    const isDedicatedTrackerSub = DEDICATED_TRACKER_SUBDOMAIN_RE.test(host);
+    // CRITICAL: Never turn a root domain (e.g. msn.com, zhihu.com) into a first-party full-site blocker!
+    const thirdParty = explicitThirdParty || (defaultThirdPartyForRoots && !isDedicatedTrackerSub) || (isApex && !isDedicatedTrackerSub);
+
+    mergeDomainRule(entries, host, {
+      thirdParty,
+      resourceTypes: explicitTypes.length > 0 ? explicitTypes : null
+    });
   }
-  return Array.from(domains);
+  return entries;
 }
 
 function parseGenericPathRules(text, outSet) {
@@ -137,14 +206,20 @@ async function buildRulesets() {
   fs.mkdirSync(RULES_DIR, { recursive: true });
 
   // 1. Compile Priority Ad Networks + Peter Lowe + EasyList Ads ruleset + Upstream Cosmetic CSS + Generic Path Rules
-  const adDomains = new Set(PRIORITY_AD_HOSTS);
+  const adDomains = new Map();
+  for (const h of PRIORITY_AD_HOSTS) {
+    adDomains.set(h, { thirdParty: false, resourceTypes: null });
+  }
   const genericSelectors = new Set();
   const genericPaths = new Set();
   for (const url of SOURCES.ads) {
     try {
       const txt = await fetchText(url);
       const isHosts = url.includes("hostformat=hosts");
-      for (const d of parseDomainsFromFilterList(txt, isHosts)) adDomains.add(d);
+      const parsed = parseDomainsFromFilterList(txt, isHosts, false);
+      for (const [d, cfg] of parsed.entries()) {
+        if (!adDomains.has(d)) adDomains.set(d, cfg);
+      }
       if (!isHosts) {
         parseGenericCosmeticSelectors(txt, genericSelectors);
         parseGenericPathRules(txt, genericPaths);
@@ -210,18 +285,24 @@ async function buildRulesets() {
       }
     });
   }
-  for (const host of adDomains) {
+  for (const [host, cfg] of adDomains.entries()) {
     if (adRules.length >= MAX_RULES_PER_SET) break;
     const isPop = popunderHosts.has(host);
-    // Omit domainType:"thirdParty" on dedicated ad hosts so blob: Web Worker fetches are also blocked
+    const rTypes = isPop
+      ? ["main_frame", ...ALL_SUB_TYPES]
+      : (cfg.resourceTypes && cfg.resourceTypes.length > 0 ? cfg.resourceTypes : ALL_SUB_TYPES);
+    const condition = {
+      urlFilter: `||${host}^`,
+      resourceTypes: rTypes
+    };
+    if (cfg.thirdParty && !isPop) {
+      condition.domainType = "thirdParty";
+    }
     adRules.push({
       id: nextId++,
       priority: 2,
       action: { type: "block" },
-      condition: {
-        urlFilter: `||${host}^`,
-        resourceTypes: isPop ? ["main_frame", ...ALL_SUB_TYPES] : ALL_SUB_TYPES
-      }
+      condition
     });
   }
 
@@ -229,12 +310,16 @@ async function buildRulesets() {
   console.log(`[DNR] Wrote rules/ad_redirect_rules.json (${adRules.length} rules)`);
 
   // 2. Compile Priority Trackers + EasyPrivacy Trackers + Sec-GPC/DNT Headers + Tracking Query-Param Stripper
-  const trackerDomains = new Set(PRIORITY_TRACKER_HOSTS.filter((d) => !adDomains.has(d)));
+  const trackerDomains = new Map();
+  for (const h of PRIORITY_TRACKER_HOSTS) {
+    if (!adDomains.has(h)) trackerDomains.set(h, { thirdParty: false, resourceTypes: null });
+  }
   for (const url of SOURCES.privacy) {
     try {
       const txt = await fetchText(url);
-      for (const d of parseDomainsFromFilterList(txt, false)) {
-        if (!adDomains.has(d)) trackerDomains.add(d);
+      const parsed = parseDomainsFromFilterList(txt, false, true);
+      for (const [d, cfg] of parsed.entries()) {
+        if (!adDomains.has(d) && !trackerDomains.has(d)) trackerDomains.set(d, cfg);
       }
       console.log(`[DNR] Loaded ${url} -> total unique tracker domains: ${trackerDomains.size}`);
     } catch (err) {
@@ -312,16 +397,20 @@ async function buildRulesets() {
   ];
 
   let pId = 20;
-  for (const host of trackerDomains) {
+  for (const [host, cfg] of trackerDomains.entries()) {
     if (privacyRules.length >= MAX_RULES_PER_SET) break;
+    const condition = {
+      urlFilter: `||${host}^`,
+      resourceTypes: cfg.resourceTypes && cfg.resourceTypes.length > 0 ? cfg.resourceTypes : ALL_SUB_TYPES
+    };
+    if (cfg.thirdParty) {
+      condition.domainType = "thirdParty";
+    }
     privacyRules.push({
       id: pId++,
       priority: 2,
       action: { type: "block" },
-      condition: {
-        urlFilter: `||${host}^`,
-        resourceTypes: ALL_SUB_TYPES
-      }
+      condition
     });
   }
 
