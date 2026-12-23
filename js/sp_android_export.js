@@ -39,10 +39,141 @@
       .replace(/\n/g, "\\n");
   }
 
+  function drawRoundedRectPath(ctx, x, y, w, h, r) {
+    const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+  }
+
+  function inspectImageTransparency(img) {
+    try {
+      const probeSize = 64;
+      const probe = document.createElement("canvas");
+      probe.width = probeSize;
+      probe.height = probeSize;
+      const pctx = probe.getContext("2d");
+      if (!pctx) return { isTransparentCutout: false, avgLum: 128, opaqueCount: 0 };
+      pctx.clearRect(0, 0, probeSize, probeSize);
+      pctx.drawImage(img, 0, 0, probeSize, probeSize);
+      const data = pctx.getImageData(0, 0, probeSize, probeSize).data;
+      const total = probeSize * probeSize;
+      let opaqueCount = 0;
+      let transCount = 0;
+      let edgeTransCount = 0;
+      let lumSum = 0;
+      for (let y = 0; y < probeSize; y++) {
+        for (let x = 0; x < probeSize; x++) {
+          const i = (y * probeSize + x) * 4;
+          const a = data[i + 3];
+          if (a < 240) {
+            transCount++;
+            if (x < 3 || x >= probeSize - 3 || y < 3 || y >= probeSize - 3) edgeTransCount++;
+          }
+          if (a > 40) {
+            opaqueCount++;
+            lumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          }
+        }
+      }
+      const isTransparentCutout = opaqueCount > 0 && (edgeTransCount >= 16 || transCount / total >= 0.04);
+      const avgLum = opaqueCount > 0 ? lumSum / opaqueCount : 128;
+      return { isTransparentCutout, avgLum, opaqueCount };
+    } catch {
+      return { isTransparentCutout: false, avgLum: 128, opaqueCount: 0 };
+    }
+  }
+
+  function drawImageContained(ctx, img, boxX, boxY, boxW, boxH) {
+    const iw = img.naturalWidth || img.width || boxW;
+    const ih = img.naturalHeight || img.height || boxH;
+    const scale = Math.min(boxW / iw, boxH / ih);
+    const dw = Math.max(1, Math.round(iw * scale));
+    const dh = Math.max(1, Math.round(ih * scale));
+    const dx = Math.round(boxX + (boxW - dw) / 2);
+    const dy = Math.round(boxY + (boxH - dh) / 2);
+    ctx.drawImage(img, dx, dy, dw, dh);
+  }
+
+  function renderIconToCanvas(canvas, img, size, { round = false, bgColor = "#FFFFFF", isCustomIcon = false } = {}) {
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    const { isTransparentCutout, avgLum, opaqueCount } = inspectImageTransparency(img);
+    const encloseDefaultCutout = !isCustomIcon && isTransparentCutout;
+
+    ctx.clearRect(0, 0, size, size);
+    ctx.save();
+
+    if (round) {
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+      ctx.clip();
+    } else if (encloseDefaultCutout) {
+      drawRoundedRectPath(ctx, 0, 0, size, size, Math.round(size * 0.22));
+      ctx.clip();
+    }
+
+    if (encloseDefaultCutout) {
+      // Enclose transparent default favicon inside a clean white curved-corners fill so it never looks cutout
+      ctx.fillStyle = "#FFFFFF";
+      ctx.fillRect(0, 0, size, size);
+      const pad = Math.round(size * 0.16);
+      drawImageContained(ctx, img, pad, pad, size - pad * 2, size - pad * 2);
+    } else {
+      // Custom icon or opaque default icon
+      let effectiveBg = bgColor;
+      if (opaqueCount > 0 && isTransparentCutout) {
+        const isLightBg = !effectiveBg || /^#?(fff|ffffff|faf|f8f|f4f|eee)/i.test(String(effectiveBg).trim());
+        if (avgLum > 170 && isLightBg) effectiveBg = "#0F1115";
+      }
+      if (effectiveBg && effectiveBg !== "transparent") {
+        ctx.fillStyle = effectiveBg;
+        ctx.fillRect(0, 0, size, size);
+      }
+      const pad = Math.round(size * 0.12);
+      drawImageContained(ctx, img, pad, pad, size - pad * 2, size - pad * 2);
+    }
+
+    ctx.restore();
+    return true;
+  }
+
+  /**
+   * Previews how a default favicon will look in the app (encloses transparent cutouts in white curved corners).
+   */
+  async function encloseDefaultFaviconDataUrl(iconSrc, size = 256) {
+    if (!iconSrc) return iconSrc;
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        try {
+          const { isTransparentCutout } = inspectImageTransparency(img);
+          if (!isTransparentCutout) return resolve(iconSrc);
+          const canvas = document.createElement("canvas");
+          canvas.width = size;
+          canvas.height = size;
+          if (!renderIconToCanvas(canvas, img, size, { round: false, bgColor: "#FFFFFF", isCustomIcon: false })) {
+            return resolve(iconSrc);
+          }
+          resolve(canvas.toDataURL("image/png"));
+        } catch {
+          resolve(iconSrc);
+        }
+      };
+      img.onerror = () => resolve(iconSrc);
+      img.src = iconSrc;
+    });
+  }
+
   /**
    * Renders a DataURL or image URL into a square PNG Uint8Array at target size.
    */
-  async function renderIconPngBytes(iconSrc, size, round = false, bgColor = "#FFFFFF") {
+  async function renderIconPngBytes(iconSrc, size, round = false, bgColor = "#FFFFFF", isCustomIcon = false) {
     return new Promise((resolve) => {
       const canvas = document.createElement("canvas");
       canvas.width = size;
@@ -56,6 +187,9 @@
         if (round) {
           ctx.beginPath();
           ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+          ctx.clip();
+        } else {
+          drawRoundedRectPath(ctx, 0, 0, size, size, Math.round(size * 0.22));
           ctx.clip();
         }
         ctx.fillStyle = bgColor || "#18181B";
@@ -77,51 +211,7 @@
       const img = new Image();
       img.crossOrigin = "anonymous";
       img.onload = () => {
-        // Auto-contrast background: if a transparent favicon/logo is mostly white/light (e.g. white Z logo),
-        // never paint it onto a white background where it becomes invisible!
-        let effectiveBg = bgColor;
-        try {
-          const probe = document.createElement("canvas");
-          probe.width = 32;
-          probe.height = 32;
-          const pctx = probe.getContext("2d");
-          if (pctx) {
-            pctx.drawImage(img, 0, 0, 32, 32);
-            const data = pctx.getImageData(0, 0, 32, 32).data;
-            let opaqueCount = 0, transCount = 0, lumSum = 0;
-            for (let i = 0; i < data.length; i += 4) {
-              const a = data[i + 3];
-              if (a < 220) transCount++;
-              if (a > 40) {
-                opaqueCount++;
-                lumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
-              }
-            }
-            if (opaqueCount > 0 && transCount > 10) {
-              const avgLum = lumSum / opaqueCount;
-              const isLightBg = !effectiveBg || /^#?(fff|ffffff|faf|f8f|f4f|eee)/i.test(String(effectiveBg).trim());
-              if (avgLum > 170 && isLightBg) {
-                effectiveBg = "#0F1115";
-              }
-            }
-          }
-        } catch {}
-
-        ctx.clearRect(0, 0, size, size);
-        ctx.save();
-        if (round) {
-          ctx.beginPath();
-          ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
-          ctx.clip();
-        }
-        if (effectiveBg && effectiveBg !== "transparent") {
-          ctx.fillStyle = effectiveBg;
-          ctx.fillRect(0, 0, size, size);
-        }
-        const pad = Math.round(size * 0.12);
-        const drawSize = size - pad * 2;
-        ctx.drawImage(img, pad, pad, drawSize, drawSize);
-        ctx.restore();
+        renderIconToCanvas(canvas, img, size, { round, bgColor, isCustomIcon });
         canvas.toBlob(async (blob) => {
           if (!blob) return drawFallback();
           resolve(new Uint8Array(await blob.arrayBuffer()));
@@ -1160,13 +1250,14 @@ pause
       ["mipmap-xxxhdpi", 192]
     ];
     const splashBg = cfg.splashBgLight || "#FFFFFF";
+    const isCustomIcon = Boolean(cfg.isCustomIcon);
     for (const [folder, px] of iconSizes) {
-      const sq = await renderIconPngBytes(cfg.iconDataUrl, px, false, splashBg);
-      const rd = await renderIconPngBytes(cfg.iconDataUrl, px, true, splashBg);
+      const sq = await renderIconPngBytes(cfg.iconDataUrl, px, false, splashBg, isCustomIcon);
+      const rd = await renderIconPngBytes(cfg.iconDataUrl, px, true, splashBg, isCustomIcon);
       if (sq) outZip.file(`android/app/src/main/res/${folder}/ic_launcher.png`, sq);
       if (rd) outZip.file(`android/app/src/main/res/${folder}/ic_launcher_round.png`, rd);
     }
-    const storeIcon = await renderIconPngBytes(cfg.iconDataUrl, 512, false, splashBg);
+    const storeIcon = await renderIconPngBytes(cfg.iconDataUrl, 512, false, splashBg, isCustomIcon);
     if (storeIcon) outZip.file("android/app/src/main/ic_launcher-playstore.png", storeIcon);
 
     // 3. Java sources, layout, manifest, Gradle, and optional google-services.json
@@ -1257,4 +1348,5 @@ pause
 
   window.generateOfflineAndroidAppZip = generateOfflineAndroidAppZip;
   SP.generateOfflineAndroidAppZip = generateOfflineAndroidAppZip;
+  SP.encloseDefaultFaviconDataUrl = encloseDefaultFaviconDataUrl;
 })();

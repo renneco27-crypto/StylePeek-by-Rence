@@ -1,0 +1,1386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>stylepeek_by_rence 2.1.0 — Original Kinetic Launch Film</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --shell-bg: #0c0c0e;
+      --shell-panel: #151518;
+      --shell-border: #26262c;
+      --paper: #F4F3EE;
+      --paper-2: #EAE8E0;
+      --surface: #FAF9F6;
+      --rule: #DCD9CE;
+      --ink: #1C1C1E;
+      --ink-2: #78716C;
+      --accent: #C84B44;
+      --accent-dark: #8F2D28;
+      --cyan: #2EC4F1;
+      --purple: #7B5CFA;
+      --ramen-red: #E53545;
+      --font-display: 'Plus Jakarta Sans', 'Inter', sans-serif;
+      --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      min-height: 100vh;
+      background: var(--shell-bg);
+      color: #f4f4f5;
+      font-family: var(--font-body);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      gap: 12px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .studio-header {
+      width: 100%; max-width: 1040px;
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; font-size: 13px;
+    }
+    .studio-title { display: flex; align-items: center; gap: 10px; font-weight: 800; font-family: var(--font-display); }
+    .studio-title img { width: 22px; height: 22px; border-radius: 6px; }
+    .badge {
+      font-family: var(--font-mono); font-size: 11px; color: #d4d4d8;
+      background: #222228; border: 1px solid #32323b; padding: 2px 8px; border-radius: 6px;
+    }
+    .act-pills { display: flex; gap: 6px; flex-wrap: wrap; }
+    .act-pill {
+      background: var(--shell-panel); color: #9ca3af; border: 1px solid var(--shell-border);
+      border-radius: 7px; padding: 5px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer;
+    }
+    .act-pill:hover { color: #fff; border-color: #4b4b55; }
+    .act-pill.active { background: #fff; color: #111; border-color: #fff; }
+
+    .stage-frame {
+      width: 100%; max-width: 1040px; aspect-ratio: 16 / 9;
+      background: var(--paper); border-radius: 16px; overflow: hidden;
+      position: relative;
+      box-shadow: 0 28px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(255,255,255,0.08);
+      user-select: none;
+    }
+
+    /* Native 960x540 virtual stage */
+    #stage {
+      width: 960px; height: 540px;
+      position: absolute; top: 0; left: 0;
+      transform-origin: top left;
+      background: var(--paper);
+      color: var(--ink);
+      overflow: hidden;
+    }
+
+    /* Subtle editorial dot-grid background */
+    .stage-dots {
+      position: absolute; inset: 0;
+      background-image: radial-gradient(rgba(28, 28, 30, 0.09) 1px, transparent 1px);
+      background-size: 24px 24px;
+      pointer-events: none;
+    }
+
+    .layer { position: absolute; inset: 0; pointer-events: none; }
+
+    /* ==================== ACT 1: CROSSHAIR LOCK-ON & DRAWN BOUNDING FRAME ==================== */
+    #a1-box {
+      position: absolute; left: 480px; top: 270px;
+      transform: translate(-50%, -50%);
+      border: 1.5px dashed #7B5CFA;
+      border-radius: 16px;
+      background: rgba(123, 92, 250, 0.03);
+    }
+    .box-corner {
+      position: absolute; width: 8px; height: 8px;
+      background: #FAF9F6; border: 2px solid #7B5CFA; border-radius: 2px;
+    }
+    .bc-tl { left: -4px; top: -4px; }
+    .bc-tr { right: -4px; top: -4px; }
+    .bc-bl { left: -4px; bottom: -4px; }
+    .bc-br { right: -4px; bottom: -4px; }
+    #a1-dim-badge {
+      position: absolute; right: 12px; top: -26px;
+      background: #1C1C1E; color: #2EC4F1;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+      padding: 3px 9px; border-radius: 6px; white-space: nowrap;
+    }
+    #a1-reticle {
+      position: absolute; left: 480px; top: 270px;
+      transform: translate(-50%, -50%);
+      width: 54px; height: 54px; border-radius: 14px;
+      box-shadow: 0 10px 28px rgba(123, 92, 250, 0.28);
+      overflow: hidden;
+    }
+    #a1-reticle img { width: 100%; height: 100%; display: block; }
+    #a1-t1 {
+      position: absolute; left: 480px; top: 280px;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-display); font-size: 38px; font-weight: 700;
+      letter-spacing: -0.03em; color: var(--ink); white-space: nowrap;
+    }
+    #a1-t2 {
+      position: absolute; left: 480px; top: 332px;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-display); font-size: 58px; font-weight: 800;
+      letter-spacing: -0.04em; color: var(--ink); white-space: nowrap;
+    }
+
+    /* ==================== ACT 2: LIVE X-RAY & VISBUG ON RENFOODHAUS ==================== */
+    #a2-frame {
+      position: absolute; left: 480px; top: 244px;
+      width: 720px; height: 435px;
+      transform: translate(-50%, -50%);
+      border-radius: 16px; overflow: hidden;
+      background: #1E1E1C;
+      border: 1.5px solid #DCD9CE;
+      box-shadow: 0 24px 64px rgba(28, 28, 30, 0.18);
+    }
+    .a2-chrome {
+      height: 30px; background: #EAE8E0; border-bottom: 1px solid #DCD9CE;
+      display: flex; align-items: center; padding: 0 12px; gap: 8px;
+    }
+    .a2-dot { width: 8px; height: 8px; border-radius: 50%; background: #CEC9BD; }
+    .a2-url {
+      margin: 0 auto; font-family: var(--font-mono); font-size: 10.5px; color: #57534E;
+      background: #FAF9F6; border: 1px solid #DCD9CE; padding: 2px 12px; border-radius: 5px;
+    }
+    .a2-vp { position: relative; width: 720px; height: 405px; overflow: hidden; }
+    #a2-site-img {
+      width: 100%; height: 100%; object-fit: fill;
+      display: block; transition: filter 0.08s linear;
+    }
+
+    /* Dynamic live X-ray highlight rectangle + rulers */
+    #a2-xray {
+      position: absolute;
+      border: 2px solid #2EC4F1;
+      background: rgba(46, 196, 241, 0.14);
+      border-radius: 8px;
+      box-shadow: 0 0 0 1px rgba(255,255,255,0.25) inset;
+    }
+    #a2-xray-label {
+      position: absolute; left: -2px; top: -25px;
+      background: #1C1C1E; color: #FAF9F6;
+      font-family: var(--font-mono); font-size: 10.5px; font-weight: 700;
+      padding: 3px 8px; border-radius: 5px; white-space: nowrap;
+      display: flex; align-items: center; gap: 6px;
+    }
+    #a2-xray-label .sz { color: #2EC4F1; }
+
+    /* Horizontal & Vertical measurement guide hairlines */
+    #a2-guide-h {
+      position: absolute; left: 0; right: 0; height: 1px;
+      border-top: 1px dashed rgba(229, 53, 69, 0.75);
+    }
+    #a2-guide-v {
+      position: absolute; top: 0; bottom: 0; width: 1px;
+      border-left: 1px dashed rgba(229, 53, 69, 0.75);
+    }
+
+    /* Morphing Floating HUD Pill (Parent/Sibling -> VisBug Live Edit -> Peel Tokens) */
+    #a2-hud-pill {
+      position: absolute; left: 480px; top: 492px;
+      transform: translate(-50%, -50%);
+      background: #1C1C1E; color: #FAF9F6;
+      border-radius: 99px; height: 46px;
+      display: flex; align-items: center; justify-content: center; gap: 12px;
+      padding: 0 18px; overflow: hidden; white-space: nowrap;
+      box-shadow: 0 12px 32px rgba(28, 28, 30, 0.25);
+    }
+    .hud-seg {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      padding: 0 18px; font-size: 12.5px; font-weight: 600;
+    }
+    .hud-chip {
+      padding: 4px 10px; border-radius: 99px; background: #2C2C30;
+      font-family: var(--font-mono); font-size: 11px; color: #E4E4E7;
+    }
+    .hud-chip.cyan { background: rgba(46, 196, 241, 0.18); color: #2EC4F1; }
+    .hud-chip.red { background: #C84B44; color: #FAF9F6; }
+
+    /* Peeling magnetized sticker chips */
+    .peel-chip {
+      position: absolute;
+      background: #FAF9F6; border: 1.5px solid #DCD9CE; border-radius: 10px;
+      padding: 6px 11px; display: flex; align-items: center; gap: 7px;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: #1C1C1E;
+      box-shadow: 0 10px 24px rgba(28, 28, 30, 0.16);
+      transform: translate(-50%, -50%); white-space: nowrap;
+    }
+    .peel-dot { width: 14px; height: 14px; border-radius: 4px; border: 1px solid rgba(0,0,0,0.16); }
+
+    /* ==================== ACT 3: 3D EXPLODED LAYER STACK ==================== */
+    #a3-headline {
+      position: absolute; left: 480px; top: 52px;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-display); font-size: 34px; font-weight: 800;
+      letter-spacing: -0.035em; color: var(--ink); white-space: nowrap;
+    }
+    #a3-stage3d {
+      position: absolute; left: 480px; top: 294px;
+      width: 540px; height: 300px;
+      transform: translate(-50%, -50%);
+      perspective: 1200px;
+    }
+    #a3-rig {
+      position: relative; width: 100%; height: 100%;
+      transform-style: preserve-3d;
+    }
+    .iso-layer {
+      position: absolute; inset: 0;
+      border-radius: 16px; overflow: hidden;
+      backface-visibility: hidden;
+      box-shadow: 0 18px 44px rgba(28, 28, 30, 0.18);
+    }
+    /* Layer 0: DOM & Tech Stack */
+    #iso-l0 {
+      background: #141417; border: 1.5px solid #32323C; color: #A1A1AA;
+      padding: 18px 20px; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.65;
+    }
+    /* Layer 1: Design Tokens & DESIGN.md */
+    #iso-l1 {
+      background: rgba(244, 243, 238, 0.94); border: 1.5px solid #DCD9CE;
+      padding: 18px 22px; display: flex; flex-direction: column; justify-content: space-between;
+    }
+    /* Layer 2: Live Rendered RenFOODHaus */
+    #iso-l2 {
+      background: #1E1E1C; border: 1.5px solid rgba(255,255,255,0.22);
+    }
+    #iso-l2 img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    /* Layer 3: Editable Figma / SVG Wireframe */
+    #iso-l3 {
+      background: rgba(46, 196, 241, 0.08);
+      border: 2px solid #2EC4F1;
+    }
+    .iso-wire-box {
+      position: absolute; border: 1.5px solid #2EC4F1; border-radius: 6px;
+      background: rgba(46, 196, 241, 0.10);
+    }
+    .iso-callout {
+      position: absolute;
+      background: #1C1C1E; color: #FAF9F6;
+      font-family: var(--font-mono); font-size: 11px; font-weight: 700;
+      padding: 5px 11px; border-radius: 8px; white-space: nowrap;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.22);
+      display: flex; align-items: center; gap: 7px;
+    }
+    .iso-callout .dot { width: 7px; height: 7px; border-radius: 50%; }
+
+    /* ==================== ACT 4: ALL 12 TOOLS RADIAL GRID ==================== */
+    #a4tools-head {
+      position: absolute; left: 480px; top: 52px;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-display); font-size: 36px; font-weight: 800;
+      letter-spacing: -0.035em; color: var(--ink); white-space: nowrap;
+    }
+    #a4tools-card {
+      position: absolute; left: 480px; top: 280px;
+      width: 790px; height: 344px;
+      transform: translate(-50%, -50%);
+      background: #FAF9F6; border: 1.5px solid #DCD9CE;
+      border-radius: 20px; overflow: hidden;
+      box-shadow: 0 18px 50px rgba(28, 28, 30, 0.10);
+    }
+    #a4tools-grid {
+      position: absolute; inset: 16px;
+      display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(3, 1fr);
+      gap: 12px;
+    }
+    .sp-tool-tile {
+      background: #FFFFFF; border: 1px solid #E5E2D8; border-radius: 14px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px;
+      padding: 10px; position: relative; will-change: transform, opacity;
+    }
+    .sp-tool-tile.active {
+      border: 2px solid #C84B44;
+      box-shadow: 0 6px 18px rgba(200, 75, 68, 0.15);
+    }
+    .sp-tool-tile .dot {
+      position: absolute; top: 9px; right: 9px; width: 6px; height: 6px;
+      border-radius: 50%; background: #C84B44; opacity: 0;
+    }
+    .sp-tool-tile.active .dot { opacity: 1; }
+    .sp-tool-tile svg { width: 23px; height: 23px; color: #1C1C1E; }
+    .sp-tool-tile span {
+      font-family: var(--font-display); font-size: 12px; font-weight: 700;
+      color: #1C1C1E; text-align: center; letter-spacing: -0.015em;
+    }
+    #a4tools-insp {
+      position: absolute; left: 480px; top: 486px;
+      transform: translate(-50%, -50%);
+      display: flex; align-items: center; gap: 14px;
+      font-family: var(--font-mono); font-size: 12.5px; color: var(--ink);
+      white-space: nowrap;
+    }
+    .a4t-pill {
+      padding: 5px 13px; border-radius: 99px; background: #1C1C1E; color: #FAF9F6;
+      font-weight: 700; font-size: 12px; white-space: nowrap; flex-shrink: 0;
+    }
+
+    /* ==================== ACT 5, 6 & 7: THE TRANSMUTATION MACHINE -> STUDIO -> LOGO ==================== */
+    #a45-headline {
+      position: absolute; left: 480px; top: 54px;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-display); font-size: 36px; font-weight: 800;
+      letter-spacing: -0.035em; color: var(--ink); white-space: nowrap;
+    }
+
+    /* Act 5 Studio Backdrop Card (slides in behind phone as phone glides right!) */
+    #a5-studio-bg {
+      position: absolute; left: 480px; top: 294px;
+      width: 820px; height: 372px;
+      transform: translate(-50%, -50%);
+      background: #F6F5F0; border: 1.5px solid #DCD9CE; border-radius: 20px;
+      overflow: hidden; display: grid; grid-template-columns: 196px 1fr 248px;
+      box-shadow: 0 20px 56px rgba(28, 28, 30, 0.12);
+    }
+    .st-side {
+      background: #0B0B0D; color: #F4F4F5; padding: 16px 14px;
+      display: flex; flex-direction: column; gap: 5px;
+    }
+    .st-brand {
+      display: flex; align-items: center; gap: 9px; padding-bottom: 12px;
+      border-bottom: 1px solid #222226; margin-bottom: 6px;
+    }
+    .st-brand img { width: 28px; height: 28px; border-radius: 7px; }
+    .st-nav { padding: 7px 10px; border-radius: 7px; font-size: 11.5px; font-weight: 600; color: #A1A1AA; }
+    .st-nav.active { background: #FFFFFF; color: #0B0B0D; }
+    .st-mid {
+      padding: 20px 22px; display: flex; flex-direction: column; gap: 11px;
+      border-right: 1px solid #E2DFD5;
+    }
+    .st-mid h3 { font-family: var(--font-display); font-size: 17px; font-weight: 800; }
+    .st-field {
+      background: #FFFFFF; border: 1px solid #E2DFD5; border-radius: 10px; padding: 9px 12px;
+    }
+    .st-field label { display: block; font-size: 10px; font-weight: 700; color: #78716C; margin-bottom: 3px; }
+    .st-field .v { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: #1C1C1E; }
+    .st-prog-wrap {
+      height: 7px; border-radius: 99px; background: #E4E1D8; overflow: hidden; margin-top: 2px;
+    }
+    #a5-prog-fill { height: 100%; width: 0%; background: #C84B44; border-radius: 99px; }
+    #a5-build-btn {
+      margin-top: auto; background: #C84B44; color: #FAF9F6; border-radius: 9px;
+      padding: 11px 14px; font-family: var(--font-display); font-size: 12.5px; font-weight: 800;
+      text-align: center; box-shadow: 0 3px 0 #8F2D28;
+    }
+    .st-right-well { background: #EFECE3; }
+
+    /* THE HERO MORPHING VESSEL: Transmutes .zip -> .html -> Figma/PPTX -> Live Android Phone -> StylePeek Emblem! */
+    #vessel {
+      position: absolute; left: 480px; top: 280px;
+      transform: translate(-50%, -50%);
+      overflow: hidden;
+      box-shadow: 0 22px 54px rgba(28, 28, 30, 0.24);
+      will-change: width, height, border-radius, left, top, background-color;
+      z-index: 20;
+    }
+    .v-layer {
+      position: absolute; inset: 0;
+      display: flex; align-items: center; padding: 16px 20px; gap: 16px;
+    }
+    .v-thumb {
+      width: 96px; height: 68px; border-radius: 10px; overflow: hidden;
+      border: 1px solid rgba(0,0,0,0.12); flex-shrink: 0;
+    }
+    .v-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .v-meta { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+    .v-title { font-family: var(--font-display); font-size: 17px; font-weight: 800; color: var(--ink); white-space: nowrap; }
+    .v-sub { font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+    .v-pill {
+      margin-left: auto; padding: 5px 11px; border-radius: 8px;
+      font-family: var(--font-mono); font-size: 11.5px; font-weight: 700;
+      background: #1C1C1E; color: #FAF9F6; white-space: nowrap;
+    }
+
+    /* Live Phone Screen inside the Vessel (Act 4 end + Act 5) */
+    #v-phone {
+      position: absolute; inset: 7px;
+      border-radius: 24px; overflow: hidden; background: #1E1E1C;
+      padding-top: 20px;
+    }
+    .v-notch {
+      position: absolute; top: 6px; left: 50%; transform: translateX(-50%);
+      width: 48px; height: 12px; border-radius: 99px; background: #000; z-index: 6;
+    }
+    #v-phone-img {
+      width: 100%; height: 100%;
+      object-fit: cover; object-position: top center; display: block;
+    }
+    #v-phone-toast {
+      position: absolute; left: 8px; right: 8px; bottom: 44px;
+      background: rgba(22, 101, 52, 0.96); color: #fff;
+      font-family: var(--font-mono); font-size: 9px; font-weight: 700;
+      padding: 6px 8px; border-radius: 9px; text-align: center; z-index: 7;
+      box-shadow: 0 6px 16px rgba(0,0,0,0.32);
+    }
+
+    /* Final StylePeek Emblem inside the collapsed Vessel (Act 6) */
+    #v-emblem {
+      position: absolute; inset: 0;
+    }
+    #v-emblem img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    /* Format progress dots in Act 4 */
+    #a4-steps {
+      position: absolute; left: 480px; top: 486px;
+      transform: translate(-50%, -50%);
+      display: flex; align-items: center; gap: 10px;
+      font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--ink-2);
+    }
+    .a4-step { padding: 4px 11px; border-radius: 99px; background: #EAE8E0; }
+    .a4-step.active { background: #1C1C1E; color: #FAF9F6; }
+
+    /* Act 6 Final Lockup Copy */
+    #a6-wordmark {
+      position: absolute; left: 546px; top: 222px;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-display); font-size: 48px; font-weight: 800;
+      letter-spacing: -0.038em; color: var(--ink); white-space: nowrap;
+    }
+    #a6-tagline {
+      position: absolute; left: 480px; top: 314px;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-display); font-size: 28px; font-weight: 700;
+      letter-spacing: -0.03em; white-space: nowrap;
+    }
+    #a6-meta {
+      position: absolute; left: 480px; top: 366px;
+      transform: translate(-50%, -50%);
+      font-family: var(--font-mono); font-size: 13px; color: var(--ink-2); white-space: nowrap;
+    }
+
+    /* Pointer Cursor */
+    #sim-cursor {
+      position: absolute; width: 30px; height: 30px;
+      pointer-events: none; z-index: 60; transform-origin: 4px 4px;
+      filter: drop-shadow(0 3px 6px rgba(0,0,0,0.28));
+    }
+
+    /* Controls */
+    .controls-panel {
+      width: 100%; max-width: 1040px;
+      background: var(--shell-panel); border: 1px solid var(--shell-border);
+      border-radius: 14px; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px;
+    }
+    .transport-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .ctrl-btn {
+      background: #232329; color: #f4f4f5; border: 1px solid #33333c;
+      border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .ctrl-btn.primary { background: #fff; color: #111; border-color: #fff; }
+    .ctrl-btn.export-mp4 {
+      background: #C84B44; color: #FAF9F6; border-color: #A83832;
+      box-shadow: 0 2px 0 #8F2D28;
+    }
+    .ctrl-btn.export-mp4:hover { background: #D65851; }
+    .ctrl-btn.export-mp4.recording {
+      background: #166534; border-color: #14532D; box-shadow: 0 2px 0 #052e16;
+    }
+    .scrubber-wrap { flex: 1; min-width: 180px; display: flex; align-items: center; gap: 10px; }
+    #frameSlider { flex: 1; accent-color: #7B5CFA; cursor: pointer; }
+    .frame-readout { font-family: var(--font-mono); font-size: 12px; color: #e4e4e7; min-width: 132px; text-align: right; }
+    .hud-row {
+      display: flex; align-items: center; justify-content: space-between;
+      padding-top: 8px; border-top: 1px solid #24242a; font-size: 11.5px; color: #a1a1aa;
+    }
+    .hud-phase { color: #fff; font-weight: 600; }
+  </style>
+</head>
+<body>
+
+  <header class="studio-header">
+    <div class="studio-title">
+      <img src="assets/stylepeek_icon.png" alt="stylepeek_by_rence" />
+      <span>stylepeek_by_rence 2.1.0 — Original Launch Film</span>
+      <span class="badge">960 frames · 30 fps · 32.0s</span>
+    </div>
+    <div class="act-pills" id="actPills">
+      <button class="act-pill active" data-frame="0">Act 1 Lock-On</button>
+      <button class="act-pill" data-frame="111">Act 2 Live X-Ray</button>
+      <button class="act-pill" data-frame="286">Act 3 3D Layers</button>
+      <button class="act-pill" data-frame="416">Act 4 All 12 Tools</button>
+      <button class="act-pill" data-frame="536">Act 5 Transmute</button>
+      <button class="act-pill" data-frame="691">Act 6 Android Studio</button>
+      <button class="act-pill" data-frame="816">Act 7 Emblem</button>
+    </div>
+  </header>
+
+  <main class="stage-frame" id="stageFrame">
+    <div id="stage">
+      <div class="stage-dots"></div>
+
+      <!-- ACT 1: Crosshair Draws Live Bounding Box & Pushing Hierarchy -->
+      <div class="layer" id="act1">
+        <div id="a1-box">
+          <span class="box-corner bc-tl"></span><span class="box-corner bc-tr"></span>
+          <span class="box-corner bc-bl"></span><span class="box-corner bc-br"></span>
+          <div id="a1-dim-badge">0 × 0</div>
+        </div>
+        <div id="a1-reticle">
+          <svg width="100%" height="100%" viewBox="0 0 128 128" fill="none">
+            <defs><linearGradient id="spg1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#7B5CFA"/><stop offset="100%" stop-color="#2EC4F1"/></linearGradient></defs>
+            <rect width="128" height="128" rx="28" fill="url(#spg1)"/>
+            <rect x="58" y="0" width="12" height="19" fill="#FFFFFF"/>
+            <rect x="58" y="109" width="12" height="19" fill="#FFFFFF"/>
+            <rect x="0" y="58" width="19" height="12" fill="#FFFFFF"/>
+            <rect x="109" y="58" width="19" height="12" fill="#FFFFFF"/>
+            <circle cx="64" cy="64" r="30" stroke="#FFFFFF" stroke-width="11"/>
+            <circle cx="64" cy="64" r="9.5" fill="#FFFFFF"/>
+          </svg>
+        </div>
+        <div id="a1-t1">Every website is already</div>
+        <div id="a1-t2">open source to your eyes.</div>
+      </div>
+
+      <!-- ACT 2: Live X-Ray, VisBug & Token Peel on RenFOODHaus -->
+      <div class="layer" id="act2">
+        <div id="a2-frame">
+          <div class="a2-chrome">
+            <span class="a2-dot"></span><span class="a2-dot"></span><span class="a2-dot"></span>
+            <div class="a2-url">https://renfoodhaus.app</div>
+          </div>
+          <div class="a2-vp">
+            <img id="a2-site-img" src="assets/renfoodhaus_hero.png" alt="RenFOODHaus" />
+            <div id="a2-guide-h"></div>
+            <div id="a2-guide-v"></div>
+            <div id="a2-xray">
+              <div id="a2-xray-label"><span id="a2-xl-tag">span.badge</span> <span class="sz" id="a2-xl-sz">96 × 24</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Peeling magnetized swatches + 3D GLB sticker -->
+        <div class="peel-chip" id="peel-1"><span class="peel-dot" style="background:#1E1E1C;"></span>#1E1E1C</div>
+        <div class="peel-chip" id="peel-2"><span class="peel-dot" style="background:#E53545;"></span>#E53545</div>
+        <div class="peel-chip" id="peel-3"><span class="peel-dot" style="background:#F6F5F0;"></span>#F6F5F0</div>
+        <div class="peel-chip" id="peel-4"><span class="peel-dot" style="background:#7B5CFA;"></span>ramen_bowl.glb · 3D</div>
+
+        <!-- Morphing bottom status/tool pill -->
+        <div id="a2-hud-pill">
+          <div class="hud-seg" id="hud-seg-1">
+            <span class="hud-chip cyan">Parent &gt; Sibling</span>
+            <span id="hud-crumb">section.hero &gt; h1.signature-ramen</span>
+            <span class="hud-chip">PNG · SVG · Figma</span>
+          </div>
+          <div class="hud-seg" id="hud-seg-2">
+            <span class="hud-chip red">VisBug Live Edit</span>
+            <span>Hue Shift + Spacing Rulers</span>
+            <span class="hud-chip">Mutually Exclusive</span>
+          </div>
+          <div class="hud-seg" id="hud-seg-3">
+            <span class="hud-chip cyan">Extracted</span>
+            <span>4 Palette Tokens + 1 Rendered 3D Model (.GLB)</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ACT 3: 3D Exploded Layer Stack -->
+      <div class="layer" id="act3">
+        <div id="a3-headline">Peel any site into its building blocks.</div>
+        <div id="a3-stage3d">
+          <div id="a3-rig">
+            <div class="iso-layer" id="iso-l0">
+              <div style="color:#2EC4F1;font-weight:700;margin-bottom:8px;">&lt;!-- DOM &amp; TechStack Detector --&gt;</div>
+              <div>&lt;section class="renfoodhaus-hero"&gt;</div>
+              <div style="padding-left:16px;">&lt;canvas data-engine="Three.js WebGL" /&gt;</div>
+              <div style="padding-left:16px;">&lt;h1&gt;SIGNATURE RAMEN&lt;/h1&gt;</div>
+              <div style="padding-left:16px;">&lt;menu data-source="ramenhaus.db (SQLite)" /&gt;</div>
+              <div>&lt;/section&gt;</div>
+            </div>
+            <div class="iso-layer" id="iso-l1">
+              <div style="font-family:var(--font-display);font-weight:800;font-size:15px;">DESIGN.md · Extracted Tokens</div>
+              <div style="display:flex;gap:10px;">
+                <div style="flex:1;height:54px;border-radius:10px;background:#1E1E1C;color:#fff;padding:8px;font-family:var(--font-mono);font-size:10px;">#1E1E1C</div>
+                <div style="flex:1;height:54px;border-radius:10px;background:#E53545;color:#fff;padding:8px;font-family:var(--font-mono);font-size:10px;">#E53545</div>
+                <div style="flex:1;height:54px;border-radius:10px;background:#F6F5F0;color:#111;border:1px solid #DCD9CE;padding:8px;font-family:var(--font-mono);font-size:10px;">#F6F5F0</div>
+                <div style="flex:1;height:54px;border-radius:10px;background:#181815;color:#fff;padding:8px;font-family:var(--font-mono);font-size:10px;">#181815</div>
+              </div>
+              <div style="font-family:var(--font-mono);font-size:11px;color:#78716C;">Plus Jakarta Sans 800 · Inter 500 · Tailwind &amp; CSS Vars</div>
+            </div>
+            <div class="iso-layer" id="iso-l2">
+              <img src="assets/renfoodhaus_hero.png" alt="RenFOODHaus" />
+            </div>
+            <div class="iso-layer" id="iso-l3">
+              <div class="iso-wire-box" style="left:22px;top:98px;width:152px;height:86px;"></div>
+              <div class="iso-wire-box" style="left:194px;top:66px;width:154px;height:154px;border-radius:50%;border-color:#7B5CFA;"></div>
+              <div class="iso-wire-box" style="right:24px;top:52px;width:162px;height:142px;border-color:#E53545;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="iso-callout" id="call-0" style="left:72px;top:400px;"><span class="dot" style="background:#A1A1AA;"></span>DOM &amp; TechStack</div>
+        <div class="iso-callout" id="call-1" style="left:66px;top:314px;"><span class="dot" style="background:#E53545;"></span>Palette &amp; DESIGN.md</div>
+        <div class="iso-callout" id="call-2" style="right:64px;top:248px;"><span class="dot" style="background:#7B5CFA;"></span>Rendered Visuals + 3D .GLB</div>
+        <div class="iso-callout" id="call-3" style="right:76px;top:160px;"><span class="dot" style="background:#2EC4F1;"></span>Editable Figma / SVG</div>
+      </div>
+
+      <!-- ACT 4: ALL 12 STYLEPEEK TOOLS RADIAL MATRIX -->
+      <div class="layer" id="act4tools">
+        <div id="a4tools-head">Every StylePeek tool. Zero paywalls.</div>
+        <div id="a4tools-card">
+          <div id="a4tools-grid"></div>
+        </div>
+        <div id="a4tools-insp">
+          <span class="a4t-pill" id="a4t-pill">Inspect &amp; Select</span>
+          <span id="a4t-desc">Interactive element preview with parent/sibling hierarchy</span>
+        </div>
+      </div>
+
+      <!-- ACT 5, 6 & 7: THE TRANSMUTATION VESSEL -> ANDROID STUDIO -> EMBLEM COLLAPSE -->
+      <div class="layer" id="act456">
+        <div id="a45-headline">One website. Five outputs.</div>
+
+        <!-- Act 5 Offline Android App Studio panel (reveals behind phone!) -->
+        <div id="a5-studio-bg">
+          <div class="st-side">
+            <div class="st-brand">
+              <img src="assets/renfoodhaus_favicon.png" alt="RenFOODHaus" style="background:#FAF9F6;padding:3px;" />
+              <div>
+                <div style="font-family:var(--font-display);font-size:12.5px;font-weight:800;">RenFOODHaus</div>
+                <div style="font-size:9.5px;color:#A1A1AA;">100% Free Local Builder</div>
+              </div>
+            </div>
+            <div class="st-nav active">Overview</div>
+            <div class="st-nav">Branding &amp; Icon</div>
+            <div class="st-nav">App Interface</div>
+            <div class="st-nav">Links &amp; Permissions</div>
+            <div class="st-nav">Native Plugins (Free)</div>
+            <div class="st-nav">Build &amp; ADB Deploy</div>
+          </div>
+          <div class="st-mid">
+            <h3>Local Android App Studio</h3>
+            <div class="st-field">
+              <label>App Name &amp; Package ID</label>
+              <div class="v">RenFOODHaus — Signature Ramen Ordering</div>
+              <div style="font-family:var(--font-mono);font-size:10px;color:#78716C;margin-top:2px;">com.stylepeek.renfoodhaus</div>
+            </div>
+            <div class="st-field">
+              <label>Source (Offline Bundle via zip2html)</label>
+              <div class="v">https://renfoodhaus.app</div>
+            </div>
+            <div class="st-field">
+              <label>Build Status</label>
+              <div class="v" id="a5-status-txt">Ready · Safe Areas ON · Zero Scrollbars</div>
+              <div class="st-prog-wrap"><div id="a5-prog-fill"></div></div>
+            </div>
+            <div id="a5-build-btn">Build &amp; ADB Deploy (Free)</div>
+          </div>
+          <div class="st-right-well"></div>
+        </div>
+
+        <!-- THE PERSISTENT MORPHING VESSEL -->
+        <div id="vessel">
+          <div class="v-layer" id="vl-zip">
+            <div class="v-thumb"><img src="assets/renfoodhaus_hero.png" alt="" /></div>
+            <div class="v-meta">
+              <div class="v-title">renfoodhaus-site.zip</div>
+              <div class="v-sub">Scroll &amp; tree-crawl · 42 assets</div>
+            </div>
+            <span class="v-pill">.ZIP</span>
+          </div>
+          <div class="v-layer" id="vl-html">
+            <div class="v-thumb"><img src="assets/renfoodhaus_hero.png" alt="" /></div>
+            <div class="v-meta">
+              <div class="v-title">renfoodhaus.html</div>
+              <div class="v-sub">Single self-contained file via zip2html</div>
+            </div>
+            <span class="v-pill" style="background:#C84B44;">.HTML</span>
+          </div>
+          <div class="v-layer" id="vl-figma">
+            <div class="v-thumb"><img src="assets/renfoodhaus_hero.png" alt="" /></div>
+            <div class="v-meta">
+              <div class="v-title">Editable Figma + .PPTX</div>
+              <div class="v-sub">GoFullPage vectors · 16:9 slides</div>
+            </div>
+            <span class="v-pill" style="background:#7B5CFA;">FIGMA</span>
+          </div>
+          <!-- Live Phone Screen (Act 4 end -> Act 5) -->
+          <div id="v-phone">
+            <div class="v-notch"></div>
+            <img id="v-phone-img" src="assets/renfoodhaus_mobile.png" alt="RenFOODHaus Mobile" />
+            <div id="v-phone-toast"><img src="assets/renfoodhaus_favicon.png" alt="" style="width:12px;height:12px;vertical-align:-2px;margin-right:4px;background:#fff;border-radius:3px;padding:1px;">RenFOODHaus.apk Installed</div>
+          </div>
+          <!-- Crisp Vector StylePeek Emblem (Act 6) -->
+          <div id="v-emblem">
+            <svg width="100%" height="100%" viewBox="0 0 128 128" fill="none">
+              <defs><linearGradient id="spg2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#7B5CFA"/><stop offset="100%" stop-color="#2EC4F1"/></linearGradient></defs>
+              <rect width="128" height="128" rx="28" fill="url(#spg2)"/>
+              <rect x="58" y="0" width="12" height="19" fill="#FFFFFF"/>
+              <rect x="58" y="109" width="12" height="19" fill="#FFFFFF"/>
+              <rect x="0" y="58" width="19" height="12" fill="#FFFFFF"/>
+              <rect x="109" y="58" width="19" height="12" fill="#FFFFFF"/>
+              <circle cx="64" cy="64" r="30" stroke="#FFFFFF" stroke-width="11"/>
+              <circle cx="64" cy="64" r="9.5" fill="#FFFFFF"/>
+            </svg>
+          </div>
+        </div>
+
+        <div id="a4-steps">
+          <span class="a4-step" id="st-0">.zip</span>
+          <span class="a4-step" id="st-1">Single .html</span>
+          <span class="a4-step" id="st-2">Figma / .pptx</span>
+          <span class="a4-step" id="st-3">Offline Android App</span>
+        </div>
+
+        <!-- Act 6 Final Lockup -->
+        <div id="a6-wordmark">stylepeek_by_rence</div>
+        <div id="a6-tagline"><span style="color:#78716C;">Inspect. Edit.</span> <strong style="color:#1C1C1E;">Ship Offline.</strong></div>
+        <div id="a6-meta">v2.1.0 · Free Chrome &amp; Edge Extension · Local-First &amp; Offline</div>
+      </div>
+
+      <svg id="sim-cursor" viewBox="0 0 24 24" fill="none">
+        <path d="M5.5 3.2L18.5 14.5L12.6 15.2L15.4 20.8L12.7 22L9.9 16.4L5.5 19.6V3.2Z" fill="#1C1C1E" stroke="#ffffff" stroke-width="1.7" stroke-linejoin="round"/>
+      </svg>
+    </div>
+  </main>
+
+  <section class="controls-panel">
+    <div class="transport-row">
+      <button class="ctrl-btn primary" id="btnPlay">⏸ Pause</button>
+      <button class="ctrl-btn" id="btnPrev">← -1f</button>
+      <button class="ctrl-btn" id="btnNext">+1f →</button>
+      <button class="ctrl-btn" id="btnSpeed">1.0×</button>
+      <button class="ctrl-btn" id="btnAudio">🔊 Audio On</button>
+      <div class="scrubber-wrap">
+        <input type="range" id="frameSlider" min="0" max="959" value="0" />
+        <span class="frame-readout" id="frameReadout">f000 / 959 · 0.00s</span>
+      </div>
+      <button class="ctrl-btn export-mp4" id="btnExportMp4" title="Record full 840-frame film with audio and download as .mp4">● Launch Film (.MP4)</button>
+    </div>
+    <div class="hud-row">
+      <span class="hud-phase" id="hudPhase">crosshair_lock_on</span>
+      <span id="hudDesc">Original 6-act kinetic story for stylepeek_by_rence 2.1.0</span>
+    </div>
+  </section>
+
+<script>
+(() => {
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  const prog = (f, a, b) => (b <= a ? (f >= a ? 1 : 0) : clamp01((f - a) / (b - a)));
+  const easeOutCubic = t => 1 - Math.pow(1 - clamp01(t), 3);
+  const easeInOutCubic = t => { t = clamp01(t); return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2; };
+  const easeOutBack = (t, s = 1.35) => { t = clamp01(t); return 1 + (s + 1) * Math.pow(t - 1, 3) + s * Math.pow(t - 1, 2); };
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const lerpHex = (c1, c2, t) => {
+    t = clamp01(t);
+    const p = c => [parseInt(c.slice(1,3),16), parseInt(c.slice(3,5),16), parseInt(c.slice(5,7),16)];
+    const [r1,g1,b1] = p(c1), [r2,g2,b2] = p(c2);
+    const h = n => Math.round(n).toString(16).padStart(2,'0');
+    return `#${h(lerp(r1,r2,t))}${h(lerp(g1,g2,t))}${h(lerp(b1,b2,t))}`;
+  };
+
+  // ==================== PROCEDURAL WEB AUDIO ====================
+  let audioCtx = null, audioDest = null, audioEnabled = true, lastCue = -1;
+  function ensureAudio() {
+    if (!audioEnabled) return null;
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioDest = audioCtx.createMediaStreamDestination();
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return audioCtx;
+  }
+  function tone({ freq = 520, freqEnd = null, dur = 0.09, type = 'sine', gain = 0.1, delay = 0 }) {
+    const ctx = ensureAudio(); if (!ctx) return;
+    const now = ctx.currentTime + delay;
+    const osc = ctx.createOscillator(), g = ctx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, now);
+    if (freqEnd) osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + dur);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(gain, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    if (audioDest) g.connect(audioDest);
+    osc.start(now); osc.stop(now + dur + 0.02);
+  }
+  function triggerAudio(f) {
+    if (!audioEnabled || f === lastCue) return;
+    lastCue = f;
+    if (f === 6) tone({ freq: 720, freqEnd: 480, dur: 0.05, type: 'triangle', gain: 0.11 });
+    else if (f === 28) tone({ freq: 480, freqEnd: 720, dur: 0.08 });
+    else if (f === 54) { tone({ freq: 440, dur: 0.16 }); tone({ freq: 659, dur: 0.2, delay: 0.05 }); }
+    else if (f === 120 || f === 142 || f === 164) tone({ freq: 680, freqEnd: 920, dur: 0.045, type: 'triangle', gain: 0.09 });
+    else if (f === 188) tone({ freq: 420, freqEnd: 760, dur: 0.12 });
+    else if (f === 230) { [520, 660, 780, 940].forEach((hz, i) => tone({ freq: hz, dur: 0.07, delay: i * 0.045, gain: 0.08 })); }
+    else if (f === 306) tone({ freq: 260, freqEnd: 620, dur: 0.18, gain: 0.1 });
+    else if (f === 436 || f === 458 || f === 480 || f === 502) tone({ freq: 520 + (f - 436) * 2.5, freqEnd: 840, dur: 0.08, gain: 0.09 });
+    else if (f === 540 || f === 578 || f === 616) tone({ freq: 520, freqEnd: 780, dur: 0.08, gain: 0.1 });
+    else if (f === 652) { tone({ freq: 380, freqEnd: 740, dur: 0.14, gain: 0.11 }); }
+    else if (f === 752) { tone({ freq: 523, dur: 0.1 }); tone({ freq: 659, dur: 0.1, delay: 0.06 }); tone({ freq: 784, dur: 0.18, delay: 0.12 }); }
+    else if (f === 836) tone({ freq: 480, freqEnd: 780, dur: 0.11 });
+    else if (f === 876) { tone({ freq: 523, dur: 0.22, gain: 0.08 }); tone({ freq: 784, dur: 0.28, delay: 0.06, gain: 0.09 }); }
+  }
+
+  // ==================== BUILD ACT 4 12-TOOL MATRIX ====================
+  const TOOLS_12 = [
+    { name: 'Inspect & Select', desc: 'Interactive element preview with parent/sibling hierarchy', ico: '<path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z" fill="currentColor"/>' },
+    { name: 'VisBug Live Edit', desc: 'Mutually-exclusive live spacing, typography & hue editing', ico: '<path d="M12 20h9M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>' },
+    { name: 'PNG / SVG / Figma', desc: 'Copy any DOM element as PNG, optimized SVG, or editable Figma layers', ico: '<rect x="3" y="3" width="18" height="18" rx="3" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="9" cy="9" r="2" fill="currentColor"/><path d="m21 15-5-5L5 21" stroke="currentColor" stroke-width="2" fill="none"/>' },
+    { name: 'Palette & DESIGN.md', desc: 'Extract website hex tokens, CSS variables, Tailwind & DESIGN.md', ico: '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="9" cy="10" r="1.5" fill="currentColor"/><circle cx="14" cy="9" r="1.5" fill="currentColor"/><circle cx="15" cy="14" r="1.5" fill="currentColor"/>' },
+    { name: 'TechStack Detector', desc: 'Auto-detect frameworks, 3D engines, CSS & backend stack', ico: '<polygon points="12 2 2 7 12 12 22 7 12 2" stroke="currentColor" stroke-width="2" fill="none"/><polyline points="2 17 12 22 22 17" stroke="currentColor" stroke-width="2" fill="none"/><polyline points="2 12 12 17 22 12" stroke="currentColor" stroke-width="2" fill="none"/>' },
+    { name: 'Download .HTML', desc: 'Scroll & tree-crawl into a single self-contained .html via zip2html', ico: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/>' },
+    { name: 'Download .ZIP', desc: 'Full website asset & source tree archive ready for offline use', ico: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" stroke-width="2" fill="none"/>' },
+    { name: 'Download .PPTX', desc: 'Paginate 16:9 web pages directly into editable PowerPoint slides', ico: '<rect x="2" y="4" width="20" height="14" rx="2" stroke="currentColor" stroke-width="2" fill="none"/><path d="M8 21h8M12 18v3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>' },
+    { name: 'Record .HTML', desc: 'Record live user interactions & save as replayable .html', ico: '<circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" fill="none"/><circle cx="12" cy="12" r="4" fill="#C84B44"/>' },
+    { name: 'Export 3D (.GLB)', desc: 'Detect & download rendered 3D models (.glb, .obj, .splinecode)', ico: '<path d="M12 2l8.5 5v10L12 22l-8.5-5V7L12 2z" stroke="currentColor" stroke-width="2" fill="none"/><path d="M12 22V12m0 0l8.5-5M12 12L3.5 7" stroke="currentColor" stroke-width="2"/>' },
+    { name: 'Ad-Purge Mirror', desc: 'DNR ad/tracker blocking + local Ad-Purge live server mirror', ico: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" stroke="currentColor" stroke-width="2" fill="none"/>' },
+    { name: 'Offline Android App', desc: 'Build 100% free local Android APK with safe areas & ADB deploy', ico: '<rect width="12" height="20" x="6" y="2" rx="2.5" stroke="currentColor" stroke-width="2" fill="none"/><line x1="12" y1="18" x2="12.01" y2="18" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>' },
+  ];
+
+  const elAct4Tools = document.getElementById('act4tools');
+  const elA4THead = document.getElementById('a4tools-head');
+  const elA4TCard = document.getElementById('a4tools-card');
+  const elA4TGrid = document.getElementById('a4tools-grid');
+  const elA4TInsp = document.getElementById('a4tools-insp');
+  const elA4TPill = document.getElementById('a4t-pill');
+  const elA4TDesc = document.getElementById('a4t-desc');
+  const spToolTiles = [];
+  TOOLS_12.forEach((t, idx) => {
+    const r = Math.floor(idx / 4), c = idx % 4;
+    const el = document.createElement('div');
+    el.className = 'sp-tool-tile';
+    el.dataset.distAnchor = Math.hypot(r - 2, c - 3).toFixed(3);
+    el.dataset.distCenter = Math.hypot(r - 1, c - 1.5).toFixed(3);
+    el.innerHTML = `<svg viewBox="0 0 24 24">${t.ico}</svg><span>${t.name}</span><span class="dot"></span>`;
+    elA4TGrid.appendChild(el);
+    spToolTiles.push(el);
+  });
+
+  // ==================== DOM REFS ====================
+  const elAct1 = document.getElementById('act1');
+  const elAct2 = document.getElementById('act2');
+  const elAct3 = document.getElementById('act3');
+  const elAct456 = document.getElementById('act456');
+  const elCursor = document.getElementById('sim-cursor');
+
+  const elA1Box = document.getElementById('a1-box');
+  const elA1Dim = document.getElementById('a1-dim-badge');
+  const elA1Ret = document.getElementById('a1-reticle');
+  const elA1T1 = document.getElementById('a1-t1');
+  const elA1T2 = document.getElementById('a1-t2');
+
+  const elA2Frame = document.getElementById('a2-frame');
+  const elA2Site = document.getElementById('a2-site-img');
+  const elA2Xray = document.getElementById('a2-xray');
+  const elA2XlTag = document.getElementById('a2-xl-tag');
+  const elA2XlSz = document.getElementById('a2-xl-sz');
+  const elA2GH = document.getElementById('a2-guide-h');
+  const elA2GV = document.getElementById('a2-guide-v');
+  const elA2Hud = document.getElementById('a2-hud-pill');
+  const elHud1 = document.getElementById('hud-seg-1');
+  const elHud2 = document.getElementById('hud-seg-2');
+  const elHud3 = document.getElementById('hud-seg-3');
+  const elHudCrumb = document.getElementById('hud-crumb');
+  const peels = [1,2,3,4].map(i => document.getElementById(`peel-${i}`));
+
+  const elA3Head = document.getElementById('a3-headline');
+  const elA3Rig = document.getElementById('a3-rig');
+  const isoLayers = [0,1,2,3].map(i => document.getElementById(`iso-l${i}`));
+  const isoCalls = [0,1,2,3].map(i => document.getElementById(`call-${i}`));
+
+  const elA45Head = document.getElementById('a45-headline');
+  const elA5Studio = document.getElementById('a5-studio-bg');
+  const elA5Prog = document.getElementById('a5-prog-fill');
+  const elA5Stat = document.getElementById('a5-status-txt');
+  const elA5Btn = document.getElementById('a5-build-btn');
+  const elVessel = document.getElementById('vessel');
+  const elVlZip = document.getElementById('vl-zip');
+  const elVlHtml = document.getElementById('vl-html');
+  const elVlFigma = document.getElementById('vl-figma');
+  const elVPhone = document.getElementById('v-phone');
+  const elVPhoneImg = document.getElementById('v-phone-img');
+  const elVPhoneToast = document.getElementById('v-phone-toast');
+  const elVEmblem = document.getElementById('v-emblem');
+  const elA4Steps = document.getElementById('a4-steps');
+  const a4StepEls = [0,1,2,3].map(i => document.getElementById(`st-${i}`));
+  const elA6Word = document.getElementById('a6-wordmark');
+  const elA6Tag = document.getElementById('a6-tagline');
+  const elA6Meta = document.getElementById('a6-meta');
+
+  const frameSlider = document.getElementById('frameSlider');
+  const frameReadout = document.getElementById('frameReadout');
+  const hudPhase = document.getElementById('hudPhase');
+  const hudDesc = document.getElementById('hudDesc');
+  const actPills = [...document.querySelectorAll('.act-pill')];
+
+  // ==================== DETERMINISTIC 960-FRAME RENDERER ====================
+  function renderFrame(f) {
+    f = Math.max(0, Math.min(959, Math.round(f)));
+
+    elAct1.style.display = f <= 112 ? 'block' : 'none';
+    elAct2.style.display = (f >= 111 && f <= 286) ? 'block' : 'none';
+    elAct3.style.display = (f >= 286 && f <= 415) ? 'block' : 'none';
+    elAct4Tools.style.display = (f >= 416 && f <= 535) ? 'block' : 'none';
+    elAct456.style.display = f >= 536 ? 'block' : 'none';
+    elCursor.style.opacity = '0';
+
+    let actIdx = 0, phase = '', desc = '';
+
+    // ---------------- ACT 1 (0..112): Crosshair Draws Live Bounding Box ----------------
+    if (f <= 112) {
+      actIdx = 0;
+      const drawB = easeOutCubic(prog(f, 4, 24));
+      const p1 = easeOutCubic(prog(f, 26, 36));
+      const p2 = easeOutCubic(prog(f, 52, 62));
+      const handoff = easeInOutCubic(prog(f, 96, 111));
+
+      const bw = lerp(24, 720, drawB);
+      const bh = lerp(24, 435, drawB);
+      elA1Box.style.width = `${bw.toFixed(0)}px`;
+      elA1Box.style.height = `${bh.toFixed(0)}px`;
+      elA1Box.style.top = `${lerp(270, 244, handoff).toFixed(1)}px`;
+      elA1Box.style.opacity = clamp01(prog(f, 2, 8)) * (1 - prog(f, 108, 112));
+      elA1Dim.textContent = `${Math.round(bw)} × ${Math.round(bh)}`;
+      elA1Dim.style.opacity = 1 - handoff;
+
+      const textOp = 1 - easeOutCubic(prog(f, 94, 104));
+      const retY = lerp(270, 200, p1) - lerp(0, 38, p2);
+      elA1Ret.style.top = `${retY.toFixed(1)}px`;
+      elA1Ret.style.opacity = clamp01(prog(f, 0, 8)) * textOp;
+      elA1Ret.style.transform = `translate(-50%, -50%) scale(${easeOutBack(prog(f, 0, 14), 1.2).toFixed(3)})`;
+
+      const t1Y = lerp(304, 282, p1) - lerp(0, 38, p2);
+      elA1T1.style.top = `${t1Y.toFixed(1)}px`;
+      elA1T1.style.opacity = easeOutCubic(prog(f, 26, 34)) * textOp;
+      elA1T1.style.color = lerpHex('#1C1C1E', '#78716C', p2);
+      elA1T1.style.transform = `translate(-50%, -50%) scale(${lerp(1, 0.82, p2).toFixed(3)})`;
+
+      elA1T2.style.top = `${lerp(362, 326, p2).toFixed(1)}px`;
+      elA1T2.style.opacity = easeOutCubic(prog(f, 52, 60)) * textOp;
+      elA1T2.style.transform = `translate(-50%, -50%) scale(${lerp(0.94, 1, p2).toFixed(3)})`;
+
+      phase = f < 26 ? 'draw_bounding_box' : f < 52 ? 'push_line_1' : f < 94 ? 'push_line_2_&_rerank' : 'handoff_box_to_renfoodhaus';
+      desc = 'Crosshair draws a live 780×416 bounding frame that hands off directly into RenFOODHaus';
+    }
+
+    // ---------------- ACT 2 (111..286): Live X-Ray, VisBug & Token Peel ----------------
+    if (f >= 111 && f <= 286) {
+      actIdx = 1;
+      const enter = easeOutCubic(prog(f, 111, 120));
+      const exitTo3d = easeInOutCubic(prog(f, 276, 286));
+      elA2Frame.style.opacity = enter * (1 - exitTo3d);
+      elA2Frame.style.transform = `translate(-50%, -50%) scale(${lerp(1, 0.72, exitTo3d).toFixed(3)})`;
+
+      // Exact measured coordinates on 720x405 (zero-clip 16:9) RenFOODHaus:
+      // Target A (f118..140): CHEF SPECIAL badge (x:27, y:147, w:65, h:16)
+      // Target B (f141..164): SIGNATURE RAMEN title (x:28, y:173, w:166, h:68)
+      // Target C (f165..224): 3D Signature Ramen Bowl (cx:341, cy:204, r:94 -> x:247, y:110, w:188, h:188)
+      let rx = 27, ry = 147, rw = 65, rh = 16, rRad = 4;
+      let tag = 'span.chef-badge', sz = '65 × 16', crumb = 'section.hero > span.chef-badge';
+
+      if (f >= 140 && f < 164) {
+        const m = easeInOutCubic(prog(f, 140, 148));
+        rx = lerp(27, 28, m); ry = lerp(147, 173, m); rw = lerp(65, 166, m); rh = lerp(16, 68, m); rRad = 6;
+        tag = 'h1.hero-title'; sz = '166 × 68'; crumb = 'div.hero-copy > h1.hero-title';
+      } else if (f >= 164) {
+        const m = easeInOutCubic(prog(f, 164, 174));
+        rx = lerp(28, 247, m); ry = lerp(173, 110, m); rw = lerp(166, 188, m); rh = lerp(68, 188, m); rRad = lerp(6, 94, m);
+        tag = 'canvas.ramen-3d'; sz = '188 × 188 · WebGL'; crumb = 'div.bowl-stage > canvas.ramen-3d';
+      }
+
+      const xrayOp = easeOutCubic(prog(f, 118, 124)) * (1 - easeOutCubic(prog(f, 224, 232)));
+      elA2Xray.style.left = `${rx}px`; elA2Xray.style.top = `${ry}px`;
+      elA2Xray.style.width = `${rw}px`; elA2Xray.style.height = `${rh}px`;
+      elA2Xray.style.borderRadius = `${rRad}px`; elA2Xray.style.opacity = xrayOp;
+      elA2XlTag.textContent = tag; elA2XlSz.textContent = sz;
+      elA2GH.style.top = `${ry}px`; elA2GH.style.opacity = xrayOp * 0.7;
+      elA2GV.style.left = `${rx}px`; elA2GV.style.opacity = xrayOp * 0.7;
+
+      // Unmistakable VisBug Live Hue-Shift preview (crimson -> electric cyan-blue -> crimson)!
+      const visbugHue = f >= 186 && f <= 222 ? Math.sin(prog(f, 186, 222) * Math.PI) * 165 : 0;
+      elA2Site.style.filter = visbugHue > 1 ? `hue-rotate(${visbugHue.toFixed(1)}deg) saturate(1.28)` : 'none';
+
+      // Cursor tracking across X-ray targets (frame left=120, vp top=56.5)
+      if (f >= 118 && f <= 222) {
+        elCursor.style.opacity = easeOutCubic(prog(f, 118, 124)) * (1 - prog(f, 216, 222));
+        elCursor.style.left = `${120 + rx + rw * 0.55}px`;
+        elCursor.style.top = `${56 + ry + rh * 0.6}px`;
+      }
+
+      // Peeling magnetized swatches + 3D GLB sticker off RenFOODHaus (f226..276)!
+      const peelOrigins = [
+        [240, 220, 210, 422], // #1E1E1C
+        [450, 180, 365, 422], // #E53545
+        [680, 240, 520, 422], // #F6F5F0
+        [460, 260, 710, 422], // ramen_bowl.glb
+      ];
+      peels.forEach((el, i) => {
+        const [ox, oy, tx, ty] = peelOrigins[i];
+        const pIn = easeOutBack(prog(f, 226 + i * 4, 240 + i * 4), 1.1);
+        const pOut = easeInOutCubic(prog(f, 272, 282));
+        el.style.left = `${lerp(ox, tx, clamp01(pIn))}px`;
+        el.style.top = `${lerp(oy, ty, clamp01(pIn))}px`;
+        el.style.opacity = clamp01(prog(f, 226 + i * 4, 232 + i * 4)) * (1 - pOut);
+        el.style.transform = `translate(-50%, -50%) scale(${(lerp(0.5, 1, clamp01(pIn)) * (1 - pOut * 0.4)).toFixed(3)})`;
+      });
+
+      // Morphing bottom HUD pill across 3 states
+      const m12 = easeInOutCubic(prog(f, 180, 188));
+      const m23 = easeInOutCubic(prog(f, 224, 232));
+      const hudW = f < 180 ? 520 : f < 224 ? lerp(520, 480, m12) : lerp(480, 456, m23);
+      elA2Hud.style.width = `${hudW}px`;
+      elA2Hud.style.opacity = enter * (1 - exitTo3d);
+      elHud1.style.opacity = 1 - m12;
+      elHud2.style.opacity = m12 * (1 - m23);
+      elHud3.style.opacity = m23;
+      elHudCrumb.textContent = crumb;
+
+      phase = f < 180 ? 'xray_parent_sibling_hop' : f < 224 ? 'visbug_live_hue_edit' : 'peel_palette_&_3d_glb';
+      desc = 'StylePeek inspects RenFOODHaus live, runs VisBug hue shift, and peels off tokens + 3D .GLB';
+    }
+
+    // ---------------- ACT 3 (286..416): 3D Exploded Isometric Layer Stack ----------------
+    if (f >= 286 && f <= 416) {
+      actIdx = 2;
+      const explode = easeOutCubic(prog(f, 290, 326));
+      const collapse = easeInOutCubic(prog(f, 392, 415));
+      const k = explode * (1 - collapse);
+
+      elA3Head.style.opacity = easeOutCubic(prog(f, 290, 300)) * (1 - easeOutCubic(prog(f, 390, 400)));
+      elA3Rig.style.transform = `rotateX(${(26 * k).toFixed(2)}deg) rotateY(${(-22 * k).toFixed(2)}deg) rotateZ(${(6 * k).toFixed(2)}deg) scale(${lerp(1, 0.88, k).toFixed(3)})`;
+
+      // Explode 4 physical layers in Z + Y
+      const offsets = [-84, -28, 28, 84];
+      isoLayers.forEach((l, i) => {
+        const z = offsets[i] * k;
+        const y = -offsets[i] * 0.42 * k;
+        l.style.transform = `translate3d(0, ${y.toFixed(1)}px, ${z.toFixed(1)}px)`;
+        // During collapse (f392..415), only Layer 2 (RenFOODHaus) stays solid as handoff anchor!
+        l.style.opacity = i === 2 ? 1 : clamp01(prog(f, 294 + i * 4, 306 + i * 4)) * (1 - easeOutCubic(prog(f, 392, 406)));
+      });
+
+      isoCalls.forEach((c, i) => {
+        const cp = easeOutCubic(prog(f, 314 + i * 5, 326 + i * 5)) * (1 - easeOutCubic(prog(f, 388, 398)));
+        c.style.opacity = cp;
+        c.style.transform = `translateY(${lerp(12, 0, cp).toFixed(1)}px)`;
+      });
+
+      phase = f < 326 ? '3d_layer_explode' : f < 392 ? 'inspect_4_layers_hold' : 'snap_layers_to_transmute';
+      desc = 'RenFOODHaus tilts into 3D space and peels apart into 4 inspectable layers';
+    }
+
+    // ---------------- ACT 4 (416..535): All 12 StylePeek Tools Radial Matrix ----------------
+    if (f >= 416 && f <= 535) {
+      actIdx = 3;
+      const hIn = easeOutCubic(prog(f, 416, 424));
+      const hOut = easeOutCubic(prog(f, 524, 534));
+      elA4THead.style.opacity = hIn * (1 - hOut);
+      elA4TCard.style.opacity = clamp01(prog(f, 416, 422)) * (1 - easeOutCubic(prog(f, 526, 535)));
+
+      let activeIdx = 2, cueStart = 436;
+      if (f >= 458 && f < 480) { activeIdx = 4; cueStart = 458; }
+      else if (f >= 480 && f < 502) { activeIdx = 5; cueStart = 480; }
+      else if (f >= 502) { activeIdx = 11; cueStart = 502; }
+
+      spToolTiles.forEach((tile, idx) => {
+        const dAnchor = parseFloat(tile.dataset.distAnchor);
+        const dCenter = parseFloat(tile.dataset.distCenter);
+        const tIn = easeOutBack(prog(f, 416 + dAnchor * 2.2, 422 + dAnchor * 2.2), 1.0);
+        const tOut = easeInOutCubic(prog(f, 522 + (2.5 - dCenter) * 1.8, 530 + (2.5 - dCenter) * 1.8));
+        let pop = 1;
+        if (idx === activeIdx && f >= cueStart && f <= cueStart + 8) {
+          pop = 1 - 0.08 * Math.sin(((f - cueStart) / 8) * Math.PI);
+        }
+        tile.style.opacity = clamp01(tIn) * (1 - tOut);
+        tile.style.transform = `scale(${(lerp(0.6, 1, clamp01(tIn)) * lerp(1, 0.3, tOut) * pop).toFixed(3)})`;
+        tile.classList.toggle('active', idx === activeIdx && f >= 434 && f < 524);
+      });
+
+      elA4TInsp.style.opacity = easeOutCubic(prog(f, 432, 440)) * (1 - hOut);
+      elA4TPill.textContent = TOOLS_12[activeIdx].name;
+      elA4TDesc.textContent = TOOLS_12[activeIdx].desc;
+
+      phase = f < 434 ? 'radial_bloom_12_tools' : f < 522 ? `tool_spotlight_${TOOLS_12[activeIdx].name}` : 'grid_implode_to_transmute';
+      desc = 'Radial distance stagger bloom across all 12 real stylepeek_by_rence v2.1.0 tools';
+    }
+
+    // ---------------- ACT 5, 6 & 7 (536..959): Transmutation Vessel -> Android Studio -> Emblem ----------------
+    if (f >= 536) {
+      actIdx = f < 691 ? 4 : f < 816 ? 5 : 6;
+
+      // Reset internal vessel layers
+      elVlZip.style.opacity = 0; elVlHtml.style.opacity = 0; elVlFigma.style.opacity = 0;
+      elVPhone.style.opacity = 0; elVEmblem.style.opacity = 0; elVPhoneToast.style.opacity = 0;
+      elA5Studio.style.opacity = 0; elA4Steps.style.opacity = 0;
+      elA6Word.style.opacity = 0; elA6Tag.style.opacity = 0; elA6Meta.style.opacity = 0;
+
+      let vx = 480, vy = 280, vw = 488, vh = 108, vr = 18, vbg = '#FAF9F6', vbd = '#DCD9CE';
+
+      if (f < 691) {
+        // ACT 5: Single Vessel Transmuting .zip -> .html -> Figma/PPTX -> Upright Android Phone!
+        elA45Head.textContent = 'One website. Five outputs.';
+        elA45Head.style.opacity = easeOutCubic(prog(f, 536, 546)) * (1 - easeOutCubic(prog(f, 680, 690)));
+        elA4Steps.style.opacity = easeOutCubic(prog(f, 538, 548)) * (1 - easeOutCubic(prog(f, 678, 688)));
+
+        let activeStep = 0;
+        if (f < 574) {
+          activeStep = 0;
+          const m = easeOutCubic(prog(f, 536, 546));
+          vw = lerp(540, 488, m); vh = lerp(300, 108, m); vr = 18;
+          elVlZip.style.opacity = m;
+          phase = 'transmute_1_zip';
+        } else if (f < 612) {
+          activeStep = 1;
+          const m = easeInOutCubic(prog(f, 574, 584));
+          vw = lerp(488, 488, m); vh = 108; vr = lerp(18, 22, m);
+          elVlZip.style.opacity = clamp01(1 - m * 2.4);
+          elVlHtml.style.opacity = clamp01((m - 0.35) / 0.65);
+          phase = 'transmute_2_zip2html';
+        } else if (f < 650) {
+          activeStep = 2;
+          const m = easeInOutCubic(prog(f, 612, 622));
+          vw = lerp(488, 488, m); vh = 108; vr = lerp(22, 18, m);
+          elVlHtml.style.opacity = clamp01(1 - m * 2.4);
+          elVlFigma.style.opacity = clamp01((m - 0.35) / 0.65);
+          phase = 'transmute_3_figma_pptx';
+        } else {
+          activeStep = 3;
+          const m = easeInOutCubic(prog(f, 650, 668));
+          vw = lerp(488, 174, m); vh = lerp(108, 336, m); vr = lerp(18, 30, m);
+          vy = lerp(280, 294, m);
+          vbg = lerpHex('#FAF9F6', '#111113', m);
+          vbd = lerpHex('#DCD9CE', '#2E2E34', m);
+          elVlFigma.style.opacity = clamp01(1 - m * 2.8);
+          elVPhone.style.opacity = clamp01((m - 0.35) / 0.65);
+          phase = 'transmute_4_stand_up_into_phone';
+        }
+        a4StepEls.forEach((s, i) => s.classList.toggle('active', i === activeStep));
+        desc = 'Persistent RenFOODHaus vessel transmutes through .zip, zip2html, Figma, then stands upright into an Android phone';
+      } else if (f < 816) {
+        // ACT 6: Live Phone Glides Right to Push Open Local Android App Studio!
+        const slide = easeInOutCubic(prog(f, 691, 712));
+        const exit = easeInOutCubic(prog(f, 804, 816));
+
+        elA45Head.textContent = 'Build & deploy locally. Zero paywalls.';
+        elA45Head.style.opacity = easeOutCubic(prog(f, 694, 706)) * (1 - exit);
+
+        vx = lerp(480, 766, slide); vy = 294;
+        vw = 174; vh = 336; vr = 30; vbg = '#111113'; vbd = '#2E2E34';
+        elVPhone.style.opacity = 1;
+
+        elA5Studio.style.opacity = easeOutCubic(prog(f, 700, 716)) * (1 - exit);
+        elVPhoneImg.style.objectPosition = 'top center';
+
+        const buildP = easeOutCubic(prog(f, 742, 766));
+        elA5Prog.style.width = `${(buildP * 100).toFixed(1)}%`;
+        elA5Prog.style.background = f >= 766 ? '#166534' : '#C84B44';
+        elA5Btn.style.background = f >= 766 ? '#166534' : '#C84B44';
+        elA5Btn.textContent = f >= 766 ? '✓ Installed via ADB · 100% Free' : 'Build & ADB Deploy (Free)';
+        elA5Stat.textContent = f < 742 ? 'Ready · Safe Areas ON · Zero Scrollbars' : f < 766 ? `Packaging RenFOODHaus.apk... ${Math.round(buildP*100)}%` : 'APK built & deployed locally via ADB';
+
+        const toastIn = easeOutBack(prog(f, 766, 776), 1.1);
+        elVPhoneToast.style.opacity = clamp01(prog(f, 766, 772));
+        elVPhoneToast.style.transform = `translateY(${lerp(-14, 0, clamp01(toastIn)).toFixed(1)}px)`;
+
+        if (f >= 724 && f <= 762) {
+          const ce = easeOutCubic(prog(f, 724, 736));
+          const cx = easeOutCubic(prog(f, 752, 762));
+          elCursor.style.opacity = ce * (1 - cx);
+          elCursor.style.left = `${lerp(560, 468, ce)}px`;
+          elCursor.style.top = `${lerp(490, 428, ce)}px`;
+          elCursor.style.transform = `scale(${f >= 739 && f <= 744 ? 0.86 : 1})`;
+        }
+
+        phase = f < 740 ? 'phone_glides_open_studio' : f < 766 ? 'adb_apk_building' : 'apk_installed_toast';
+        desc = 'The live phone glides right to push open Local Android App Studio and builds RenFOODHaus.apk';
+      } else {
+        // ACT 7: Phone Collapses into StylePeek Crosshair Emblem + Wordmark Horizontal Push!
+        const col = easeInOutCubic(prog(f, 816, 838));
+        const wordP = easeOutCubic(prog(f, 842, 856));
+        const tagP = easeOutCubic(prog(f, 868, 880));
+        const metaP = easeOutCubic(prog(f, 892, 904));
+
+        elA45Head.style.opacity = 0;
+        vx = lerp(766, 480, col) - lerp(0, 224, wordP);
+        vy = lerp(294, 222, col);
+        vw = lerp(174, 76, col); vh = lerp(336, 76, col); vr = lerp(30, 20, col);
+        vbg = '#111113'; vbd = lerpHex('#2E2E34', '#7B5CFA', col);
+
+        elVPhone.style.opacity = clamp01(1 - col * 2.2);
+        elVEmblem.style.opacity = clamp01((col - 0.45) / 0.55);
+
+        elA6Word.style.opacity = wordP; elA6Word.style.left = `${lerp(505, 550, wordP).toFixed(1)}px`;
+        elA6Tag.style.opacity = tagP; elA6Tag.style.top = `${lerp(326, 314, tagP).toFixed(1)}px`;
+        elA6Meta.style.opacity = metaP; elA6Meta.style.top = `${lerp(378, 366, metaP).toFixed(1)}px`;
+
+        phase = f < 842 ? 'phone_collapses_to_emblem' : 'final_brand_lockup';
+        desc = 'Phone collapses cleanly into the StylePeek crosshair squircle, pushing left for wordmark lockup';
+      }
+
+      elVessel.style.left = `${vx.toFixed(1)}px`; elVessel.style.top = `${vy.toFixed(1)}px`;
+      elVessel.style.width = `${vw.toFixed(1)}px`; elVessel.style.height = `${vh.toFixed(1)}px`;
+      elVessel.style.borderRadius = `${vr.toFixed(1)}px`;
+      elVessel.style.background = vbg; elVessel.style.border = `2px solid ${vbd}`;
+    }
+
+    frameSlider.value = f;
+    frameReadout.textContent = `f${String(f).padStart(3,'0')} / 959 · ${(f/30).toFixed(2)}s`;
+    hudPhase.textContent = phase;
+    hudDesc.textContent = desc;
+    actPills.forEach((p, idx) => p.classList.toggle('active', idx === actIdx));
+  }
+
+  window.renderFrame = renderFrame;
+
+  const stageFrame = document.getElementById('stageFrame');
+  const stageEl = document.getElementById('stage');
+  function fitStage() { stageEl.style.transform = `scale(${stageFrame.clientWidth / 960})`; }
+  new ResizeObserver(fitStage).observe(stageFrame);
+  fitStage();
+
+  let currentFrame = 0, playing = true, speed = 1.0, lastTs = null;
+  const params = new URLSearchParams(location.search);
+  if (params.has('frame')) { currentFrame = Number(params.get('frame')) || 0; playing = false; }
+
+  const btnPlay = document.getElementById('btnPlay');
+  const btnPrev = document.getElementById('btnPrev');
+  const btnNext = document.getElementById('btnNext');
+  const btnSpeed = document.getElementById('btnSpeed');
+  const btnAudio = document.getElementById('btnAudio');
+  const btnExportMp4 = document.getElementById('btnExportMp4');
+
+  let isRecording = false, mediaRecorder = null, recStream = null, recChunks = [], recCancelled = false;
+
+  function stopRecording(cancelled = false) {
+    recCancelled = cancelled;
+    isRecording = false;
+    btnExportMp4.classList.remove('recording');
+    btnExportMp4.textContent = '● Launch Film (.MP4)';
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+      mediaRecorder.stop();
+    }
+    if (recStream) {
+      recStream.getTracks().forEach(t => t.stop());
+      recStream = null;
+    }
+    setPlaying(false);
+  }
+
+  btnExportMp4.addEventListener('click', async () => {
+    if (isRecording) {
+      stopRecording(true);
+      return;
+    }
+    try {
+      ensureAudio();
+      const displayStream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: 30, displaySurface: 'browser' },
+        audio: false,
+        preferCurrentTab: true
+      });
+      const vTrack = displayStream.getVideoTracks()[0];
+      if (window.CropTarget && typeof CropTarget.fromElement === 'function') {
+        const target = await CropTarget.fromElement(stageFrame);
+        await vTrack.cropTo(target);
+      }
+      recStream = displayStream;
+      const tracks = [vTrack, ...(audioDest ? audioDest.stream.getAudioTracks() : [])];
+      const combinedStream = new MediaStream(tracks);
+
+      const mimes = [
+        'video/mp4; codecs=avc1.42E01E,mp4a.40.2',
+        'video/mp4; codecs=avc1.42E01E',
+        'video/mp4',
+        'video/webm; codecs=vp9,opus',
+        'video/webm'
+      ];
+      const mimeType = mimes.find(m => MediaRecorder.isTypeSupported(m)) || '';
+      const opts = mimeType ? { mimeType, videoBitsPerSecond: 8_000_000 } : { videoBitsPerSecond: 8_000_000 };
+      recChunks = [];
+      recCancelled = false;
+      mediaRecorder = new MediaRecorder(combinedStream, opts);
+      mediaRecorder.ondataavailable = e => { if (e.data && e.data.size > 0) recChunks.push(e.data); };
+      mediaRecorder.onstop = () => {
+        if (recCancelled || recChunks.length === 0) return;
+        const isMp4 = (mediaRecorder.mimeType || mimeType).includes('mp4');
+        const blob = new Blob(recChunks, { type: mediaRecorder.mimeType || (isMp4 ? 'video/mp4' : 'video/webm') });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = isMp4 ? 'stylepeek_launch_film.mp4' : 'stylepeek_launch_film.webm';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      };
+      vTrack.addEventListener('ended', () => { if (isRecording) stopRecording(true); });
+
+      currentFrame = 0;
+      speed = 1.0;
+      btnSpeed.textContent = '1.0×';
+      lastCue = -1;
+      isRecording = true;
+      btnExportMp4.classList.add('recording');
+      btnExportMp4.textContent = '● Recording 0%';
+      mediaRecorder.start(200);
+      renderFrame(0);
+      triggerAudio(0);
+      setPlaying(true);
+    } catch (err) {
+      if (recStream) { recStream.getTracks().forEach(t => t.stop()); recStream = null; }
+      isRecording = false;
+      btnExportMp4.classList.remove('recording');
+      btnExportMp4.textContent = '● Launch Film (.MP4)';
+      console.warn('MP4 export cancelled or failed:', err);
+    }
+  });
+
+  function setPlaying(v) { playing = v; btnPlay.textContent = playing ? '⏸ Pause' : '▶ Play'; lastTs = null; }
+  btnPlay.addEventListener('click', () => { ensureAudio(); setPlaying(!playing); });
+  btnPrev.addEventListener('click', () => { setPlaying(false); currentFrame = Math.max(0, Math.floor(currentFrame) - 1); renderFrame(currentFrame); });
+  btnNext.addEventListener('click', () => { setPlaying(false); currentFrame = Math.min(959, Math.floor(currentFrame) + 1); renderFrame(currentFrame); });
+  btnSpeed.addEventListener('click', () => { speed = speed === 1.0 ? 0.5 : 1.0; btnSpeed.textContent = `${speed.toFixed(1)}×`; });
+  btnAudio.addEventListener('click', () => { audioEnabled = !audioEnabled; btnAudio.textContent = audioEnabled ? '🔊 Audio On' : '🔇 Muted'; if (audioEnabled) ensureAudio(); });
+  frameSlider.addEventListener('input', e => { setPlaying(false); currentFrame = Number(e.target.value); renderFrame(currentFrame); });
+  actPills.forEach(p => p.addEventListener('click', () => { ensureAudio(); currentFrame = Number(p.dataset.frame); renderFrame(currentFrame); }));
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); ensureAudio(); setPlaying(!playing); }
+    else if (e.code === 'ArrowRight') { setPlaying(false); currentFrame = Math.min(959, Math.floor(currentFrame) + 1); renderFrame(currentFrame); }
+    else if (e.code === 'ArrowLeft') { setPlaying(false); currentFrame = Math.max(0, Math.floor(currentFrame) - 1); renderFrame(currentFrame); }
+  });
+
+  function tick(ts) {
+    if (playing) {
+      if (lastTs !== null) {
+        const dt = (ts - lastTs) / 1000;
+        const prev = Math.floor(currentFrame);
+        currentFrame += dt * 30 * speed;
+        if (isRecording && currentFrame >= 959) {
+          currentFrame = 959;
+          renderFrame(959);
+          stopRecording(false);
+          requestAnimationFrame(tick);
+          return;
+        }
+        if (currentFrame >= 960) currentFrame = 0;
+        const next = Math.floor(currentFrame);
+        if (next !== prev) triggerAudio(next);
+      }
+      if (isRecording) {
+        btnExportMp4.textContent = `● Recording ${Math.min(100, Math.round((currentFrame / 959) * 100))}%`;
+      }
+      lastTs = ts;
+      renderFrame(currentFrame);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  renderFrame(currentFrame);
+  btnPlay.textContent = playing ? '⏸ Pause' : '▶ Play';
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -10,6 +10,7 @@
   const sourceTabId = Number(params.get("tabId") || 0) || null;
 
   let currentIconDataUrl = initialFavicon || "";
+  let isCustomIcon = false;
   let isLandscape = false;
   let isDarkSim = false;
   let isThreeBtnNav = false;
@@ -93,7 +94,18 @@
     $("receiverHelpPopover")?.classList.toggle("open");
   });
 
-  async function hydrateFavicon(url, faviconUrl) {
+  async function setIconPreview(rawDataUrl, custom) {
+    currentIconDataUrl = rawDataUrl;
+    isCustomIcon = Boolean(custom);
+    let previewUrl = rawDataUrl;
+    if (!isCustomIcon && typeof window.StylePeek?.encloseDefaultFaviconDataUrl === "function") {
+      previewUrl = await window.StylePeek.encloseDefaultFaviconDataUrl(rawDataUrl, 256);
+    }
+    $("sidebarAppIcon").src = previewUrl;
+    $("brandingIconPreview").src = previewUrl;
+  }
+
+  async function hydrateFavicon(url, faviconUrl, asCustom = false) {
     const candidates = [faviconUrl];
     try {
       const origin = new URL(url).origin;
@@ -111,20 +123,17 @@
           r.readAsDataURL(blob);
         });
         if (dataUrl) {
-          currentIconDataUrl = dataUrl;
-          $("sidebarAppIcon").src = dataUrl;
-          $("brandingIconPreview").src = dataUrl;
+          await setIconPreview(dataUrl, asCustom);
           return;
         }
       } catch {}
     }
     if (faviconUrl) {
-      $("sidebarAppIcon").src = faviconUrl;
-      $("brandingIconPreview").src = faviconUrl;
+      await setIconPreview(faviconUrl, asCustom);
     }
   }
 
-  hydrateFavicon(initialUrl, initialFavicon);
+  hydrateFavicon(initialUrl, initialFavicon, false);
 
   $("cfgAppName").addEventListener("input", () => {
     const val = $("cfgAppName").value.trim() || "My Mobile App";
@@ -136,9 +145,7 @@
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      currentIconDataUrl = reader.result;
-      $("sidebarAppIcon").src = currentIconDataUrl;
-      $("brandingIconPreview").src = currentIconDataUrl;
+      setIconPreview(reader.result, true);
     };
     reader.readAsDataURL(file);
   }
@@ -188,11 +195,9 @@
       imgUrl = imgUrl.trim().split(/\r?\n/)[0];
       if (imgUrl) {
         if (imgUrl.startsWith("data:image/")) {
-          currentIconDataUrl = imgUrl;
-          $("sidebarAppIcon").src = imgUrl;
-          $("brandingIconPreview").src = imgUrl;
+          await setIconPreview(imgUrl, true);
         } else {
-          await hydrateFavicon(imgUrl, imgUrl);
+          await hydrateFavicon(imgUrl, imgUrl, true);
         }
       }
     });
@@ -488,6 +493,7 @@
       targetUrl: $("cfgTargetUrl").value.trim(),
       mode: $("cfgMode").value,
       iconDataUrl: currentIconDataUrl,
+      isCustomIcon,
       statusBarBg: $("cfgStatusBg").value,
       statusBarStyle: $("cfgStatusStyle").value,
       navBarBg: $("cfgNavBg").value,
