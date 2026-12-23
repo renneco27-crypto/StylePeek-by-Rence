@@ -4,6 +4,7 @@
  * Listens strictly on 127.0.0.1:47821 and launches detected Node/Python/PHP dev servers.
  */
 import http from "node:http";
+import net from "node:net";
 import { spawn, execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -12,55 +13,673 @@ import os from "node:os";
 const PORT = 47821;
 const DEFAULT_CWD = path.resolve(process.argv[2] || process.cwd());
 
-const ALLOWED_COMMANDS = new Set([
-  "pnpm dev",
-  "pnpm start",
-  "streamlit run app.py",
-  "python app.py",
-  "uvicorn main:app --reload",
-  "python manage.py runserver",
-  "flask run --reload",
-  "php -S 127.0.0.1:8080",
-  "python -m http.server 8080",
-  "docker compose up"
+const ALLOWED_BINS = new Set([
+  "pnpm",
+  "npm",
+  "npx",
+  "bun",
+  "node",
+  "python",
+  "python3",
+  "py",
+  "php",
+  "go",
+  "cargo",
+  "rails",
+  "docker"
 ]);
 
+const UNSAFE_ARG_RE = /[;&|`$<>^\r\n]/;
+
+function isSafeCommand(bin, args = []) {
+  if (!bin || typeof bin !== "string") return false;
+  const base = path.basename(bin).toLowerCase().replace(/\.(exe|cmd|bat)$/i, "");
+  const isVenvPython = /(?:^|[\\/])\.?venv[\\/](?:scripts|bin)[\\/]python(?:3)?(?:\.exe)?$/i.test(bin) && fs.existsSync(bin);
+  if (!ALLOWED_BINS.has(base) && !isVenvPython) return false;
+  // Verified local .venv python binaries run with shell:false, so spaces and '&' in parent folder names are safe
+  if (!isVenvPython && UNSAFE_ARG_RE.test(bin)) return false;
+  if (!Array.isArray(args)) return false;
+  for (const a of args) {
+    if (typeof a !== "string" || UNSAFE_ARG_RE.test(a)) return false;
+  }
+  return true;
+}
+
+function parsePortFromText(text) {
+  if (!text) return 0;
+  const patterns = [
+    /--port(?:=|\s+)(\d{2,5})/i,
+    /(?:^|\s)-p\s+(\d{2,5})\b/i,
+    /\bPORT\s*=\s*["']?(\d{2,5})["']?/i,
+    /127\.0\.0\.1:(\d{2,5})/,
+    /0\.0\.0\.0:(\d{2,5})/,
+    /localhost:(\d{2,5})/i
+  ];
+  for (const re of patterns) {
+    const m = re.exec(text);
+    if (m) {
+      const n = Number(m[1]);
+      if (n >= 1024 && n <= 65535) return n;
+    }
+  }
+  return 0;
+}
+
+function readEnvPort(dir) {
+  for (const name of [".env.local", ".env"]) {
+    const p = path.join(dir, name);
+    try {
+      if (!fs.existsSync(p)) continue;
+      const txt = fs.readFileSync(p, "utf8").slice(0, 8192);
+      const m = /^\s*PORT\s*=\s*["']?(\d{2,5})["']?/m.exec(txt);
+      if (m) {
+        const n = Number(m[1]);
+        if (n >= 1024 && n <= 65535) return n;
+      }
+    } catch {}
+  }
+  return 0;
+}
+
+function findProjectPython(dir) {
+  const candidates = process.platform === "win32"
+    ? [
+        path.join(dir, ".venv", "Scripts", "python.exe"),
+        path.join(dir, "venv", "Scripts", "python.exe")
+      ]
+    : [
+        path.join(dir, ".venv", "bin", "python"),
+        path.join(dir, "venv", "bin", "python")
+      ];
+  for (const c of candidates) {
+    if (fs.existsSync(c)) return c;
+  }
+  return "python";
+}
+
+function detectNodeStack(cur) {
+  const pkgPath = path.join(cur, "package.json");
+  if (!fs.existsSync(pkgPath)) return null;
+  let pkg;
+  try {
+    pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  } catch {
+    return null;
+  }
+  const scripts = pkg.scripts || {};
+  const chosenScript = ["dev", "start:dev", "serve", "start", "preview"].find(
+    (k) => typeof scripts[k] === "string" && scripts[k].trim().length > 0
+  );
+  // If package.json only declares dependencies (no runnable dev/start script), fall through to Python/YAML/etc.
+  if (!chosenScript) return null;
+
+  const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
+  const scriptVal = scripts[chosenScript];
+  const has = (f) => fs.existsSync(path.join(cur, f));
+
+  let fw = "Node.js";
+  let defaultPort = 3000;
+  let portStyle = "flag";
+  if (deps.next || has("next.config.ts") || has("next.config.mjs") || has("next.config.js")) {
+    fw = "Next.js";
+    defaultPort = 3000;
+  } else if (deps.vite || has("vite.config.ts") || has("vite.config.js") || has("vite.config.mjs")) {
+    fw = "Vite";
+    defaultPort = 5173;
+  } else if (deps.astro || has("astro.config.mjs") || has("astro.config.ts")) {
+    fw = "Astro";
+    defaultPort = 4321;
+  } else if (deps.nuxt || has("nuxt.config.ts") || has("nuxt.config.js")) {
+    fw = "Nuxt";
+    defaultPort = 3000;
+  } else if (deps["@sveltejs/kit"] || has("svelte.config.js")) {
+    fw = "SvelteKit";
+    defaultPort = 5173;
+  } else if (deps["@angular/cli"] || has("angular.json")) {
+    fw = "Angular";
+    defaultPort = 4200;
+  } else if (deps["@remix-run/dev"]) {
+    fw = "Remix";
+    defaultPort = 3000;
+  } else if (deps["react-scripts"]) {
+    fw = "Create React App";
+    defaultPort = 3000;
+    portStyle = "env";
+  } else if (deps.express || deps.fastify || deps.hono || deps["@nestjs/core"]) {
+    fw = "Node.js API";
+    defaultPort = 3000;
+    portStyle = "env";
+  }
+
+  const port = parsePortFromText(scriptVal) || readEnvPort(cur) || defaultPort;
+  const bin = "pnpm";
+  const args = [chosenScript];
+  const needsInstall = !fs.existsSync(path.join(cur, "node_modules"));
+
+  return {
+    isStatic: false,
+    family: "node",
+    projectDir: cur,
+    bin,
+    args,
+    command: `${bin} ${args.join(" ")}`,
+    port,
+    portStyle,
+    framework: `${fw} (${bin} ${chosenScript})`,
+    needsInstall,
+    installBin: bin,
+    installArgs: ["install"]
+  };
+}
+
+function parseStartCommandLine(rawCmd, cur, sourceLabel) {
+  const cmd = String(rawCmd || "").trim().replace(/^["']|["']$/g, "");
+  if (!cmd) return null;
+  const py = findProjectPython(cur);
+  const envPort = readEnvPort(cur);
+
+  // uvicorn server:app ...
+  const uvi = /^(?:python3?\s+-m\s+)?uvicorn\s+([a-zA-Z0-9_.-]+:[a-zA-Z0-9_]+)/i.exec(cmd);
+  if (uvi) {
+    const port = parsePortFromText(cmd) || envPort || 8000;
+    const args = ["-m", "uvicorn", uvi[1], "--host", "127.0.0.1", "--port", String(port)];
+    return {
+      isStatic: false,
+      family: "python",
+      projectDir: cur,
+      bin: py,
+      args,
+      command: `python ${args.join(" ")}`,
+      port,
+      portStyle: "uvicorn",
+      framework: `FastAPI / Uvicorn (${sourceLabel})`
+    };
+  }
+
+  // gunicorn module:app ... (on Windows translate ASGI/FastAPI to uvicorn or Flask to flask)
+  const guni = /^gunicorn\s+.*?([a-zA-Z0-9_.-]+:[a-zA-Z0-9_]+)/i.exec(cmd);
+  if (guni) {
+    const target = guni[1];
+    const port = parsePortFromText(cmd) || envPort || 8000;
+    if (/uvicorn/i.test(cmd) || fs.existsSync(path.join(cur, "requirements.txt")) && /fastapi|uvicorn|starlette/i.test(fs.readFileSync(path.join(cur, "requirements.txt"), "utf8"))) {
+      const args = ["-m", "uvicorn", target, "--host", "127.0.0.1", "--port", String(port)];
+      return {
+        isStatic: false,
+        family: "python",
+        projectDir: cur,
+        bin: py,
+        args,
+        command: `python ${args.join(" ")}`,
+        port,
+        portStyle: "uvicorn",
+        framework: `Python ASGI (${sourceLabel})`
+      };
+    }
+    const mod = target.split(":")[0];
+    const args = ["-m", "flask", "--app", mod, "run", "--host", "127.0.0.1", "--port", String(port)];
+    return {
+      isStatic: false,
+      family: "python",
+      projectDir: cur,
+      bin: py,
+      args,
+      command: `python ${args.join(" ")}`,
+      port,
+      portStyle: "flask",
+      framework: `Flask (${sourceLabel})`
+    };
+  }
+
+  // streamlit run file.py
+  const st = /^(?:python3?\s+-m\s+)?streamlit\s+run\s+([a-zA-Z0-9_./-]+\.py)/i.exec(cmd);
+  if (st) {
+    const port = parsePortFromText(cmd) || 8501;
+    const args = ["-m", "streamlit", "run", st[1], "--server.port", String(port)];
+    return {
+      isStatic: false,
+      family: "python",
+      projectDir: cur,
+      bin: py,
+      args,
+      command: `python ${args.join(" ")}`,
+      port,
+      portStyle: "streamlit",
+      framework: `Streamlit (${sourceLabel})`
+    };
+  }
+
+  // python server.py / app.py
+  const pyRun = /^(?:python3?|py)\s+([a-zA-Z0-9_./-]+\.py)\b/i.exec(cmd);
+  if (pyRun && fs.existsSync(path.join(cur, pyRun[1]))) {
+    const port = parsePortFromText(cmd) || envPort || 8000;
+    const args = [pyRun[1]];
+    return {
+      isStatic: false,
+      family: "python",
+      projectDir: cur,
+      bin: py,
+      args,
+      command: `python ${pyRun[1]}`,
+      port,
+      portStyle: "env",
+      framework: `Python (${sourceLabel})`
+    };
+  }
+
+  // node server.js / index.js
+  const nodeRun = /^node\s+([a-zA-Z0-9_./-]+\.(?:m?js|cjs))\b/i.exec(cmd);
+  if (nodeRun && fs.existsSync(path.join(cur, nodeRun[1]))) {
+    const port = parsePortFromText(cmd) || envPort || 3000;
+    const args = [nodeRun[1]];
+    return {
+      isStatic: false,
+      family: "node",
+      projectDir: cur,
+      bin: "node",
+      args,
+      command: `node ${nodeRun[1]}`,
+      port,
+      portStyle: "env",
+      framework: `Node.js (${sourceLabel})`
+    };
+  }
+
+  return null;
+}
+
+function detectYamlOrProcfileStack(cur) {
+  // 1. render.yaml / render.yml
+  for (const name of ["render.yaml", "render.yml"]) {
+    const p = path.join(cur, name);
+    if (!fs.existsSync(p)) continue;
+    try {
+      const txt = fs.readFileSync(p, "utf8");
+      const m = /^\s*startCommand\s*:\s*(.+)$/m.exec(txt);
+      if (m) {
+        const parsed = parseStartCommandLine(m[1], cur, name);
+        if (parsed) return parsed;
+      }
+    } catch {}
+  }
+
+  // 2. Procfile
+  const procfile = path.join(cur, "Procfile");
+  if (fs.existsSync(procfile)) {
+    try {
+      const txt = fs.readFileSync(procfile, "utf8");
+      const m = /^\s*web\s*:\s*(.+)$/m.exec(txt);
+      if (m) {
+        const parsed = parseStartCommandLine(m[1], cur, "Procfile");
+        if (parsed) return parsed;
+      }
+    } catch {}
+  }
+
+  return null;
+}
+
+function detectPythonStack(cur) {
+  const py = findProjectPython(cur);
+  const envPort = readEnvPort(cur);
+
+  if (fs.existsSync(path.join(cur, "manage.py"))) {
+    const port = envPort || 8000;
+    const args = ["manage.py", "runserver", `127.0.0.1:${port}`];
+    return {
+      isStatic: false,
+      family: "python",
+      projectDir: cur,
+      bin: py,
+      args,
+      command: `python ${args.join(" ")}`,
+      port,
+      portStyle: "django",
+      framework: "Django"
+    };
+  }
+
+  const pyCandidates = [
+    "server.py",
+    "main.py",
+    "app.py",
+    "api.py",
+    "run.py",
+    "wsgi.py",
+    "asgi.py",
+    "backend.py",
+    path.join("app", "main.py"),
+    path.join("src", "main.py"),
+    path.join("backend", "main.py"),
+    path.join("backend", "server.py")
+  ];
+
+  for (const rel of pyCandidates) {
+    const full = path.join(cur, rel);
+    if (!fs.existsSync(full)) continue;
+    let src = "";
+    try {
+      src = fs.readFileSync(full, "utf8").slice(0, 20000);
+    } catch {
+      continue;
+    }
+    const modName = rel.replace(/\.py$/i, "").replace(/[\\/]+/g, ".");
+
+    // FastAPI / Starlette / Litestar -> uvicorn
+    const asgiMatch = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(?:FastAPI|Starlette|Litestar)\s*\(/.exec(src);
+    if (asgiMatch) {
+      const varName = asgiMatch[1];
+      const portMatch = /uvicorn\.run\([\s\S]{0,200}?port\s*=\s*(\d{2,5})/.exec(src);
+      const port = (portMatch ? Number(portMatch[1]) : 0) || envPort || 8000;
+      const args = ["-m", "uvicorn", `${modName}:${varName}`, "--host", "127.0.0.1", "--port", String(port)];
+      return {
+        isStatic: false,
+        family: "python",
+        projectDir: cur,
+        bin: py,
+        args,
+        command: `python ${args.join(" ")}`,
+        port,
+        portStyle: "uvicorn",
+        framework: "FastAPI / Uvicorn"
+      };
+    }
+
+    // Flask
+    const flaskMatch = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*Flask\s*\(/.exec(src);
+    if (flaskMatch) {
+      const portMatch = /\.run\([\s\S]{0,160}?port\s*=\s*(\d{2,5})/.exec(src);
+      const port = (portMatch ? Number(portMatch[1]) : 0) || envPort || 5000;
+      const args = ["-m", "flask", "--app", `${modName}:${flaskMatch[1]}`, "run", "--host", "127.0.0.1", "--port", String(port)];
+      return {
+        isStatic: false,
+        family: "python",
+        projectDir: cur,
+        bin: py,
+        args,
+        command: `python ${args.join(" ")}`,
+        port,
+        portStyle: "flask",
+        framework: "Flask"
+      };
+    }
+
+    // Streamlit
+    if (/\b(?:import\s+streamlit|from\s+streamlit)\b/.test(src)) {
+      const port = envPort || 8501;
+      const args = ["-m", "streamlit", "run", rel, "--server.port", String(port)];
+      return {
+        isStatic: false,
+        family: "python",
+        projectDir: cur,
+        bin: py,
+        args,
+        command: `python ${args.join(" ")}`,
+        port,
+        portStyle: "streamlit",
+        framework: "Streamlit"
+      };
+    }
+
+    // Gradio
+    if (/\b(?:import\s+gradio|from\s+gradio)\b/.test(src)) {
+      const port = envPort || 7860;
+      return {
+        isStatic: false,
+        family: "python",
+        projectDir: cur,
+        bin: py,
+        args: [rel],
+        command: `python ${rel}`,
+        port,
+        portStyle: "env",
+        framework: "Gradio"
+      };
+    }
+
+    // Generic runnable Python web server
+    if (/if\s+__name__\s*==\s*["']__main__["']/.test(src) && /(?:http\.server|HTTPServer|aiohttp|tornado|bottle|sanic|uvicorn\.run)/i.test(src)) {
+      const portMatch = /port\s*=\s*(\d{2,5})/i.exec(src);
+      const port = (portMatch ? Number(portMatch[1]) : 0) || envPort || 8000;
+      return {
+        isStatic: false,
+        family: "python",
+        projectDir: cur,
+        bin: py,
+        args: [rel],
+        command: `python ${rel}`,
+        port,
+        portStyle: "env",
+        framework: "Python Server"
+      };
+    }
+  }
+
+  return null;
+}
+
+function detectOtherStack(cur) {
+  const has = (f) => fs.existsSync(path.join(cur, f));
+  if (has("artisan") && has("composer.json")) {
+    return {
+      isStatic: false,
+      family: "php",
+      projectDir: cur,
+      bin: "php",
+      args: ["artisan", "serve", "--host=127.0.0.1", "--port=8000"],
+      command: "php artisan serve --host=127.0.0.1 --port=8000",
+      port: 8000,
+      portStyle: "laravel",
+      framework: "Laravel (PHP)"
+    };
+  }
+  if (has("index.php")) {
+    return {
+      isStatic: false,
+      family: "php",
+      projectDir: cur,
+      bin: "php",
+      args: ["-S", "127.0.0.1:8080"],
+      command: "php -S 127.0.0.1:8080",
+      port: 8080,
+      portStyle: "php",
+      framework: "PHP"
+    };
+  }
+  if (has("go.mod") && has("main.go")) {
+    const port = readEnvPort(cur) || 8080;
+    return {
+      isStatic: false,
+      family: "go",
+      projectDir: cur,
+      bin: "go",
+      args: ["run", "."],
+      command: "go run .",
+      port,
+      portStyle: "env",
+      framework: "Go"
+    };
+  }
+  if (has("Cargo.toml")) {
+    const port = readEnvPort(cur) || 8080;
+    return {
+      isStatic: false,
+      family: "rust",
+      projectDir: cur,
+      bin: "cargo",
+      args: ["run"],
+      command: "cargo run",
+      port,
+      portStyle: "env",
+      framework: "Rust"
+    };
+  }
+  if (has("Gemfile") && has(path.join("bin", "rails"))) {
+    return {
+      isStatic: false,
+      family: "ruby",
+      projectDir: cur,
+      bin: "rails",
+      args: ["server", "-p", "3000"],
+      command: "rails server -p 3000",
+      port: 3000,
+      portStyle: "rails",
+      framework: "Ruby on Rails"
+    };
+  }
+  if (has("docker-compose.yml") || has("docker-compose.yaml") || has("compose.yaml")) {
+    return {
+      isStatic: false,
+      family: "docker",
+      projectDir: cur,
+      bin: "docker",
+      args: ["compose", "up"],
+      command: "docker compose up",
+      port: 3000,
+      portStyle: "env",
+      framework: "Docker Compose"
+    };
+  }
+  return null;
+}
+
 function autoDetectDirectoryServer(startDir, walkParents = true) {
-  let cur = startDir;
-  const maxDepth = walkParents ? 2 : 0;
+  let cur = path.resolve(startDir);
+  const homeDir = path.resolve(os.homedir()).toLowerCase();
+  const maxDepth = walkParents ? 6 : 0;
+
   for (let depth = 0; depth <= maxDepth; depth++) {
-    const has = (f) => fs.existsSync(path.join(cur, f));
-    if (has("package.json")) {
-      try {
-        const pkg = JSON.parse(fs.readFileSync(path.join(cur, "package.json"), "utf8"));
-        const scripts = pkg.scripts || {};
-        const deps = { ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) };
-        const port = deps.vite ? 5173 : deps.astro ? 4321 : 3000;
-        if (scripts.dev) return { isStatic: false, projectDir: cur, command: "pnpm dev", port, framework: "Node.js (pnpm dev)" };
-        if (scripts.start) return { isStatic: false, projectDir: cur, command: "pnpm start", port, framework: "Node.js (pnpm start)" };
-      } catch {}
-    }
-    if (has("manage.py")) return { isStatic: false, projectDir: cur, command: "python manage.py runserver", port: 8000, framework: "Django" };
-    if (has("main.py") && (has("requirements.txt") || has("pyproject.toml"))) {
-      return { isStatic: false, projectDir: cur, command: "uvicorn main:app --reload", port: 8000, framework: "FastAPI / Python" };
-    }
-    if (has("app.py")) return { isStatic: false, projectDir: cur, command: "python app.py", port: 5000, framework: "Python App" };
-    if (has("index.php")) return { isStatic: false, projectDir: cur, command: "php -S 127.0.0.1:8080", port: 8080, framework: "PHP" };
-    if (has("docker-compose.yml") || has("docker-compose.yaml") || has("compose.yaml")) {
-      return { isStatic: false, projectDir: cur, command: "docker compose up", port: 3000, framework: "Docker Compose" };
-    }
+    if (cur.toLowerCase() === homeDir) break;
+    const isGitRoot = fs.existsSync(path.join(cur, ".git"));
+
+    const nodeMatch = detectNodeStack(cur);
+    if (nodeMatch) return nodeMatch;
+
+    const yamlMatch = detectYamlOrProcfileStack(cur);
+    if (yamlMatch) return yamlMatch;
+
+    const pyMatch = detectPythonStack(cur);
+    if (pyMatch) return pyMatch;
+
+    const otherMatch = detectOtherStack(cur);
+    if (otherMatch) return otherMatch;
+
+    if (isGitRoot) break;
     const parent = path.dirname(cur);
     if (!parent || parent === cur) break;
     cur = parent;
   }
-  return { isStatic: true, projectDir: startDir, command: "python -m http.server 8080", port: 8080, framework: "Static Live Server" };
+
+  return {
+    isStatic: true,
+    family: "static",
+    projectDir: path.resolve(startDir),
+    bin: "python",
+    args: ["-m", "http.server", "8080", "--bind", "127.0.0.1"],
+    command: "python -m http.server 8080",
+    port: 8080,
+    portStyle: "http_server",
+    framework: "Static Live Server"
+  };
 }
 
+function isPortOpen(port, host = "127.0.0.1", timeoutMs = 350) {
+  return new Promise((resolve) => {
+    const sock = net.createConnection({ port: Number(port), host });
+    let done = false;
+    const finish = (val) => {
+      if (done) return;
+      done = true;
+      try { sock.destroy(); } catch {}
+      resolve(val);
+    };
+    sock.setTimeout(timeoutMs);
+    sock.once("connect", () => finish(true));
+    sock.once("timeout", () => finish(false));
+    sock.once("error", () => finish(false));
+  });
+}
+
+async function findFreePort(startPort) {
+  let p = Number(startPort) || 8080;
+  for (let i = 0; i < 40; i++) {
+    if (!(await isPortOpen(p, "127.0.0.1", 200))) return p;
+    p++;
+  }
+  return startPort;
+}
+
+function applyPortOverride(bin, args, portStyle, newPort) {
+  const nextArgs = [...args];
+  const pStr = String(newPort);
+  if (portStyle === "uvicorn" || portStyle === "flask") {
+    const idx = nextArgs.indexOf("--port");
+    if (idx >= 0 && idx + 1 < nextArgs.length) nextArgs[idx + 1] = pStr;
+    else nextArgs.push("--port", pStr);
+  } else if (portStyle === "streamlit") {
+    const idx = nextArgs.indexOf("--server.port");
+    if (idx >= 0 && idx + 1 < nextArgs.length) nextArgs[idx + 1] = pStr;
+    else nextArgs.push("--server.port", pStr);
+  } else if (portStyle === "django") {
+    const idx = nextArgs.indexOf("runserver");
+    if (idx >= 0 && idx + 1 < nextArgs.length) nextArgs[idx + 1] = `127.0.0.1:${pStr}`;
+    else nextArgs.push(`127.0.0.1:${pStr}`);
+  } else if (portStyle === "php") {
+    const idx = nextArgs.indexOf("-S");
+    if (idx >= 0 && idx + 1 < nextArgs.length) nextArgs[idx + 1] = `127.0.0.1:${pStr}`;
+  } else if (portStyle === "laravel") {
+    const idx = nextArgs.findIndex((a) => a.startsWith("--port="));
+    if (idx >= 0) nextArgs[idx] = `--port=${pStr}`;
+    else nextArgs.push(`--port=${pStr}`);
+  } else if (portStyle === "http_server") {
+    const idx = nextArgs.indexOf("http.server");
+    if (idx >= 0 && idx + 1 < nextArgs.length) nextArgs[idx + 1] = pStr;
+  } else if (portStyle === "flag") {
+    const idx = nextArgs.indexOf("--port");
+    if (idx >= 0 && idx + 1 < nextArgs.length) nextArgs[idx + 1] = pStr;
+    else nextArgs.push("--port", pStr);
+  } else if (portStyle === "rails") {
+    const idx = nextArgs.indexOf("-p");
+    if (idx >= 0 && idx + 1 < nextArgs.length) nextArgs[idx + 1] = pStr;
+  }
+  return nextArgs;
+}
+
+function runCommandAsync(bin, args, cwd, timeoutMs = 180000) {
+  return new Promise((resolve) => {
+    const useShell = process.platform === "win32" && /^(pnpm|npm|npx|rails)$/i.test(path.basename(bin));
+    const child = spawn(bin, args, {
+      cwd,
+      shell: useShell,
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => {
+      try { child.kill(); } catch {}
+      resolve({ code: 1, out, err: err + "\nTimed out." });
+    }, timeoutMs);
+    child.stdout.on("data", (d) => { out = (out + d.toString("utf8")).slice(-8000); });
+    child.stderr.on("data", (d) => { err = (err + d.toString("utf8")).slice(-8000); });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({ code: 1, out, err: e.message });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: code ?? 1, out, err });
+    });
+  });
+}
+
+const runningServers = new Map();
+
 function openBrowser(url) {
-  const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
-  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  if (!url || !/^https?:\/\//i.test(url)) return;
+  const cmd = process.platform === "win32" ? "explorer.exe" : process.platform === "darwin" ? "open" : "xdg-open";
+  const args = [url];
   try {
-    spawn(cmd, args, { detached: true, stdio: "ignore" }).unref();
+    spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).unref();
   } catch {}
 }
 
@@ -507,47 +1126,201 @@ const server = http.createServer((req, res) => {
   if (req.method === "POST" && req.url === "/launch") {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });
-    req.on("end", () => {
+    req.on("end", async () => {
       try {
         const parsed = JSON.parse(body || "{}");
         let targetDir = parsed.cwd && fs.existsSync(parsed.cwd) ? path.resolve(parsed.cwd) : DEFAULT_CWD;
-        let command = parsed.command;
-        let port = parsed.port || 8080;
-        let framework = parsed.framework || "";
-        if (parsed.autoDetect || !command) {
-          const detected = autoDetectDirectoryServer(targetDir, true);
-          command = detected.command;
-          port = detected.port;
-          framework = detected.framework;
+        let detected = null;
+        if (parsed.autoDetect || !parsed.command) {
+          detected = autoDetectDirectoryServer(targetDir, true);
           if (detected.projectDir) targetDir = detected.projectDir;
         }
-        if (!ALLOWED_COMMANDS.has(command)) {
+
+        let bin = detected?.bin || "";
+        let args = detected?.args ? [...detected.args] : [];
+        let port = Number(detected?.port || parsed.port) || 8080;
+        let framework = detected?.framework || parsed.framework || "Live Server";
+        const isStatic = detected ? Boolean(detected.isStatic) : false;
+        const portStyle = detected?.portStyle || "env";
+
+        if (!bin && parsed.command) {
+          const parts = String(parsed.command).trim().split(/\s+/);
+          bin = parts[0] || "";
+          args = parts.slice(1);
+        }
+
+        if (!isSafeCommand(bin, args)) {
           res.writeHead(400, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: false, error: `Command not allowlisted: ${command}` }));
+          res.end(JSON.stringify({ ok: false, error: `Command not allowlisted: ${bin} ${args.join(" ")}` }));
           return;
         }
-        const [bin, ...args] = command.split(" ");
-        const child = spawn(bin, args, {
-          cwd: targetDir,
-          shell: process.platform === "win32",
-          detached: true,
-          stdio: "ignore"
-        });
-        child.unref();
 
-        const entryPath = parsed.entryFile ? `/${encodeURIComponent(parsed.entryFile)}` : "";
-        const rawSlug = (parsed.entryFile ? parsed.entryFile.replace(/\.[^.]+$/, "") : path.basename(targetDir)) || "site";
-        const hostSlug = rawSlug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "site";
-        const openUrl = `http://${hostSlug}.localhost:${Number(port) || 8080}${entryPath}`;
-        if (!parsed.noBrowserOpen) {
-          setTimeout(() => openBrowser(openUrl), 1600);
+        // Project hostname slug ALWAYS comes from the project root folder, NEVER from an inner page filename
+        const rawSlug = path.basename(targetDir) || "site";
+        const hostSlug = rawSlug.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/g, "") || "site";
+        // Only append entryFile for pure static HTML sites; dynamic apps (FastAPI, Next.js, Vite, Django) open at "/"
+        const entryPath = (isStatic && parsed.entryFile && /\.html?$/i.test(parsed.entryFile))
+          ? `/${encodeURIComponent(parsed.entryFile)}`
+          : "";
+
+        const dirKey = targetDir.toLowerCase();
+        const existing = runningServers.get(dirKey);
+        if (existing && (await isPortOpen(existing.port, "127.0.0.1", 300))) {
+          const openUrl = `http://${hostSlug}.localhost:${existing.port}${entryPath}`;
+          if (!parsed.noBrowserOpen) openBrowser(openUrl);
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            ok: true,
+            reused: true,
+            command: existing.command,
+            framework: existing.framework,
+            cwd: targetDir,
+            port: existing.port,
+            url: openUrl
+          }));
+          return;
         }
 
-        // Brief wait so the spawned server binds its port before Chrome opens the tab
-        setTimeout(() => {
+        // If preferred port is already occupied by another process, pick a free port and override
+        if (await isPortOpen(port, "127.0.0.1", 250)) {
+          const freePort = await findFreePort(port + 1);
+          if (freePort !== port) {
+            port = freePort;
+            args = applyPortOverride(bin, args, portStyle, port);
+          }
+        }
+
+        // Auto-install Node dependencies if node_modules is missing (e.g. freshly cloned repo)
+        if (detected?.needsInstall && detected.installBin) {
+          const installRes = await runCommandAsync(detected.installBin, detected.installArgs || ["install"], targetDir, 180000);
+          if (installRes.code !== 0) {
+            res.writeHead(500, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({
+              ok: false,
+              error: `Dependency install failed (${detected.installBin} install): ${(installRes.err || installRes.out).trim().slice(-300)}`
+            }));
+            return;
+          }
+        }
+
+        const commandStr = `${path.basename(bin)} ${args.join(" ")}`.trim();
+        const useShell = process.platform === "win32" && /^(pnpm|npm|npx|rails)$/i.test(path.basename(bin));
+        const childEnv = { ...process.env, PORT: String(port) };
+        const child = spawn(bin, args, {
+          cwd: targetDir,
+          env: childEnv,
+          shell: useShell,
+          windowsHide: true,
+          detached: false,
+          stdio: ["ignore", "pipe", "pipe"]
+        });
+
+        let logBuf = "";
+        let exited = false;
+        let exitCode = null;
+        let detectedLivePort = port;
+        const captureOutput = (chunk) => {
+          const text = chunk.toString("utf8");
+          logBuf = (logBuf + text).slice(-6000);
+          const m = /https?:\/\/(?:127\.0\.0\.1|localhost|0\.0\.0\.0|\[::1\]):(\d{2,5})/i.exec(text);
+          if (m) {
+            const p = Number(m[1]);
+            if (p >= 1024 && p <= 65535) detectedLivePort = p;
+          }
+        };
+        child.stdout?.on("data", captureOutput);
+        child.stderr?.on("data", captureOutput);
+        child.on("error", (err) => {
+          exited = true;
+          exitCode = 1;
+          logBuf += `\nSpawn error: ${err.message}`;
+        });
+        child.on("exit", (code) => {
+          exited = true;
+          exitCode = code;
+          const curEntry = runningServers.get(dirKey);
+          if (curEntry && curEntry.pid === child.pid) runningServers.delete(dirKey);
+        });
+
+        // Poll until server actually accepts TCP connections (up to 35s) or fail fast if process crashes
+        let ready = false;
+        const deadline = Date.now() + 35000;
+        while (Date.now() < deadline) {
+          if (exited) break;
+          if (await isPortOpen(detectedLivePort, "127.0.0.1", 250)) {
+            ready = true;
+            break;
+          }
+          if (detectedLivePort !== port && (await isPortOpen(port, "127.0.0.1", 250))) {
+            detectedLivePort = port;
+            ready = true;
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 250));
+        }
+
+        if (!ready) {
+          const errMsg = exited
+            ? `Server exited (code ${exitCode}): ${logBuf.trim().slice(-320) || commandStr}`
+            : `Server did not bind port ${detectedLivePort} within 35s: ${logBuf.trim().slice(-320) || commandStr}`;
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: errMsg, command: commandStr, framework, cwd: targetDir }));
+          return;
+        }
+
+        runningServers.set(dirKey, {
+          pid: child.pid,
+          child,
+          port: detectedLivePort,
+          command: commandStr,
+          framework,
+          cwd: targetDir
+        });
+
+        const openUrl = `http://${hostSlug}.localhost:${detectedLivePort}${entryPath}`;
+        if (!parsed.noBrowserOpen) {
+          openBrowser(openUrl);
+        }
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          ok: true,
+          command: commandStr,
+          framework,
+          cwd: targetDir,
+          port: detectedLivePort,
+          pid: child.pid,
+          url: openUrl
+        }));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/stop-server") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      try {
+        const { cwd } = JSON.parse(body || "{}");
+        const key = cwd ? path.resolve(cwd).toLowerCase() : "";
+        const entry = key ? runningServers.get(key) : null;
+        if (entry?.pid) {
+          if (process.platform === "win32") {
+            spawn("taskkill", ["/PID", String(entry.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+          } else {
+            try { process.kill(entry.pid); } catch {}
+          }
+          runningServers.delete(key);
           res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true, command, framework, cwd: targetDir, url: openUrl }));
-        }, 900);
+          res.end(JSON.stringify({ ok: true, stopped: entry.cwd, pid: entry.pid }));
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, stopped: null }));
       } catch (err) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: false, error: err.message }));
@@ -635,7 +1408,7 @@ async function startOrReuseAdPurgeMirror(rawUrl) {
   }
 
   const hostPart = u.hostname.replace(/^www\./i, "").split(".")[0] || "site";
-  const hostSlug = hostPart.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "site";
+  const hostSlug = hostPart.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32).replace(/-+$/g, "") || "site";
 
   let boundPort = nextMirrorPort++;
   let mirrorOrigin = `http://${hostSlug}.localhost:${boundPort}`;

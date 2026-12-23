@@ -2396,7 +2396,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       let entryFile = "";
 
       if (rawUrl.startsWith("file:///")) {
-        const decoded = decodeURIComponent(rawUrl.replace(/^file:\/\/\//i, "")).replace(/\//g, "\\");
+        const cleanFileUrl = rawUrl.replace(/[?#].*$/, "").replace(/^file:\/\/\//i, "");
+        const decoded = decodeURIComponent(cleanFileUrl).replace(/\//g, "\\");
         const lastSlash = decoded.lastIndexOf("\\");
         if (lastSlash > 0) {
           localDir = decoded.slice(0, lastSlash);
@@ -2404,22 +2405,30 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
       }
 
-      setStatus("Booting Live Server...");
+      setStatus("Detecting stack & booting Live Server...");
+      let daemonReached = false;
       try {
         const res = await fetch("http://127.0.0.1:47821/launch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ cwd: localDir, entryFile, url: rawUrl, autoDetect: true, noBrowserOpen: true })
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.url) {
-            await chrome.tabs.create({ url: data.url });
-            setStatus(`Live Server (${data.framework || "HTTP"}): ${data.url}`, "ok");
-            return;
-          }
+        daemonReached = true;
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.ok && data?.url) {
+          await chrome.tabs.create({ url: data.url });
+          setStatus(`Live Server (${data.framework || "HTTP"}): ${data.url}`, "ok");
+          return;
+        }
+        if (data?.error) {
+          setStatus(`Live Server failed: ${data.error}`, "err");
+          return;
         }
       } catch {}
+      if (daemonReached) {
+        setStatus("Live Server failed to start. Check project dependencies.", "err");
+        return;
+      }
 
       // Daemon offline: NEVER download a .bat file — copy the exact 1-line start command and tell the user how to run it
       const runCmd = localDir

@@ -139,11 +139,13 @@
             port: info.port,
             cwd: info.cwd || "",
             entryFile: info.entryFile || "",
+            autoDetect: true,
             url: location.href
           })
         });
         if (res.ok) {
-          btn.textContent = `Running :${info.port}`;
+          const data = await res.json().catch(() => null);
+          btn.textContent = `Running :${data?.port || info.port}`;
           setTimeout(() => toast.remove(), 3000);
           return;
         }
@@ -163,7 +165,8 @@
 
   function getLocalFolderAndFile() {
     if (location.protocol !== "file:") return { cwd: "", entryFile: "" };
-    const decoded = decodeURIComponent(location.href.replace(/^file:\/\/\//i, "")).replace(/\//g, "\\");
+    const cleanFileUrl = location.href.replace(/[?#].*$/, "").replace(/^file:\/\/\//i, "");
+    const decoded = decodeURIComponent(cleanFileUrl).replace(/\//g, "\\");
     const lastSlash = decoded.lastIndexOf("\\");
     if (lastSlash <= 0) return { cwd: "", entryFile: "" };
     return { cwd: decoded.slice(0, lastSlash), entryFile: decoded.slice(lastSlash + 1) };
