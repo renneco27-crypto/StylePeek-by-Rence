@@ -2406,15 +2406,20 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
 
       setStatus("Detecting stack & booting Live Server...");
-      let daemonReached = false;
-      try {
+      const tryLaunch = async () => {
         const res = await fetch("http://127.0.0.1:47821/launch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ cwd: localDir, entryFile, url: rawUrl, autoDetect: true, noBrowserOpen: true })
         });
-        daemonReached = true;
         const data = await res.json().catch(() => null);
+        return { res, data };
+      };
+
+      let daemonReached = false;
+      try {
+        const { res, data } = await tryLaunch();
+        daemonReached = true;
         if (res.ok && data?.ok && data?.url) {
           await chrome.tabs.create({ url: data.url });
           setStatus(`Live Server (${data.framework || "HTTP"}): ${data.url}`, "ok");
@@ -2425,17 +2430,45 @@ document.addEventListener("DOMContentLoaded", async () => {
           return;
         }
       } catch {}
+
+      // If daemon was asleep, auto-wake via stylepeek-daemon://start and retry automatically
+      if (!daemonReached) {
+        setStatus("Waking StylePeek daemon...");
+        try {
+          const wakeTab = await chrome.tabs.create({ url: "stylepeek-daemon://start", active: false });
+          for (let i = 0; i < 8; i++) {
+            await new Promise((r) => setTimeout(r, 350));
+            try {
+              const h = await fetch("http://127.0.0.1:47821/health");
+              if (h.ok) { daemonReached = true; break; }
+            } catch {}
+          }
+          if (wakeTab?.id) chrome.tabs.remove(wakeTab.id).catch(() => {});
+          if (daemonReached) {
+            setStatus("Detecting stack & booting Live Server...");
+            const { res, data } = await tryLaunch();
+            if (res.ok && data?.ok && data?.url) {
+              await chrome.tabs.create({ url: data.url });
+              setStatus(`Live Server (${data.framework || "HTTP"}): ${data.url}`, "ok");
+              return;
+            }
+            if (data?.error) {
+              setStatus(`Live Server failed: ${data.error}`, "err");
+              return;
+            }
+          }
+        } catch {}
+      }
+
       if (daemonReached) {
         setStatus("Live Server failed to start. Check project dependencies.", "err");
         return;
       }
 
-      // Daemon offline: NEVER download a .bat file — copy the exact 1-line start command and tell the user how to run it
-      const runCmd = localDir
-        ? `cd /d "${localDir}" && python -m http.server 8080`
-        : `node "C:\\Users\\yuze2\\Desktop\\StylePeek-by-Rence-master\\tools\\sp_local_daemon.mjs"`;
+      // Daemon still offline: copy PowerShell-safe daemon start command (never cmd.exe 'cd /d && python -m http.server')
+      const runCmd = `node "C:\\Users\\yuze2\\Desktop\\StylePeek-by-Rence-master\\tools\\sp_local_daemon.mjs"`;
       try { await navigator.clipboard.writeText(runCmd); } catch {}
-      setStatus("Live Server bridge offline. Start command copied — paste in terminal to run!", "err");
+      setStatus("StylePeek daemon offline. Start command copied — paste in PowerShell, then click Live Server again!", "err");
     } catch (e) {
       setStatus(`Live server error: ${e.message || e}`, "err");
     }
