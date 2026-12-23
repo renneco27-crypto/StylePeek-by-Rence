@@ -114,8 +114,8 @@
         : `· X: ${Math.round(r.left + (window.scrollX || 0))} Y: ${Math.round(r.top + (window.scrollY || 0))}`;
       const isLocked = el.getAttribute("data-sp-container-locked") === "true";
       const clickHint = stage === "top"
-        ? "Click tag to move to bottom"
-        : "Click tag to hide temporarily (reappears after selecting another element)";
+        ? "Click tag to move to bottom · Right-click to copy selector"
+        : "Click tag to hide temporarily · Right-click to copy selector";
 
       const elLocked = el.getAttribute("data-sp-locked") === "true";
       const lockIconHtml = elLocked ? `<span style="color:#FBBF24 !important;margin-right:3px !important;" title="Locked (Ctrl+\` to unlock)">🔒</span>` : "";
@@ -163,6 +163,23 @@
           if (window.spPlayKeyClick) window.spPlayKeyClick(150);
           if (window.showToast) window.showToast("Tag hidden — select another element then re-select to show again");
         }
+      });
+
+      // Right-click on the tag pill copies its full selector/name to clipboard
+      selectBadge.querySelector("#sp-badge-hide-trigger")?.addEventListener("contextmenu", e => {
+        e.preventDefault(); e.stopPropagation();
+        if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+        const targetEl = state.selectedEl || el;
+        const selectorText = window.getElementSelector
+          ? window.getElementSelector(targetEl)
+          : `${tagStr}${idStr}${clsStr}`;
+        if (typeof window.copyToClipboard === "function") {
+          window.copyToClipboard(selectorText);
+        } else if (navigator.clipboard && selectorText) {
+          navigator.clipboard.writeText(selectorText).catch(() => {});
+        }
+        if (window.spPlayKeyClick) window.spPlayKeyClick(240);
+        if (window.showToast) window.showToast(`Copied: ${selectorText}`);
       });
 
       selectBadge.querySelector("#sp-badge-btn-lock-pct")?.addEventListener("click", async e => {
