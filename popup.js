@@ -2391,6 +2391,81 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
+  /* ── Obfuscate Local Project Copy (.git Parent Folder -> <folder>-obfuscated, Zero-LLM) ── */
+  document.getElementById("btnObfuscateProject")?.addEventListener("click", async () => {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (!tab) throw new Error("No active tab");
+      const rawUrl = tab.url || "";
+      let localDir = "";
+
+      if (rawUrl.startsWith("file:///")) {
+        const cleanFileUrl = rawUrl.replace(/[?#].*$/, "").replace(/^file:\/\/\//i, "");
+        const decoded = decodeURIComponent(cleanFileUrl).replace(/\//g, "\\");
+        const lastSlash = decoded.lastIndexOf("\\");
+        if (lastSlash > 0) localDir = decoded.slice(0, lastSlash);
+      }
+
+      setStatus("Locating .git project root & obfuscating copy...");
+      const tryObfuscate = async () => {
+        const res = await fetch("http://127.0.0.1:47821/obfuscate-project", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ cwd: localDir, url: rawUrl, preset: "balanced", openFolder: true })
+        });
+        const data = await res.json().catch(() => null);
+        return { res, data };
+      };
+
+      let daemonReached = false;
+      try {
+        const { res, data } = await tryObfuscate();
+        daemonReached = true;
+        if (res.ok && data?.ok) {
+          const outName = (data.outputDir || "").split(/[\\/]/).pop() || "obfuscated";
+          setStatus(`Obfuscated copy ready: ${outName} (${data.foundGit ? ".git root" : "project folder"})`, "ok");
+          return;
+        }
+        if (data?.error) {
+          setStatus(`Obfuscate failed: ${data.error}`, "err");
+          return;
+        }
+      } catch {}
+
+      if (!daemonReached) {
+        setStatus("Waking StylePeek daemon...");
+        try {
+          const wakeTab = await chrome.tabs.create({ url: "stylepeek-daemon://start", active: false });
+          for (let i = 0; i < 8; i++) {
+            await new Promise((r) => setTimeout(r, 350));
+            try {
+              const h = await fetch("http://127.0.0.1:47821/health");
+              if (h.ok) { daemonReached = true; break; }
+            } catch {}
+          }
+          if (wakeTab?.id) chrome.tabs.remove(wakeTab.id).catch(() => {});
+          if (daemonReached) {
+            setStatus("Locating .git project root & obfuscating copy...");
+            const { res, data } = await tryObfuscate();
+            if (res.ok && data?.ok) {
+              const outName = (data.outputDir || "").split(/[\\/]/).pop() || "obfuscated";
+              setStatus(`Obfuscated copy ready: ${outName}`, "ok");
+              return;
+            }
+            if (data?.error) {
+              setStatus(`Obfuscate failed: ${data.error}`, "err");
+              return;
+            }
+          }
+        } catch {}
+      }
+
+      setStatus("StylePeek local daemon is not running. Run tools/install_autostart.ps1 once.", "err");
+    } catch (e) {
+      setStatus(`Obfuscate error: ${e.message || e}`, "err");
+    }
+  });
+
   /* ── Open Live Server (Auto-Detect package.json / Python / PHP / Static HTML) ── */
   document.getElementById("btnOpenLiveServer")?.addEventListener("click", async () => {
     try {

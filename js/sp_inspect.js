@@ -39,7 +39,7 @@
   /* ── Event Freezing & Host Guard ── */
   function shouldGuardHostEvent(e) {
     if (!state.isEnabled) return false;
-    if (!state.activeToolMode || state.activeToolMode === "off") return false;
+    if (!state.activeToolMode || state.activeToolMode === "off" || state.activeToolMode === "draw") return false;
     if (window.isOwn && window.isOwn(e.target)) return false;
     if (SP.activeEditingNode && (SP.activeEditingNode === e.target || SP.activeEditingNode.contains(e.target))) return false;
     return true;
@@ -638,7 +638,7 @@
     window.addEventListener("mousemove", e => {
       if (!state.isEnabled || isResizing || SP.isDragging) return;
       ensureInspectAttached();
-      if (!state.activeToolMode || state.activeToolMode === "off" || state.selectedEl) {
+      if (!state.activeToolMode || state.activeToolMode === "off" || state.activeToolMode === "draw" || state.selectedEl) {
         if (hoverBox) hoverBox.style.display = "none";
         if (hoverLbl) hoverLbl.style.display = "none";
         return;
@@ -688,7 +688,7 @@
     document.addEventListener("dblclick", e => {
       if (!state.isEnabled || (window.isOwn && window.isOwn(e.target))) return;
       if (SP.activeEditingNode && (SP.activeEditingNode === e.target || SP.activeEditingNode.contains(e.target))) return;
-      if (!state.activeToolMode || state.activeToolMode === "off" || state.activeToolMode === "delete") return;
+      if (!state.activeToolMode || state.activeToolMode === "off" || state.activeToolMode === "delete" || state.activeToolMode === "draw") return;
       const target = (window.visbugPickElement ? window.visbugPickElement(e.clientX, e.clientY) : null) || e.target;
       if (!target || (window.isPageRootOrFullWrapper && window.isPageRootOrFullWrapper(target))) return;
       if (typeof window.startInlineTextEdit === "function") {
@@ -703,7 +703,7 @@
     document.addEventListener("click", e => {
       if (!state.isEnabled || (window.isOwn && window.isOwn(e.target))) return;
       if (SP.activeEditingNode && (SP.activeEditingNode === e.target || SP.activeEditingNode.contains(e.target))) return;
-      if (!state.activeToolMode || state.activeToolMode === "off") return;
+      if (!state.activeToolMode || state.activeToolMode === "off" || state.activeToolMode === "draw") return;
 
       e.preventDefault();
       e.stopPropagation();

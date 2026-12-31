@@ -92,6 +92,8 @@
         "js/sp_transform.js",
         "js/sp_inspect.js",
         "js/sp_scroll_pinpoint.js",
+        "dist/polygon-clipping.min.js",
+        "js/sp_draw_pinpoint.js",
         "js/sp_recorder.js",
         "js/sp_media_curator.js",
         "js/sp_design_md.js",

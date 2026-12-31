@@ -728,6 +728,35 @@
             </select>
           </div>
         </div>
+
+        <div class="field-group">
+          <h3>Backend API &amp; Server-Driven UI (Python / TypeScript / PHP / Any JSON API)</h3>
+          <div class="field">
+            <label for="cfgBackendApiUrl">JSON Backend API Base URL (Optional)</label>
+            <input type="url" id="cfgBackendApiUrl" placeholder="https://api.myapp.com (FastAPI, Express/Hono, Laravel/PHP, Supabase)">
+          </div>
+          <div class="field">
+            <label for="cfgBackendTemplate">Include Ready-to-Run JSON SDUI Backend Starter in ZIP</label>
+            <select id="cfgBackendTemplate">
+              <option value="none" selected>None (My app already fetches its own JSON API)</option>
+              <option value="python-fastapi">Python (FastAPI) + Safe Local JSON SDUI Renderer</option>
+              <option value="typescript-hono">TypeScript (Node / Hono) + Safe Local JSON SDUI Renderer</option>
+              <option value="php-json">PHP (Plain / Laravel JSON) + Safe Local JSON SDUI Renderer</option>
+              <option value="divkit-json">DivKit-Style JSON Schema Example + Local Renderer</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
+            <h3 style="margin:0;">Store Compliance Scanner (Zero-LLM · Acorn AST)</h3>
+            <button type="button" id="btnRunComplianceScan" class="btn-secondary">Scan Page Now</button>
+          </div>
+          <div style="font-size:12px;color:#71717A;margin-bottom:10px;line-height:1.45;">
+            Detects Play Store &amp; Apple Guideline 2.5.2 risks using Acorn JS AST + MIME rules: flags remote <code>&lt;script&gt;</code>, <code>eval()</code>, and remote HTML fetches while approving safe JSON APIs.
+          </div>
+          <div id="complianceReportBox" style="display:none;border-radius:9px;border:1px solid #E2DFD5;background:#FAF9F6;padding:10px 12px;font-size:12px;line-height:1.45;"></div>
+        </div>
       </section>
 
       <!-- 2. BRANDING -->
@@ -1198,6 +1227,8 @@
   </div>
 
   <script src="dist/jszip.min.js"></script>
+  <script src="dist/acorn.min.js"></script>
+  <script src="js/sp_compliance_scanner.js"></script>
   <script src="js/sp_security_plan.js"></script>
   <script src="js/sp_android_export.js"></script>
   <script src="android-studio.js"></script>

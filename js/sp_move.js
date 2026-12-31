@@ -428,7 +428,7 @@
       if (!state.activeToolMode || state.activeToolMode === "off") return;
       if (e.button !== undefined && e.button !== 0) return;
 
-      if (state.activeToolMode === "delete" || state.activeToolMode === "resize" || state.activeToolMode === "add") return;
+      if (state.activeToolMode === "delete" || state.activeToolMode === "resize" || state.activeToolMode === "add" || state.activeToolMode === "draw") return;
 
       const pick = visbugPickElement(clientX, clientY) || target;
       if (isPageRootOrFullWrapper(pick)) return;

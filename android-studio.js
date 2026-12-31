@@ -539,6 +539,10 @@
         customPluginToken: $("cfgCustomPluginToken")?.value.trim() || ""
       },
       googleServicesJson: $("cfgGoogleServices").value,
+      backend: {
+        apiUrl: $("cfgBackendApiUrl")?.value.trim() || "",
+        template: $("cfgBackendTemplate")?.value || "none"
+      },
       security: {
         buildType: $("cfgBuildType")?.value || "release",
         devName: $("cfgDevName")?.value.trim() || "StylePeek Developer",
@@ -789,4 +793,92 @@
 
   $("btnDownloadAndroidZip").addEventListener("click", () => runAndroidBuild(false));
   $("btnDownloadZipOnly")?.addEventListener("click", () => runAndroidBuild(true));
+
+  /* ── Zero-LLM Store Compliance Scanner (Acorn AST + Live Network MIME) ── */
+  function escapeHtml(s) {
+    return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function renderComplianceReport(report) {
+    const box = $("complianceReportBox");
+    if (!box || !report) return;
+    box.style.display = "block";
+
+    const badgeColor = report.status === "fail" ? "#DC2626" : report.status === "warn" ? "#D97706" : "#15803D";
+    const badgeBg = report.status === "fail" ? "#FEE2E2" : report.status === "warn" ? "#FEF3C7" : "#DCFCE7";
+    const badgeLabel = report.status === "fail" ? "HIGH RISK" : report.status === "warn" ? "WARNINGS" : "STORE-READY";
+
+    let html = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+      <strong style="color:${badgeColor};background:${badgeBg};padding:2px 8px;border-radius:999px;font-size:11px;">${badgeLabel}</strong>
+      <span style="font-family:var(--font-mono);font-size:11px;color:#3F3F46;">${escapeHtml(report.summaryText)}</span>
+    </div>`;
+
+    if (report.findings.length) {
+      html += `<div style="display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;">`;
+      report.findings.slice(0, 25).forEach((f) => {
+        const col = f.severity === "red" ? "#DC2626" : f.severity === "amber" ? "#B45309" : "#15803D";
+        const tag = f.severity === "red" ? "RED" : f.severity === "amber" ? "WARN" : "SAFE";
+        html += `<div style="border-left:3px solid ${col};padding:4px 8px;background:#FFFFFF;border-radius:4px;">
+          <div style="font-size:11.5px;font-weight:700;color:${col};">[${tag}] ${escapeHtml(f.rule)} <span style="font-weight:400;color:#71717A;">(${escapeHtml(f.file)}${f.line ? `:${f.line}` : ""})</span></div>
+          <div style="font-size:11.5px;color:#18181B;">${escapeHtml(f.message)}</div>
+          ${f.snippet ? `<div style="font-family:var(--font-mono);font-size:10.5px;color:#52525B;margin-top:2px;word-break:break-all;">${escapeHtml(f.snippet)}</div>` : ""}
+        </div>`;
+      });
+      html += `</div>`;
+    }
+    box.innerHTML = html;
+  }
+
+  async function runStoreComplianceScan() {
+    const btn = $("btnRunComplianceScan");
+    const box = $("complianceReportBox");
+    if (!window.spComplianceScanner || !box) return;
+    if (btn) btn.disabled = true;
+    box.style.display = "block";
+    box.innerHTML = `<span style="color:#71717A;">Scanning HTML, JS AST (Acorn), and network resources...</span>`;
+
+    try {
+      const targetUrl = ($("cfgTargetUrl")?.value || "").trim();
+      const allFindings = [];
+
+      if (isLocalPcUrl(targetUrl)) {
+        const resp = await fetch(targetUrl).catch(() => null);
+        if (resp && resp.ok) {
+          const html = await resp.text();
+          allFindings.push(...window.spComplianceScanner.scanHtmlSource(html, targetUrl.split("/").pop() || "index.html"));
+        }
+      } else if (sourceTabId && typeof chrome !== "undefined" && chrome.scripting) {
+        const [{ result } = {}] = await chrome.scripting.executeScript({
+          target: { tabId: sourceTabId },
+          func: () => {
+            const resources = (performance.getEntriesByType("resource") || []).map((e) => ({
+              url: e.name,
+              contentType: e.contentType || "",
+              initiatorType: e.initiatorType || ""
+            }));
+            return {
+              html: "<!DOCTYPE html>\n" + document.documentElement.outerHTML,
+              resources
+            };
+          }
+        }).catch(() => [{}]);
+
+        if (result?.html) {
+          allFindings.push(...window.spComplianceScanner.scanHtmlSource(result.html, "index.html"));
+        }
+        if (result?.resources) {
+          allFindings.push(...window.spComplianceScanner.scanLiveResources(result.resources));
+        }
+      }
+
+      const report = window.spComplianceScanner.summarizeFindings(allFindings);
+      renderComplianceReport(report);
+    } catch (e) {
+      box.innerHTML = `<span style="color:#DC2626;">Scan failed: ${escapeHtml(e.message || e)}</span>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  $("btnRunComplianceScan")?.addEventListener("click", runStoreComplianceScan);
 })();

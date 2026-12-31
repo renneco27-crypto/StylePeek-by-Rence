@@ -171,8 +171,7 @@
       <button class="sp-dock-btn" data-tool="move" title="Move & Drag Any Layer (M)">${SP_ICONS.move}</button>
       <button class="sp-dock-btn" data-tool="resize" title="Stretch / Resize Element (S)">${SP_ICONS.resize}</button>
       <button class="sp-dock-btn add-btn" data-tool="add" id="sp-dock-add" title="Add Element or Picture (A)">${SP_ICONS.plus}</button>
-      <button class="sp-dock-btn" data-tool="style" title="Colors & Style Inspector (C)">${SP_ICONS.palette}</button>
-      <button class="sp-dock-btn" data-tool="palette" id="sp-dock-palette" title="Website Color Palette Picker (P)">${SP_ICONS.dropper}</button>
+      <button class="sp-dock-btn" data-tool="draw" id="sp-dock-draw" title="Freehand Draw &amp; Spatial AI Shape Pinpoint (F)">${SP_ICONS.draw}</button>
       <button class="sp-dock-btn" data-tool="delete" title="Delete Element (D)">${SP_ICONS.trash}</button>
       <button class="sp-dock-btn undo-btn" id="sp-dock-undo" title="Undo Last Action (Ctrl+Z)">${SP_ICONS.undo}</button>
       <div class="sp-dock-sep"></div>
@@ -468,6 +467,12 @@
     } else if (mode === "palette") {
       showToast("Website Color Palette active");
       if (typeof window.openPaletteModal === "function") window.openPaletteModal();
+    } else if (mode === "draw") {
+      closeAllPopups();
+      if (typeof window.spActivateDrawMode === "function") window.spActivateDrawMode();
+    }
+    if (mode !== "draw" && typeof window.spDeactivateDrawMode === "function" && SP.drawPinpoint?.isActive?.()) {
+      window.spDeactivateDrawMode(false);
     }
   }
 
@@ -499,51 +504,71 @@
   function initDraggableDock() {
     const handle = root.querySelector("#sp-dock-handle");
     let isDraggingDock = false, dockOffsetX = 0, dockOffsetY = 0;
+    let dragStartX = 0, dragStartY = 0, pendingDrag = false, suppressNextClick = false;
 
-    function startDockDrag(e) {
-      if (isMobileTaskbarMode) return;
-      if (e.button !== undefined && e.button !== 0) return;
+    function beginDockDrag(clientX, clientY) {
       isDraggingDock = true;
       const rect = sidebarDock.getBoundingClientRect();
-      dockOffsetX = e.clientX - rect.left;
-      dockOffsetY = e.clientY - rect.top;
-      sidebarDock.style.right = "auto";
-      sidebarDock.style.bottom = "auto";
-      sidebarDock.style.left = rect.left + "px";
-      sidebarDock.style.top = rect.top + "px";
+      dockOffsetX = clientX - rect.left;
+      dockOffsetY = clientY - rect.top;
+      sidebarDock.style.setProperty("right", "auto", "important");
+      sidebarDock.style.setProperty("bottom", "auto", "important");
+      sidebarDock.style.setProperty("left", `${rect.left}px`, "important");
+      sidebarDock.style.setProperty("top", `${rect.top}px`, "important");
       if (handle) handle.style.cursor = "grabbing";
-      e.preventDefault();
-      e.stopPropagation();
     }
 
-    if (handle) {
-      handle.addEventListener("mousedown", startDockDrag);
-    }
-    // Also allow dragging from the dock frame/padding itself (outside buttons)
-    sidebarDock.addEventListener("mousedown", e => {
-      if (e.target === sidebarDock) startDockDrag(e);
+    // Grabbing the top handle starts dragging immediately; dragging anywhere on the dock (>5px) also moves it
+    sidebarDock.addEventListener("pointerdown", e => {
+      if (isMobileTaskbarMode) return;
+      if (e.button !== undefined && e.button !== 0) return;
+      e.stopPropagation();
+      const onHandle = handle && (e.target === handle || handle.contains(e.target));
+      if (onHandle || e.target === sidebarDock) {
+        beginDockDrag(e.clientX, e.clientY);
+        e.preventDefault();
+      } else {
+        pendingDrag = true;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+      }
     });
 
-    window.addEventListener("mousemove", e => {
+    sidebarDock.addEventListener("click", e => {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    window.addEventListener("pointermove", e => {
+      if (pendingDrag && !isDraggingDock) {
+        if (Math.hypot(e.clientX - dragStartX, e.clientY - dragStartY) >= 6) {
+          pendingDrag = false;
+          suppressNextClick = true;
+          beginDockDrag(dragStartX, dragStartY);
+        }
+      }
       if (!isDraggingDock) return;
       const dockW = sidebarDock.offsetWidth || 54;
       const dockH = sidebarDock.offsetHeight || 200;
       const maxX = Math.max(8, window.innerWidth - dockW - 8);
-      // Keep at least the top handle + first buttons reachable even on shorter viewports
-      const effectiveH = Math.min(dockH, Math.max(80, window.innerHeight - 96));
-      const maxY = Math.max(8, window.innerHeight - effectiveH - 8);
+      const maxY = Math.max(8, window.innerHeight - Math.min(dockH, window.innerHeight - 48) - 8);
       const newX = Math.max(8, Math.min(maxX, e.clientX - dockOffsetX));
       const newY = Math.max(8, Math.min(maxY, e.clientY - dockOffsetY));
-      sidebarDock.style.left = newX + "px";
-      sidebarDock.style.top = newY + "px";
+      sidebarDock.style.setProperty("left", `${newX}px`, "important");
+      sidebarDock.style.setProperty("top", `${newY}px`, "important");
     }, true);
 
-    window.addEventListener("mouseup", () => {
+    window.addEventListener("pointerup", () => {
+      pendingDrag = false;
       if (isDraggingDock) {
         isDraggingDock = false;
         if (handle) handle.style.cursor = "grab";
+        setTimeout(() => { suppressNextClick = false; }, 50);
       }
-    });
+    }, true);
   }
 
   /* ── Dock Buttons Setup ── */
@@ -566,6 +591,15 @@
           syncDockUI("inspect");
           showToast("Delete mode off");
           return;
+        }
+
+        if (tool === "draw" && state.activeToolMode === "draw") {
+          if (typeof window.spDeactivateDrawMode === "function") window.spDeactivateDrawMode(false);
+          return;
+        }
+
+        if (tool !== "draw" && typeof window.spDeactivateDrawMode === "function" && SP.drawPinpoint?.isActive?.()) {
+          window.spDeactivateDrawMode(false);
         }
 
         state.activeToolMode = tool;
@@ -600,6 +634,9 @@
           } else {
             if (typeof window.openPaletteModal === "function") window.openPaletteModal();
           }
+        } else if (tool === "draw") {
+          closeAllPopups();
+          if (typeof window.spActivateDrawMode === "function") window.spActivateDrawMode();
         } else if (tool === "delete") {
           showToast("Delete mode active — click any element to delete (Ctrl+Z to undo)");
         }
@@ -679,6 +716,10 @@
     }
 
     if (e.key === "Escape") {
+      if (SP.drawPinpoint && typeof SP.drawPinpoint.isActive === "function" && SP.drawPinpoint.isActive()) {
+        SP.drawPinpoint.deactivate(false);
+        return;
+      }
       if (codeModal && codeModal.style.display !== "none") {
         if (typeof window.closeCodeModal === "function") window.closeCodeModal();
         return;
@@ -706,6 +747,9 @@
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
+      if (SP.drawPinpoint?.isActive?.() && typeof window.spUndoDrawStroke === "function" && window.spUndoDrawStroke()) {
+        return;
+      }
       if (typeof window.performUndo === "function") window.performUndo();
       return;
     }
@@ -797,6 +841,9 @@
     } else if (e.key.toLowerCase() === "s") {
       e.preventDefault();
       turnOnStylePeek("resize");
+    } else if (e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      turnOnStylePeek("draw");
     } else if (e.key.toLowerCase() === "c") {
       e.preventDefault();
       turnOnStylePeek("style");

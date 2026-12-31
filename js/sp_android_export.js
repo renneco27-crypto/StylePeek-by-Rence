@@ -1335,6 +1335,135 @@ pause
       outZip.file("android/app/src/main/assets/public/sp_guard.js", buildSpGuardLoaderJs());
     }
 
+    // 3c. Backend-Agnostic JSON Server-Driven UI (SDUI) Bridge + Optional Starter Backend
+    const backendApiUrl = (cfg.backend?.apiUrl || "").trim();
+    const backendTemplate = cfg.backend?.template || "none";
+    if (backendApiUrl || backendTemplate !== "none") {
+      const sduiJs = `/* StylePeek Safe JSON Server-Driven UI (SDUI) Client — Zero eval(), Zero remote HTML */
+(function () {
+  window.STYLEPEEK_API_BASE = ${JSON.stringify(backendApiUrl)};
+  async function renderSdui(endpointPath, mountSelector) {
+    const base = (window.STYLEPEEK_API_BASE || "").replace(/\\/+$/, "");
+    const url = /^https?:\\/\\//i.test(endpointPath) ? endpointPath : (base + "/" + String(endpointPath || "").replace(/^\\/+/, ""));
+    const mount = typeof mountSelector === "string" ? document.querySelector(mountSelector) : mountSelector;
+    if (!url || !mount) return null;
+    const res = await fetch(url, { headers: { Accept: "application/json" } });
+    const ct = (res.headers.get("content-type") || "").toLowerCase();
+    if (!ct.includes("application/json")) {
+      throw new Error("[StylePeek SDUI] Blocked non-JSON response (" + ct + ") for Play/App Store compliance.");
+    }
+    const payload = await res.json();
+    const blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
+    mount.textContent = "";
+    blocks.forEach((b) => {
+      if (b.visible === false) return;
+      const card = document.createElement("div");
+      card.className = "sp-sdui-block sp-sdui-" + String(b.type || "card").replace(/[^a-z0-9_-]/gi, "");
+      if (b.style && typeof b.style === "object") {
+        Object.entries(b.style).forEach(([k, v]) => {
+          if (/^(background|color|padding|margin|borderRadius|fontSize|gap)$/.test(k)) card.style[k] = String(v);
+        });
+      }
+      if (b.image) {
+        const img = document.createElement("img");
+        img.src = String(b.image);
+        img.alt = String(b.title || "");
+        img.style.maxWidth = "100%";
+        card.appendChild(img);
+      }
+      if (b.title) {
+        const h = document.createElement("h3");
+        h.textContent = String(b.title);
+        card.appendChild(h);
+      }
+      if (b.body) {
+        const p = document.createElement("p");
+        p.textContent = String(b.body);
+        card.appendChild(p);
+      }
+      mount.appendChild(card);
+    });
+    return payload;
+  }
+  window.StylePeekSDUI = { render: renderSdui };
+})();
+`;
+      outZip.file("android/app/src/main/assets/public/sp_sdui.js", sduiJs);
+
+      if (backendTemplate === "python-fastapi") {
+        outZip.file("backend-starter/main.py", `from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+app = FastAPI(title="StylePeek JSON SDUI Backend")
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "POST"], allow_headers=["*"])
+
+@app.get("/api/ui/home")
+def get_home_blocks():
+    return {
+        "version": 1,
+        "blocks": [
+            {"type": "banner", "title": "Live Update from Python", "body": "Rendered locally from pure JSON (Play Store & Apple 2.5.2 safe).", "visible": True},
+            {"type": "card", "title": "Dynamic Card", "body": "Edit this JSON on your server to update the app without rebuilding.", "visible": True}
+        ]
+    }
+`);
+      } else if (backendTemplate === "typescript-hono") {
+        outZip.file("backend-starter/server.ts", `import { Hono } from "hono";
+import { cors } from "hono/cors";
+
+const app = new Hono();
+app.use("*", cors());
+
+app.get("/api/ui/home", (c) =>
+  c.json({
+    version: 1,
+    blocks: [
+      { type: "banner", title: "Live Update from TypeScript", body: "Rendered locally from pure JSON (Play Store & Apple 2.5.2 safe).", visible: true },
+      { type: "card", title: "Dynamic Card", body: "Edit this JSON on your server to update the app without rebuilding.", visible: true }
+    ]
+  })
+);
+
+export default app;
+`);
+      } else if (backendTemplate === "php-json") {
+        outZip.file("backend-starter/api.php", `<?php
+header("Content-Type: application/json; charset=utf-8");
+header("Access-Control-Allow-Origin: *");
+echo json_encode([
+  "version" => 1,
+  "blocks" => [
+    ["type" => "banner", "title" => "Live Update from PHP", "body" => "Rendered locally from pure JSON (Play Store & Apple 2.5.2 safe).", "visible" => true],
+    ["type" => "card", "title" => "Dynamic Card", "body" => "Edit this JSON on your server to update the app without rebuilding.", "visible" => true]
+  ]
+]);
+`);
+      } else if (backendTemplate === "divkit-json") {
+        outZip.file("backend-starter/divkit-sample.json", JSON.stringify({
+          log_id: "stylepeek_home",
+          states: [{
+            state_id: 0,
+            div: {
+              type: "container",
+              orientation: "vertical",
+              items: [
+                { type: "text", text: "Hello from DivKit-style JSON SDUI!", font_size: 18 },
+                { type: "text", text: "Works with Python, TypeScript, PHP, Go, or Supabase.", font_size: 14 }
+              ]
+            }
+          }]
+        }, null, 2));
+      }
+    }
+
+    // 3d. Run Zero-LLM Acorn AST Store-Compliance Audit on bundled assets
+    if (sourceWebZip && SP.complianceScanner && typeof SP.complianceScanner.scanSourceZip === "function") {
+      try {
+        const complianceReport = await SP.complianceScanner.scanSourceZip(sourceWebZip);
+        outZip.file("store-compliance-report.json", JSON.stringify(complianceReport, null, 2));
+      } catch {}
+    }
+
     // 4. Save stylepeek-app-config.json so user can re-import/edit later
     outZip.file("stylepeek-app-config.json", JSON.stringify({ ...cfg, packageId: pkgId }, null, 2));
 

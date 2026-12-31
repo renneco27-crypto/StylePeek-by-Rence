@@ -9,6 +9,9 @@ import { spawn, execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { fileURLToPath } from "node:url";
+
+const DAEMON_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const PORT = 47821;
 const DEFAULT_CWD = path.resolve(process.argv[2] || process.cwd());
@@ -540,6 +543,51 @@ function detectOtherStack(cur) {
     };
   }
   return null;
+}
+
+function findGitRoot(startDir) {
+  let cur = path.resolve(startDir);
+  const homeDir = path.resolve(os.homedir()).toLowerCase();
+  for (let depth = 0; depth <= 8; depth++) {
+    if (!cur || cur.toLowerCase() === homeDir) break;
+    if (fs.existsSync(path.join(cur, ".git"))) {
+      return { gitRoot: cur, foundGit: true };
+    }
+    const parent = path.dirname(cur);
+    if (!parent || parent === cur) break;
+    cur = parent;
+  }
+  const detected = autoDetectDirectoryServer(path.resolve(startDir), true);
+  return { gitRoot: detected.projectDir || path.resolve(startDir), foundGit: false };
+}
+
+function resolveDirFromRunningServersOrUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  if (/^file:\/\//i.test(rawUrl)) {
+    try {
+      const clean = rawUrl.replace(/[?#].*$/, "").replace(/^file:\/\/\//i, "");
+      const decoded = decodeURIComponent(clean).replace(/\//g, path.sep);
+      if (fs.existsSync(decoded)) {
+        return fs.statSync(decoded).isDirectory() ? decoded : path.dirname(decoded);
+      }
+    } catch {}
+  }
+  try {
+    const u = new URL(rawUrl);
+    const host = (u.hostname || "").toLowerCase();
+    const port = Number(u.port) || (u.protocol === "https:" ? 443 : 80);
+    if (host === "localhost" || host === "127.0.0.1" || host.endsWith(".localhost")) {
+      const slug = host.endsWith(".localhost") ? host.replace(/\.localhost$/, "") : "";
+      for (const [dirKey, srv] of runningServers.entries()) {
+        if (Number(srv.port) === port) return srv.cwd || dirKey;
+        if (slug) {
+          const dirSlug = path.basename(srv.cwd || dirKey).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+          if (dirSlug === slug) return srv.cwd || dirKey;
+        }
+      }
+    }
+  } catch {}
+  return "";
 }
 
 function autoDetectDirectoryServer(startDir, walkParents = true) {
@@ -1093,6 +1141,94 @@ const server = http.createServer((req, res) => {
 
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: true, buildDir, logPath, packageId }));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/locate-project") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      try {
+        const { cwd, url } = JSON.parse(body || "{}");
+        let startDir = cwd && fs.existsSync(cwd) ? path.resolve(cwd) : resolveDirFromRunningServersOrUrl(url);
+        if (!startDir || !fs.existsSync(startDir)) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Could not locate local project folder for this tab. Open a file:// or localhost dev server page." }));
+          return;
+        }
+        const { gitRoot, foundGit } = findGitRoot(startDir);
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, startDir, gitRoot, foundGit }));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
+  if (req.method === "POST" && req.url === "/obfuscate-project") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", async () => {
+      try {
+        const { cwd, url, preset = "balanced", openFolder = true } = JSON.parse(body || "{}");
+        let startDir = cwd && fs.existsSync(cwd) ? path.resolve(cwd) : resolveDirFromRunningServersOrUrl(url);
+        if (!startDir || !fs.existsSync(startDir)) {
+          res.writeHead(404, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "Could not locate local project folder for this tab. Open a file:// or StylePeek localhost dev server page first." }));
+          return;
+        }
+        const { gitRoot, foundGit } = findGitRoot(startDir);
+        const parentDir = path.dirname(gitRoot);
+        const folderName = path.basename(gitRoot);
+        const outputDir = path.join(parentDir, `${folderName}-obfuscated`);
+        const obfScript = path.join(DAEMON_DIR, "obfuscate_site.mjs");
+
+        if (!fs.existsSync(obfScript)) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: `Missing obfuscator script: ${obfScript}` }));
+          return;
+        }
+
+        const safePreset = ["fast", "balanced", "max"].includes(String(preset)) ? String(preset) : "balanced";
+        const result = await runCommandAsync(
+          process.execPath,
+          [obfScript, gitRoot, outputDir, `--preset=${safePreset}`],
+          parentDir,
+          240000
+        );
+
+        if (result.code !== 0) {
+          res.writeHead(500, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            ok: false,
+            error: (result.err || result.out || "Obfuscation failed").trim().slice(-320)
+          }));
+          return;
+        }
+
+        if (openFolder && process.platform === "win32") {
+          try {
+            const exp = spawn("explorer.exe", [outputDir], { detached: true, stdio: "ignore", windowsHide: true });
+            exp.unref();
+          } catch {}
+        }
+
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({
+          ok: true,
+          foundGit,
+          sourceDir: gitRoot,
+          outputDir,
+          preset: safePreset,
+          log: (result.out || "").trim().slice(-400)
+        }));
       } catch (err) {
         res.writeHead(500, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ ok: false, error: err.message }));
