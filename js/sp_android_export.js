@@ -240,6 +240,25 @@ body::-webkit-scrollbar {
   background: transparent !important;
 }`);
     }
+    // Always remove Android WebView's default light-blue tap/hold highlight box on every app
+    parts.push(`
+/* StylePeek Native App: Always Remove Android WebView Light-Blue Tap/Hold Highlight Flash */
+html, body, *, *::before, *::after {
+  -webkit-tap-highlight-color: transparent !important;
+  -webkit-tap-highlight-color: rgba(0, 0, 0, 0) !important;
+  -webkit-touch-callout: none !important;
+}
+a, button, [role="button"], [onclick], label, summary {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+  touch-action: manipulation;
+}
+a:focus:not(:focus-visible),
+button:focus:not(:focus-visible),
+[role="button"]:focus:not(:focus-visible),
+div:focus:not(:focus-visible) {
+  outline: none !important;
+}`);
     if (cfg.safeAreas !== false) {
       parts.push(`
 /* StylePeek Native App: Safe-Area Insets */
@@ -409,6 +428,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.MediaStore;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -438,7 +458,9 @@ import java.util.List;
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
+    private PermissionRequest pendingWebPermissionRequest;
     private static final int FILE_CHOOSER_REQ = 1001;
+    private static final int WEB_PERM_REQ = 2002;
     private static final String START_URL = "${startUrl}";
     private static final String INJECTED_CSS = "${injectedCss}";
     private static final String CUSTOM_JS = "${customJs}";
@@ -464,6 +486,33 @@ public class MainActivity extends AppCompatActivity {
             intent.putExtra(Intent.EXTRA_SUBJECT, title != null ? title : "");
             intent.putExtra(Intent.EXTRA_TEXT, (text != null ? text + " " : "") + (url != null ? url : ""));
             startActivity(Intent.createChooser(intent, "Share"));
+        }
+
+        @JavascriptInterface
+        public void requestPermission(String kind) {
+            if (kind == null) return;
+            runOnUiThread(() -> {
+                List<String> req = new ArrayList<>();
+                String k = kind.trim().toLowerCase();
+                if (k.equals("camera")) req.add(Manifest.permission.CAMERA);
+                else if (k.equals("microphone") || k.equals("mic") || k.equals("audio")) req.add(Manifest.permission.RECORD_AUDIO);
+                else if (k.equals("location") || k.equals("gps")) req.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                else if (k.equals("notifications") && Build.VERSION.SDK_INT >= 33) req.add(Manifest.permission.POST_NOTIFICATIONS);
+                else if (k.equals("photos") || k.equals("images") || k.equals("media")) {
+                    if (Build.VERSION.SDK_INT >= 33) req.add(Manifest.permission.READ_MEDIA_IMAGES);
+                    else req.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                } else if (k.equals("storage") || k.equals("files")) {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        req.add(Manifest.permission.READ_MEDIA_IMAGES);
+                        req.add(Manifest.permission.READ_MEDIA_VIDEO);
+                    } else {
+                        req.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+                    }
+                }
+                if (!req.isEmpty()) {
+                    ActivityCompat.requestPermissions(MainActivity.this, req.toArray(new String[0]), 2003);
+                }
+            });
         }
     }
 
@@ -535,18 +584,79 @@ public class MainActivity extends AppCompatActivity {
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
                 filePathCallback = callback;
                 try {
-                    Intent intent = params.createIntent();
+                    String[] accepts = params != null ? params.getAcceptTypes() : new String[0];
+                    boolean wantsMediaOnly = false;
+                    boolean wantsImageOnly = true;
+                    int nonEmpty = 0;
+                    if (accepts != null) {
+                        for (String raw : accepts) {
+                            if (raw == null || raw.trim().isEmpty()) continue;
+                            for (String tok : raw.split(",")) {
+                                String t = tok.trim().toLowerCase();
+                                if (t.isEmpty()) continue;
+                                nonEmpty++;
+                                boolean isImg = t.startsWith("image/") || t.matches("^\\.(png|jpe?g|webp|gif|bmp|heic|avif)$");
+                                boolean isVid = t.startsWith("video/") || t.matches("^\\.(mp4|webm|mov)$");
+                                if (isImg || isVid) {
+                                    wantsMediaOnly = true;
+                                    if (isVid) wantsImageOnly = false;
+                                } else {
+                                    wantsMediaOnly = false;
+                                    wantsImageOnly = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+
+                    Intent intent;
+                    // Android 13+ (API 33+): Use built-in System Photo Picker for image/video inputs (Zero storage permission needed!)
+                    if (Build.VERSION.SDK_INT >= 33 && nonEmpty > 0 && wantsMediaOnly) {
+                        intent = new Intent(MediaStore.ACTION_PICK_IMAGES);
+                        if (wantsImageOnly) intent.setType("image/*");
+                        if (params != null && params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                            intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit());
+                        }
+                    } else {
+                        intent = params != null ? params.createIntent() : new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    }
                     startActivityForResult(intent, FILE_CHOOSER_REQ);
                     return true;
                 } catch (Exception e) {
-                    filePathCallback = null;
-                    return false;
+                    try {
+                        Intent fallback = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        fallback.addCategory(Intent.CATEGORY_OPENABLE);
+                        fallback.setType("*/*");
+                        startActivityForResult(fallback, FILE_CHOOSER_REQ);
+                        return true;
+                    } catch (Exception e2) {
+                        filePathCallback = null;
+                        return false;
+                    }
                 }
             }
 
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
-                runOnUiThread(() -> request.grant(request.getResources()));
+                runOnUiThread(() -> {
+                    List<String> missing = new ArrayList<>();
+                    for (String res : request.getResources()) {
+                        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)
+                                && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+                            missing.add(Manifest.permission.CAMERA);
+                        }
+                        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(res)
+                                && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            missing.add(Manifest.permission.RECORD_AUDIO);
+                        }
+                    }
+                    if (missing.isEmpty()) {
+                        request.grant(request.getResources());
+                    } else {
+                        pendingWebPermissionRequest = request;
+                        ActivityCompat.requestPermissions(MainActivity.this, missing.toArray(new String[0]), WEB_PERM_REQ);
+                    }
+                });
             }
 
             @Override
@@ -612,8 +722,25 @@ public class MainActivity extends AppCompatActivity {
         ${cfg.permissions?.microphone ? `if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.RECORD_AUDIO);` : ""}
         ${cfg.permissions?.location ? `if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.ACCESS_FINE_LOCATION);` : ""}
         ${cfg.permissions?.notifications || cfg.plugins?.fcm || cfg.plugins?.oneSignal ? `if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.POST_NOTIFICATIONS);` : ""}
+        ${cfg.permissions?.storage ? `if (Build.VERSION.SDK_INT < 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);` : ""}
         if (!needed.isEmpty()) {
             ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), 2001);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == WEB_PERM_REQ && pendingWebPermissionRequest != null) {
+            boolean allGranted = grantResults != null && grantResults.length > 0;
+            if (grantResults != null) {
+                for (int r : grantResults) {
+                    if (r != PackageManager.PERMISSION_GRANTED) { allGranted = false; break; }
+                }
+            }
+            if (allGranted) pendingWebPermissionRequest.grant(pendingWebPermissionRequest.getResources());
+            else pendingWebPermissionRequest.deny();
+            pendingWebPermissionRequest = null;
         }
     }
 

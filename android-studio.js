@@ -841,11 +841,12 @@
       const targetUrl = ($("cfgTargetUrl")?.value || "").trim();
       const allFindings = [];
 
+      let scannedHtml = "";
       if (isLocalPcUrl(targetUrl)) {
         const resp = await fetch(targetUrl).catch(() => null);
         if (resp && resp.ok) {
-          const html = await resp.text();
-          allFindings.push(...window.spComplianceScanner.scanHtmlSource(html, targetUrl.split("/").pop() || "index.html"));
+          scannedHtml = await resp.text();
+          allFindings.push(...window.spComplianceScanner.scanHtmlSource(scannedHtml, targetUrl.split("/").pop() || "index.html"));
         }
       } else if (sourceTabId && typeof chrome !== "undefined" && chrome.scripting) {
         const [{ result } = {}] = await chrome.scripting.executeScript({
@@ -864,11 +865,41 @@
         }).catch(() => [{}]);
 
         if (result?.html) {
+          scannedHtml = result.html;
           allFindings.push(...window.spComplianceScanner.scanHtmlSource(result.html, "index.html"));
         }
         if (result?.resources) {
           allFindings.push(...window.spComplianceScanner.scanLiveResources(result.resources));
         }
+      }
+
+      // Auto-tick required Android permissions based on detected HTML/JS APIs (images -> System Photo Picker, other files -> External Storage, etc.)
+      if (scannedHtml && typeof window.spComplianceScanner.detectRequiredPermissions === "function") {
+        const det = window.spComplianceScanner.detectRequiredPermissions(scannedHtml, $("cfgCustomJs")?.value || "");
+        const map = [
+          ["permMedia", det.media],
+          ["permStorage", det.storage],
+          ["permCamera", det.camera],
+          ["permMic", det.microphone],
+          ["permLocation", det.location],
+          ["permNotifications", det.notifications],
+          ["permBluetooth", det.bluetooth],
+          ["permVibrate", det.vibrate]
+        ];
+        map.forEach(([id, needed]) => {
+          const cb = $(id);
+          if (cb && needed) cb.checked = true;
+        });
+        det.reasons.forEach((reason) => {
+          allFindings.push({
+            severity: "green",
+            rule: "auto-permission",
+            file: "Permissions Auto-Ticked",
+            line: 0,
+            message: reason,
+            snippet: ""
+          });
+        });
       }
 
       const report = window.spComplianceScanner.summarizeFindings(allFindings);
@@ -881,4 +912,6 @@
   }
 
   $("btnRunComplianceScan")?.addEventListener("click", runStoreComplianceScan);
+  // Auto-run once on studio open so permissions are pre-ticked automatically!
+  setTimeout(() => { runStoreComplianceScan().catch(() => {}); }, 600);
 })();

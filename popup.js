@@ -1043,12 +1043,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   const btnDetectTech = document.getElementById("btnDetectTech");
   const btnBuildAndroid = document.getElementById("btnBuildAndroid");
 
-  const autoScrollToggle = document.getElementById("autoScrollToggle");
-  const paginateSlidesToggle = document.getElementById("paginateSlidesToggle");
-  const treeCrawlToggle = document.getElementById("treeCrawlToggle");
-  const scrapeLinksToggle = document.getElementById("scrapeLinksToggle");
-  const keepScriptsToggle = document.getElementById("keepScriptsToggle");
-
   const pptxFileInput = document.getElementById("pptxFileInput");
   const zipFileInput = document.getElementById("zipFileInput");
   const parentFolderPicker = document.getElementById("parentFolderPicker");
@@ -1566,9 +1560,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       setStatus(sendToLivePowerPoint ? "Sending live DOM to PowerPoint Studio..." : "Compiling DOM boxes to .PPTX...");
 
       const exportOpts = {
-        autoScroll: autoScrollToggle?.checked ?? true,
-        paginateSlides: paginateSlidesToggle?.checked ?? true,
-        keepScripts: keepScriptsToggle?.checked ?? true,
+        autoScroll: true,
+        paginateSlides: true,
+        keepScripts: true,
         sendToLivePowerPoint
       };
 
@@ -1656,45 +1650,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  // Mode 3G: Per-tab Anti-Adblock Stealth (1.2s off-screen render + inert noop_ads.js stub + memory purge)
-  const btnToggleAdStealth = document.getElementById("btnToggleAdStealth");
-  const adStealthLabel = document.getElementById("adStealthLabel");
-  async function syncAdStealthUi() {
-    if (!btnToggleAdStealth || !adStealthLabel) return;
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return;
-      chrome.runtime.sendMessage({ action: "getAdStealthStatus", tabId: tab.id }, (resp) => {
-        if (chrome.runtime.lastError || !resp?.ok) return;
-        adStealthLabel.textContent = resp.stealth
-          ? "Anti-Adblock Stealth (1s Purge): ON"
-          : "Anti-Adblock Stealth (1s Purge): OFF";
-        btnToggleAdStealth.style.color = resp.stealth ? "#15803D" : "";
-      });
-    } catch {}
-  }
-  syncAdStealthUi();
-  btnToggleAdStealth?.addEventListener("click", async () => {
-    try {
-      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-      if (!tab?.id) return;
-      chrome.runtime.sendMessage({ action: "toggleAdStealth", tabId: tab.id }, (resp) => {
-        if (chrome.runtime.lastError || !resp?.ok) return;
-        adStealthLabel.textContent = resp.stealth
-          ? "Anti-Adblock Stealth (1s Purge): ON"
-          : "Anti-Adblock Stealth (1s Purge): OFF";
-        btnToggleAdStealth.style.color = resp.stealth ? "#15803D" : "";
-        setStatus(
-          resp.stealth
-            ? "Anti-Adblock Stealth ON — reload page to pass 'Disable Adblocker' checks with 1s purge"
-            : "Anti-Adblock Stealth OFF (strict blocking restored)",
-          "ok"
-        );
-      });
-    } catch {}
-  });
-
-  // Mode 3F: Strict per-tab Anti-Redirect & Pop-Under Lock (DNR + webNavigation + standard Navigation API)
+  // Combined Mode 3F + 3G: Single button toggles BOTH Anti-Redirect/Pop-Up Lock AND Anti-Adblock Stealth (1s purge)
   const btnToggleRedirectLock = document.getElementById("btnToggleRedirectLock");
   const redirectLockLabel = document.getElementById("redirectLockLabel");
   async function syncRedirectLockUi() {
@@ -1706,8 +1662,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         if (chrome.runtime.lastError || !resp?.ok) return;
         const cnt = resp.blockedCount ? ` (${resp.blockedCount} blocked)` : "";
         redirectLockLabel.textContent = resp.locked
-          ? `Lock Redirects & Pop-Ups: ON${cnt}`
-          : `Lock Redirects & Pop-Ups: OFF${cnt}`;
+          ? `Lock Redirects & Stealth: ON${cnt}`
+          : `Lock Redirects & Stealth: OFF${cnt}`;
         btnToggleRedirectLock.style.color = resp.locked ? "#15803D" : "";
       });
     } catch {}
@@ -1719,15 +1675,22 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (!tab?.id) return;
       chrome.runtime.sendMessage({ action: "toggleRedirectLock", tabId: tab.id }, (resp) => {
         if (chrome.runtime.lastError || !resp?.ok) return;
+        const desired = Boolean(resp.locked);
+        // Keep Anti-Adblock Stealth synced to the same ON/OFF state
+        chrome.runtime.sendMessage({ action: "getAdStealthStatus", tabId: tab.id }, (stResp) => {
+          if (!chrome.runtime.lastError && stResp?.ok && Boolean(stResp.stealth) !== desired) {
+            chrome.runtime.sendMessage({ action: "toggleAdStealth", tabId: tab.id });
+          }
+        });
         const cnt = resp.blockedCount ? ` (${resp.blockedCount} blocked)` : "";
-        redirectLockLabel.textContent = resp.locked
-          ? `Lock Redirects & Pop-Ups: ON${cnt}`
-          : `Lock Redirects & Pop-Ups: OFF${cnt}`;
-        btnToggleRedirectLock.style.color = resp.locked ? "#15803D" : "";
+        redirectLockLabel.textContent = desired
+          ? `Lock Redirects & Stealth: ON${cnt}`
+          : `Lock Redirects & Stealth: OFF${cnt}`;
+        btnToggleRedirectLock.style.color = desired ? "#15803D" : "";
         setStatus(
-          resp.locked
-            ? "Anti-Redirect Lock ON — pop-unders, cross-origin hijacks & clickjack overlays blocked on this tab"
-            : "Anti-Redirect Lock OFF (default DNR ad-redirect protection remains active)",
+          desired
+            ? "Redirects Locked + Anti-Adblock Stealth ON on this tab"
+            : "Redirects Lock & Anti-Adblock Stealth OFF",
           "ok"
         );
       });
@@ -1870,8 +1833,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Shared High-Fidelity Capture + Relative 3D Model (.GLB) ZIP Bundler
   async function exportSiteWithRelative3D(tab, forceZip = false) {
     const captureOpts = {
-      keepScripts: keepScriptsToggle?.checked ?? true,
-      autoScroll: autoScrollToggle?.checked ?? true,
+      keepScripts: true,
+      autoScroll: true,
       returnHtmlOnly: true
     };
     let res = await chrome.tabs.sendMessage(tab.id, { action: "captureViewport", options: captureOpts }).catch(() => null);
@@ -2044,8 +2007,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         action: "startBackgroundExport",
         tabId: tab.id,
         forceZip: false,
-        keepScripts: keepScriptsToggle?.checked ?? true,
-        autoScroll: autoScrollToggle?.checked ?? true
+        keepScripts: true,
+        autoScroll: true
       });
       if (!resp?.ok) throw new Error(resp?.error || "Could not start export");
     } catch (err) {
@@ -2062,8 +2025,8 @@ document.addEventListener("DOMContentLoaded", async () => {
         action: "startBackgroundExport",
         tabId: tab.id,
         forceZip: true,
-        keepScripts: keepScriptsToggle?.checked ?? true,
-        autoScroll: autoScrollToggle?.checked ?? true
+        keepScripts: true,
+        autoScroll: true
       });
       if (!resp?.ok) throw new Error(resp?.error || "Could not start ZIP export");
     } catch (err) {
@@ -2118,18 +2081,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  /* ── Designer & Dev Toolkit (React/Tailwind, GSAP .md, Craft Audit, Assets, Gemini Key) ── */
-  const geminiKeyInput = document.getElementById("geminiApiKeyInput");
-  if (geminiKeyInput && chrome?.storage?.local) {
-    chrome.storage.local.get(["sp_gemini_api_key"], (res) => {
-      if (res?.sp_gemini_api_key) geminiKeyInput.value = res.sp_gemini_api_key;
-    });
-    geminiKeyInput.addEventListener("change", () => {
-      chrome.storage.local.set({ sp_gemini_api_key: geminiKeyInput.value.trim() });
-      setStatus("Saved Gemini API key", "ok");
-    });
-  }
-
+  /* ── Designer & Dev Toolkit (React/Tailwind, GSAP .md, Craft Audit, Assets) ── */
   async function runPageToolkitFn(fnName, okMsg, closePopup = false) {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

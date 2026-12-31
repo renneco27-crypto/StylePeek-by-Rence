@@ -327,12 +327,116 @@
     return summarizeFindings(all);
   }
 
+  /* ── 5. Zero-LLM Auto-Detector for Required Android Permissions ── */
+  function detectRequiredPermissions(html = "", extraJs = "") {
+    const src = `${html || ""}\n${extraJs || ""}`;
+    const detected = {
+      media: false,
+      storage: false,
+      camera: false,
+      microphone: false,
+      location: false,
+      notifications: false,
+      bluetooth: false,
+      vibrate: false,
+      usesSystemPhotoPicker: false,
+      reasons: []
+    };
+
+    // Inspect <input type="file" ...> tags in HTML
+    const fileInputRe = /<input\b[^>]*\btype\s*=\s*["']?file["']?[^>]*>/gi;
+    let m;
+    while ((m = fileInputRe.exec(html || "")) !== null) {
+      const tag = m[0];
+      const acceptMatch = /\baccept\s*=\s*["']([^"']+)["']/i.exec(tag);
+      const hasCapture = /\bcapture\b/i.test(tag);
+      if (hasCapture) {
+        detected.camera = true;
+        detected.reasons.push('Camera: <input type="file" capture> detected');
+      }
+      if (!acceptMatch) {
+        // Unfiltered file input -> can pick PDFs, ZIPs, docs, etc. -> External Storage
+        detected.storage = true;
+        detected.reasons.push('Storage: unfiltered <input type="file"> accepts any file type');
+      } else {
+        const tokens = acceptMatch[1].split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+        const isImageOrVideoToken = (t) =>
+          t.startsWith("image/") || t.startsWith("video/") ||
+          /^\.(png|jpe?g|webp|gif|svg|avif|bmp|ico|heic|mp4|webm|mov)$/.test(t);
+        const anyMedia = tokens.some(isImageOrVideoToken);
+        const anyNonMedia = tokens.some((t) => !isImageOrVideoToken(t));
+        if (anyMedia) {
+          detected.media = true;
+          detected.usesSystemPhotoPicker = true;
+          detected.reasons.push(`Photos/Images: <input accept="${acceptMatch[1].slice(0, 48)}"> (uses Android 13+ System Photo Picker)`);
+        }
+        if (anyNonMedia) {
+          detected.storage = true;
+          detected.reasons.push(`External Files: <input accept="${acceptMatch[1].slice(0, 48)}"> requests non-image files`);
+        }
+      }
+      if (/\bwebkitdirectory\b/i.test(tag)) {
+        detected.storage = true;
+        detected.reasons.push("External Files: webkitdirectory folder upload detected");
+      }
+    }
+
+    // JS File System Access API & dynamic file inputs
+    if (/\b(showSaveFilePicker|showDirectoryPicker)\s*\(/.test(src)) {
+      detected.storage = true;
+      detected.reasons.push("External Files: File System Access API (save/directory picker) detected");
+    }
+    if (/\bshowOpenFilePicker\s*\(/.test(src)) {
+      if (/image\/|\.png|\.jpe?g|\.webp/i.test(src) && !/\.pdf|\.zip|\.csv|\.json|\.glb|\.txt|application\//i.test(src)) {
+        detected.media = true;
+        detected.usesSystemPhotoPicker = true;
+        detected.reasons.push("Photos/Images: showOpenFilePicker() for images detected");
+      } else {
+        detected.storage = true;
+        detected.reasons.push("External Files: showOpenFilePicker() for general files detected");
+      }
+    }
+
+    // Camera & Microphone (WebRTC getUserMedia, BarcodeDetector, SpeechRecognition)
+    if (/getUserMedia\s*\([^)]*video/i.test(src) || /\bBarcodeDetector\b/.test(src)) {
+      detected.camera = true;
+      detected.reasons.push("Camera: getUserMedia(video) / BarcodeDetector detected");
+    }
+    if (/getUserMedia\s*\([^)]*audio/i.test(src) || /\b(SpeechRecognition|webkitSpeechRecognition)\b/.test(src)) {
+      detected.microphone = true;
+      detected.reasons.push("Microphone: getUserMedia(audio) / SpeechRecognition detected");
+    }
+
+    // Geolocation, Notifications, Bluetooth, Vibrate
+    if (/navigator\.geolocation\b/.test(src)) {
+      detected.location = true;
+      detected.reasons.push("Location: navigator.geolocation detected");
+    }
+    if (/Notification\.requestPermission|PushManager|serviceWorker\.ready/.test(src) && /Notification|pushManager/i.test(src)) {
+      detected.notifications = true;
+      detected.reasons.push("Notifications: Web Notifications / Push API detected");
+    }
+    if (/navigator\.bluetooth\b/.test(src)) {
+      detected.bluetooth = true;
+      detected.reasons.push("Bluetooth: navigator.bluetooth detected");
+    }
+    if (/navigator\.vibrate\b/.test(src)) {
+      detected.vibrate = true;
+      detected.reasons.push("Vibrate: navigator.vibrate detected");
+    }
+
+    // Deduplicate reasons
+    detected.reasons = Array.from(new Set(detected.reasons));
+    return detected;
+  }
+
   SP.complianceScanner = {
     scanJsSource,
     scanHtmlSource,
     scanLiveResources,
     scanSourceZip,
-    summarizeFindings
+    summarizeFindings,
+    detectRequiredPermissions
   };
   window.spComplianceScanner = SP.complianceScanner;
 })();
