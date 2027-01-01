@@ -584,6 +584,36 @@
   updatePhoneSimulator();
   loadSimUrl();
 
+  let learnedNotifSchema = null;
+
+  $("btnLearnNotifSchema")?.addEventListener("click", async () => {
+    const statusEl = $("notifSchemaStatus");
+    const ep = ($("cfgNotifTestEndpoint")?.value || "/api/notifications/test").trim();
+    const base = resolveServerUrl();
+    const fullUrl = /^https?:\/\//i.test(ep) ? ep : `${base}/${ep.replace(/^\/+/, "")}`;
+    if (statusEl) {
+      statusEl.style.display = "block";
+      statusEl.textContent = `Probing ${fullUrl}...`;
+    }
+    try {
+      const resp = await fetch(fullUrl, { headers: { Accept: "application/json" }, cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const json = await resp.json();
+      const map = window.spComplianceScanner?.discoverNotificationSchemaFromSample?.(json);
+      if (!map || (!map.titleKey && !map.bodyKey)) throw new Error("No notification fields found in JSON");
+      learnedNotifSchema = { ...map, endpoint: fullUrl };
+      if (statusEl) {
+        statusEl.style.color = "#15803D";
+        statusEl.textContent = `Locked JSON schema: ${map.listPath ? map.listPath + "[]" : "root"}.{id:${map.idKey || "-"}, title:${map.titleKey || "-"}, body:${map.bodyKey || "-"}, logo:${map.logoKey || "-"}, img:${map.imageKey || "-"}}`;
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.style.color = "#DC2626";
+        statusEl.textContent = `Probe failed (${err.message || err}) — build will still use data-shape auto-mapping.`;
+      }
+    }
+  });
+
   /* ── Build & Download Android Project + 1-Click ADB Installer ── */
   function collectAppConfig() {
     return {
@@ -647,6 +677,7 @@
       biometricOnLaunch: $("cfgBiometricOnLaunch") ? $("cfgBiometricOnLaunch").checked : true,
       notifBackgroundOnly: $("cfgNotifBackgroundOnly") ? $("cfgNotifBackgroundOnly").checked : true,
       notifNativeOnly: Boolean($("cfgNotifNativeOnly")?.checked),
+      notifSchemaMap: learnedNotifSchema,
       backend: {
         apiUrl: ($("cfgBackendApiUrl")?.value || $("cfgPluginRenderUrl")?.value || "").trim(),
         template: $("cfgBackendTemplate")?.value || "none"

@@ -667,6 +667,117 @@
     }).filter((c) => c.title || c.body);
   }
 
+  /* ── 7. Canary / Probe-Based Recursive JSON-Path Notification Schema Discovery (Zero-AI) ── */
+  function discoverNotificationSchemaFromSample(payload, probe = {}) {
+    if (!payload || typeof payload !== "object") return null;
+    const norm = (v) => String(v || "").trim().toLowerCase();
+    const probeTitle = norm(probe.title);
+    const probeBody = norm(probe.body);
+
+    // Find the notification record object + listPath (supports root object, root array, or nested array like data.notifications)
+    let listPath = "";
+    let sampleObj = null;
+
+    function findCandidate(node, pathParts = []) {
+      if (sampleObj || !node || typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        const firstObj = node.find((x) => x && typeof x === "object" && !Array.isArray(x));
+        if (firstObj) {
+          if (probeTitle) {
+            const vals = Object.values(firstObj).map(norm);
+            if (vals.some((v) => v.includes(probeTitle))) {
+              listPath = pathParts.join(".");
+              sampleObj = firstObj;
+              return;
+            }
+          } else if (!sampleObj) {
+            listPath = pathParts.join(".");
+            sampleObj = firstObj;
+            return;
+          }
+        }
+        return;
+      }
+      if (probeTitle) {
+        const vals = Object.values(node).map((v) => (typeof v === "string" ? norm(v) : ""));
+        if (vals.some((v) => v && v.includes(probeTitle))) {
+          listPath = pathParts.join(".");
+          sampleObj = node;
+          return;
+        }
+      }
+      for (const [k, v] of Object.entries(node)) {
+        if (v && typeof v === "object") findCandidate(v, pathParts.concat(k));
+        if (sampleObj) return;
+      }
+    }
+
+    findCandidate(payload, []);
+    if (!sampleObj && !Array.isArray(payload)) sampleObj = payload;
+    if (!sampleObj) return null;
+
+    const entries = Object.entries(sampleObj);
+    const isIsoOrTime = (s) => /^\d{4}-\d{2}-\d{2}[T\s]/.test(s) || /^\d+\s*(s|m|h|d|min|hr)s?(\s+ago)?$/i.test(s) || /^just now$/i.test(s);
+    const isImgUrl = (s) => /^https?:\/\/.+\.(png|jpe?g|webp|gif|avif|ico)(\?.*)?$/i.test(s) || /\/storage\/v1\/object\/|data:image\//i.test(s);
+
+    let idKey = "";
+    let titleKey = "";
+    let bodyKey = "";
+    let logoKey = "";
+    let imageKey = "";
+    let unreadKey = "";
+    let actionsKey = "";
+
+    // Pass 1: Exact probe matches (100% deterministic canary lock)
+    if (probeTitle || probeBody) {
+      for (const [k, v] of entries) {
+        if (typeof v !== "string") continue;
+        const nv = norm(v);
+        if (probeTitle && !titleKey && nv.includes(probeTitle)) titleKey = k;
+        else if (probeBody && !bodyKey && nv.includes(probeBody)) bodyKey = k;
+      }
+    }
+
+    // Pass 2: Data-shape profiling (works even if column names are x1, x2, x3...)
+    const plainStrings = [];
+    const imgKeys = [];
+    for (const [k, v] of entries) {
+      if (!idKey && (typeof v === "number" || (typeof v === "string" && /^[0-9a-f-]{16,}$/i.test(v)))) {
+        if (/id$/i.test(k) || !idKey) idKey = k;
+      }
+      if (!unreadKey && (typeof v === "boolean" || v === 0 || v === 1)) {
+        if (/unread|read/i.test(k) || !unreadKey) unreadKey = k;
+      }
+      if (!actionsKey && Array.isArray(v) && v.length && typeof v[0] === "object") {
+        actionsKey = k;
+      }
+      if (typeof v === "string") {
+        const s = v.trim();
+        if (!s || isIsoOrTime(s)) continue;
+        if (isImgUrl(s)) {
+          imgKeys.push(k);
+        } else if (!/^https?:\/\//i.test(s) && k !== idKey) {
+          plainStrings.push({ key: k, len: s.length });
+        }
+      }
+    }
+
+    if (!titleKey || !bodyKey) {
+      const sorted = plainStrings
+        .filter((p) => p.key !== titleKey && p.key !== bodyKey)
+        .sort((a, b) => a.len - b.len);
+      if (!titleKey && sorted.length) titleKey = sorted.shift().key;
+      if (!bodyKey && sorted.length) bodyKey = sorted.pop().key;
+    }
+
+    if (imgKeys.length) {
+      logoKey = imgKeys.find((k) => /avatar|logo|icon|pfp|sender/i.test(k)) || imgKeys[0];
+      imageKey = imgKeys.find((k) => k !== logoKey) || "";
+    }
+
+    return { listPath, idKey, titleKey, bodyKey, logoKey, imageKey, unreadKey, actionsKey };
+  }
+
   SP.complianceScanner = {
     scanJsSource,
     scanHtmlSource,
@@ -674,7 +785,8 @@
     scanSourceZip,
     summarizeFindings,
     detectRequiredPermissions,
-    extractNotificationSlotsFromHtml
+    extractNotificationSlotsFromHtml,
+    discoverNotificationSchemaFromSample
   };
   window.spComplianceScanner = SP.complianceScanner;
 })();
