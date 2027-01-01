@@ -274,6 +274,14 @@ html, body {
   box-sizing: border-box !important;
 }`);
     }
+    if (cfg.notifNativeOnly) {
+      parts.push(`
+/* StylePeek Native-Only Notifications: Hide Web Bell & Dropdown */
+#notif-dropdown, #notif-dropdown-backdrop, [id*="notif-bell" i], [id*="notif-btn" i],
+button[aria-label*="notification" i], button[title*="notification" i] {
+  display: none !important;
+}`);
+    }
     if (cfg.customCss && cfg.customCss.trim()) {
       parts.push(`\n/* User Custom CSS Override */\n${cfg.customCss.trim()}`);
     }
@@ -429,7 +437,12 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
 import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
@@ -478,6 +491,8 @@ import java.util.List;
 ${cfg.plugins?.biometric ? `import java.util.concurrent.Executor;` : ""}
 
 public class MainActivity extends AppCompatActivity {
+    public static volatile boolean isAppInForeground = false;
+    private static volatile MainActivity activeInstance = null;
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermissionRequest;
@@ -849,10 +864,12 @@ public class MainActivity extends AppCompatActivity {
                     "}" +
                     "if(!window.StylePeekNotif){window.StylePeekNotif={" +
                     "toJson:function(elOrSel){var el=typeof elOrSel==='string'?document.querySelector(elOrSel):elOrSel;if(!el)return null;" +
-                    "var titleEl=el.querySelector('[data-slot=title],h1,h2,h3,h4,strong');var bodyEl=el.querySelector('[data-slot=body],p,.body');" +
-                    "var photoEl=el.querySelector('[data-slot=photo],img[data-photo]');var logoEl=el.querySelector('[data-slot=logo],img:not([data-photo])');" +
-                    "var actions=Array.from(el.querySelectorAll('button,[data-action]')).slice(0,3).map(function(b,i){return {id:b.getAttribute('data-action')||('act_'+i),label:(b.innerText||'Action').trim().slice(0,24),remoteInput:b.hasAttribute('data-reply')||/reply/i.test(b.innerText||'')};});" +
-                    "return {id:Number(el.getAttribute('data-notif-id'))||Date.now()%100000,style:el.getAttribute('data-style')||'default',title:(titleEl?titleEl.innerText:'Notification').trim(),body:(bodyEl?bodyEl.innerText:'').trim(),accentColor:el.getAttribute('data-color')||'',imageUrl:photoEl?(photoEl.currentSrc||photoEl.src||''):'',logoUrl:logoEl?(logoEl.currentSrc||logoEl.src||''):'',actions:actions};}," +
+                    "var titleEl=el.querySelector('[data-slot=title],.text-block,.title,h1,h2,h3,h4,strong');var bodyEl=el.querySelector('[data-slot=body],.subtext,.body,.detail,p');" +
+                    "var photoEl=el.querySelector('[data-slot=photo],img[data-photo]');var logoEl=el.querySelector('[data-slot=logo],[class*=logo i] img,[class*=avatar i] img,img:not([data-photo])');" +
+                    "var logoAlt=(logoEl?(logoEl.getAttribute('alt')||logoEl.getAttribute('aria-label')||''):'').toLowerCase();" +
+                    "var logoMode=(logoEl&&(logoEl.getAttribute('data-logo-mode')==='app'||/logo\\\\s+for\\\\s+(the\\\\s+)?app|app\\\\s+logo/.test(logoAlt)))?'app':'sender';" +
+                    "var actions=Array.from(el.querySelectorAll('button,[role=button],[data-action],a[href],[onclick]')).slice(0,3).map(function(b,i){return {id:b.getAttribute('data-action')||('act_'+i),label:(b.innerText||'Action').trim().slice(0,24),remoteInput:b.hasAttribute('data-reply')||/reply/i.test(b.innerText||'')};});" +
+                    "return {id:Number(el.getAttribute('data-notif-id'))||Date.now()%100000,style:el.getAttribute('data-style')||'default',logoMode:logoMode,title:(titleEl?titleEl.innerText:'Notification').trim(),body:(bodyEl?bodyEl.innerText:'').trim(),accentColor:el.getAttribute('data-color')||'',imageUrl:photoEl?(photoEl.currentSrc||photoEl.src||''):'',logoUrl:logoMode==='app'?'':(logoEl?(logoEl.currentSrc||logoEl.src||''):''),actions:actions};}," +
                     "fromElement:function(elOrSel){var j=window.StylePeekNotif.toJson(elOrSel);if(j&&window.StylePeekNative&&window.StylePeekNative.showNotification){window.StylePeekNative.showNotification(JSON.stringify(j));}return j;}," +
                     "watch:function(elOrSel){var el=typeof elOrSel==='string'?document.querySelector(elOrSel):elOrSel;if(!el||el.__spNotifObs)return null;var lastSig='',timer=null;" +
                     "var emit=function(){var j=window.StylePeekNotif.toJson(el);if(!j||(!j.title&&!j.body))return;var sig=JSON.stringify([j.title,j.body,j.imageUrl,j.logoUrl,j.accentColor,j.style,j.actions]);if(sig===lastSig)return;lastSig=sig;window.StylePeekNotif.fromElement(el);};" +
@@ -860,8 +877,10 @@ public class MainActivity extends AppCompatActivity {
                     "obs.observe(el,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['src','data-color','data-style','data-notif-id','style']});el.__spNotifObs=obs;return obs;}," +
                     "watchEndpoint:function(url,ms){var lastSig='';var poll=function(){fetch(url,{cache:'no-store'}).then(function(r){return r.ok?r.text():'';}).then(function(html){if(!html)return;var doc=new DOMParser().parseFromString(html,'text/html');var card=doc.querySelector('[data-sp-notif]');if(!card)return;var j=window.StylePeekNotif.toJson(card);if(!j||(!j.title&&!j.body))return;var sig=JSON.stringify([j.id,j.title,j.body,j.imageUrl,j.logoUrl,j.accentColor,j.style,j.actions]);if(sig===lastSig)return;lastSig=sig;if(window.StylePeekNative&&window.StylePeekNative.showNotification){window.StylePeekNative.showNotification(JSON.stringify(j));}}).catch(function(){});};poll();return setInterval(poll,Math.max(4000,Number(ms)||15000));}" +
                     "};" +
-                    "Array.from(document.querySelectorAll('[data-sp-notif=auto]')).forEach(function(n){window.StylePeekNotif.watch(n);});" +
-                    "new MutationObserver(function(){Array.from(document.querySelectorAll('[data-sp-notif=auto]')).forEach(function(n){window.StylePeekNotif.watch(n);});}).observe(document.documentElement,{childList:true,subtree:true});}" +
+                    "Array.from(document.querySelectorAll('[data-sp-notif=auto],[data-dynamic=true],[data-const=false]')).forEach(function(n){var card=n.closest('[data-sp-notif]')||n;window.StylePeekNotif.watch(card);});" +
+                    "new MutationObserver(function(){Array.from(document.querySelectorAll('[data-sp-notif=auto],[data-dynamic=true],[data-const=false]')).forEach(function(n){var card=n.closest('[data-sp-notif]')||n;window.StylePeekNotif.watch(card);});}).observe(document.documentElement,{childList:true,subtree:true});" +
+                    ${cfg.notifNativeOnly ? `"if(typeof window.showToast==='function'&&!window.__SP_TOAST_HOOKED__){window.__SP_TOAST_HOOKED__=true;var origToast=window.showToast;window.showToast=function(msg){if(msg&&window.StylePeekNative&&window.StylePeekNative.showNotification){window.StylePeekNative.showNotification(JSON.stringify({id:Date.now()%100000,style:'default',logoMode:'app',title:'${escapeJava(cfg.appName || "Notification")}',body:String(msg)}));}return origToast.apply(this,arguments);};}" +` : ""}
+                    "}" +
                     "})();";
                 view.evaluateJavascript(js, null);
                 if (!CUSTOM_JS.isEmpty()) {
@@ -1051,7 +1070,20 @@ public class MainActivity extends AppCompatActivity {
                         if (seq != null) replyText = seq.toString();
                     }
                     try {
-                        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+                        if (ONLY_WHEN_BACKGROUND && MainActivity.isAppInForeground) {
+                JSONObject inApp = new JSONObject();
+                inApp.put("id", notifId);
+                inApp.put("style", style);
+                inApp.put("title", title);
+                inApp.put("body", body);
+                inApp.put("logoUrl", logoUrl);
+                inApp.put("imageUrl", imageUrl);
+                inApp.put("accentColor", accentHex);
+                MainActivity.deliverInAppNotification(inApp.toString());
+                return;
+            }
+
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
                         if (nm != null && notifId != 0) nm.cancel(notifId);
                     } catch (Exception ignored) {}
                     if (webView != null) {
@@ -1097,7 +1129,21 @@ public class MainActivity extends AppCompatActivity {
             String body = obj.optString("body", "");
             String accentHex = obj.optString("accentColor", "");
             String imageUrl = obj.optString("imageUrl", "");
-            String logoUrl = obj.optString("logoUrl", "");
+            String logoMode = obj.optString("logoMode", "sender");
+            String logoUrl = "app".equalsIgnoreCase(logoMode) ? "" : obj.optString("logoUrl", "");
+
+            if (ONLY_WHEN_BACKGROUND && MainActivity.isAppInForeground) {
+                JSONObject inApp = new JSONObject();
+                inApp.put("id", notifId);
+                inApp.put("style", style);
+                inApp.put("title", title);
+                inApp.put("body", body);
+                inApp.put("logoUrl", logoUrl);
+                inApp.put("imageUrl", imageUrl);
+                inApp.put("accentColor", accentHex);
+                MainActivity.deliverInAppNotification(inApp.toString());
+                return;
+            }
 
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
@@ -1135,7 +1181,7 @@ public class MainActivity extends AppCompatActivity {
                 }
             } catch (Exception ignored) {}
 
-            Bitmap logoBmp = downloadNotifBitmap(logoUrl);
+            Bitmap logoBmp = toCircleBitmap(downloadNotifBitmap(logoUrl));
             Bitmap photoBmp = downloadNotifBitmap(imageUrl);
             if (logoBmp != null) b.setLargeIcon(logoBmp);
             else if (photoBmp != null) b.setLargeIcon(photoBmp);
@@ -1176,8 +1222,51 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    public static void deliverInAppNotification(String jsonPayload) {
+        MainActivity act = activeInstance;
+        if (act == null || act.webView == null || jsonPayload == null) return;
+        String js = "try{var d=" + jsonPayload + ";" +
+            "if(typeof window.onStylePeekInAppNotification==='function'){window.onStylePeekInAppNotification(d);}" +
+            "window.dispatchEvent(new CustomEvent('stylepeek:in-app-notification',{detail:d}));}catch(e){}";
+        act.webView.post(() -> act.webView.evaluateJavascript(js, null));
+    }
+
+    public static Bitmap toCircleBitmap(Bitmap src) {
+        if (src == null) return null;
+        try {
+            int size = Math.min(src.getWidth(), src.getHeight());
+            Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(out);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            float r = size / 2f;
+            canvas.drawCircle(r, r, r, paint);
+            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            int sx = (src.getWidth() - size) / 2;
+            int sy = (src.getHeight() - size) / 2;
+            canvas.drawBitmap(src, new Rect(sx, sy, sx + size, sy + size), new Rect(0, 0, size, size), paint);
+            return out;
+        } catch (Exception ignored) {
+            return src;
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        isAppInForeground = true;
+        activeInstance = this;
+    }
+
+    @Override
+    protected void onPause() {
+        isAppInForeground = false;
+        super.onPause();
+    }
+
     @Override
     protected void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
+        isAppInForeground = false;
         if (notifActionReceiver != null) {
             try { unregisterReceiver(notifActionReceiver); } catch (Exception ignored) {}
             notifActionReceiver = null;
@@ -1318,7 +1407,12 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
 import android.os.Build;
 import androidx.annotation.NonNull;
 import androidx.core.app.NotificationCompat;
@@ -1342,6 +1436,7 @@ public class StylePeekFirebaseMessagingService extends FirebaseMessagingService 
     private static final String ACTION_BROADCAST = "${pkgId}.SP_NOTIF_ACTION";
     private static final String REMOTE_INPUT_KEY = "sp_reply_text";
     private static final String COMPILED_TEMPLATES_JSON = "${templatesJsonEsc}";
+    private static final boolean ONLY_WHEN_BACKGROUND = ${cfg.notifBackgroundOnly !== false ? "true" : "false"};
 
     @Override
     public void onNewToken(@NonNull String token) {
@@ -1407,12 +1502,27 @@ public class StylePeekFirebaseMessagingService extends FirebaseMessagingService 
             String imageUrl = data.get("imageUrl");
             if (imageUrl == null || imageUrl.isEmpty()) imageUrl = tpl.optString("imageUrl", "");
 
-            String logoUrl = data.get("logoUrl");
-            if (logoUrl == null || logoUrl.isEmpty()) logoUrl = tpl.optString("logoUrl", "");
+            String logoMode = data.get("logoMode");
+            if (logoMode == null || logoMode.isEmpty()) logoMode = tpl.optString("logoMode", "sender");
+            String logoUrl = "app".equalsIgnoreCase(logoMode) ? "" : data.get("logoUrl");
+            if (!"app".equalsIgnoreCase(logoMode) && (logoUrl == null || logoUrl.isEmpty())) logoUrl = tpl.optString("logoUrl", "");
 
             int notifId = (int) (System.currentTimeMillis() % 100000);
             if (data.containsKey("id")) {
                 try { notifId = Integer.parseInt(data.get("id")); } catch (Exception ignored) {}
+            }
+
+            if (ONLY_WHEN_BACKGROUND && MainActivity.isAppInForeground) {
+                JSONObject inApp = new JSONObject();
+                inApp.put("id", notifId);
+                inApp.put("style", style);
+                inApp.put("title", title);
+                inApp.put("body", body);
+                inApp.put("logoUrl", logoUrl);
+                inApp.put("imageUrl", imageUrl);
+                inApp.put("accentColor", accentHex);
+                MainActivity.deliverInAppNotification(inApp.toString());
+                return;
             }
 
             NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
@@ -1451,7 +1561,7 @@ public class StylePeekFirebaseMessagingService extends FirebaseMessagingService 
                 }
             } catch (Exception ignored) {}
 
-            Bitmap logoBmp = fetchBitmap(logoUrl);
+            Bitmap logoBmp = MainActivity.toCircleBitmap(fetchBitmap(logoUrl));
             Bitmap photoBmp = fetchBitmap(imageUrl);
             if (logoBmp != null) b.setLargeIcon(logoBmp);
             else if (photoBmp != null) b.setLargeIcon(photoBmp);

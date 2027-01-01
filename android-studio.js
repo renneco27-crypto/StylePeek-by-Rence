@@ -645,6 +645,8 @@
       },
       googleServicesJson: $("cfgGoogleServices").value,
       biometricOnLaunch: $("cfgBiometricOnLaunch") ? $("cfgBiometricOnLaunch").checked : true,
+      notifBackgroundOnly: $("cfgNotifBackgroundOnly") ? $("cfgNotifBackgroundOnly").checked : true,
+      notifNativeOnly: Boolean($("cfgNotifNativeOnly")?.checked),
       backend: {
         apiUrl: ($("cfgBackendApiUrl")?.value || $("cfgPluginRenderUrl")?.value || "").trim(),
         template: $("cfgBackendTemplate")?.value || "none"
@@ -874,33 +876,9 @@
           clearTimeout(t);
           if (nResp && nResp.ok) {
             const nHtml = await nResp.text();
-            const nDoc = new DOMParser().parseFromString(nHtml, "text/html");
-            const cards = Array.from(nDoc.querySelectorAll("[data-sp-notif]"));
-            if (cards.length) {
-              cfg.notificationTemplates = cards.map((card) => {
-                const titleEl = card.querySelector("[data-slot='title'],h1,h2,h3,h4,strong");
-                const bodyEl = card.querySelector("[data-slot='body'],p,.body");
-                const photoEl = card.querySelector("[data-slot='photo'],img[data-photo]");
-                const logoEl = card.querySelector("[data-slot='logo'],img:not([data-photo])");
-                const resolveAbs = (u) => {
-                  if (!u) return "";
-                  try { return new URL(u, baseOrigin).href; } catch { return u; }
-                };
-                const actions = Array.from(card.querySelectorAll("button,[data-action]")).slice(0, 3).map((b, i) => ({
-                  id: b.getAttribute("data-action") || `act_${i}`,
-                  label: (b.textContent || "Action").trim().slice(0, 24),
-                  remoteInput: b.hasAttribute("data-reply") || /reply/i.test(b.textContent || "")
-                }));
-                return {
-                  style: card.getAttribute("data-style") || "default",
-                  accentColor: card.getAttribute("data-color") || "",
-                  title: (titleEl?.textContent || cfg.appName || "Notification").trim(),
-                  body: (bodyEl?.textContent || "").trim(),
-                  logoUrl: resolveAbs(logoEl?.getAttribute("src") || ""),
-                  imageUrl: resolveAbs(photoEl?.getAttribute("src") || ""),
-                  actions
-                };
-              });
+            if (window.spComplianceScanner && typeof window.spComplianceScanner.extractNotificationSlotsFromHtml === "function") {
+              const extracted = window.spComplianceScanner.extractNotificationSlotsFromHtml(nHtml, baseOrigin);
+              if (extracted.length) cfg.notificationTemplates = extracted;
             }
           }
         }
@@ -1273,30 +1251,49 @@
     }
 
     if ($("permNotifications")?.checked || fcmOn) {
+      const bgOnly = $("cfgNotifBackgroundOnly") ? $("cfgNotifBackgroundOnly").checked : true;
+      const nativeOnly = Boolean($("cfgNotifNativeOnly")?.checked);
       sections.push(
-        `## Custom Native Notifications via \`/notifications\` Endpoint (HTML/CSS -> Android)\n` +
-        `Control all notification design & content in ONE server endpoint: \`GET ${renderUrl}/notifications\`.\n\n` +
-        `### Rules (Google Play & Apple 2.5.2 Safe)\n` +
-        `1. Return **pure HTML** inside \`/notifications\` — **NO \`<script>\` tags** and **no background fill needed** (Android natively renders the glassmorphic notification shade; only text, buttons, photo, and logo/favicon are extracted).\n` +
-        `2. Put \`data-sp-notif="auto"\` on the card \`<div>\` and use \`data-notif-id\` and \`data-style\` (\`"default"\` | \`"message"\` | \`"call"\`; add \`data-color="#DC2626"\` only if you want a colored call banner).\n` +
-        `3. Use slots: \`data-slot="logo"\`, \`data-slot="photo"\` (with \`data-photo\`), \`data-slot="title"\`, \`data-slot="body"\`, and up to 3 \`<button data-action="...">\` (add \`data-reply\` for Android inline reply).\n` +
-        `4. StylePeek compiles \`/notifications\` into \`StylePeekFirebaseMessagingService.java\` at build time, and dynamically updates whenever your DB/FCM sends new text, logo, or image.\n\n` +
-        `### Example \`GET ${renderUrl}/notifications\` HTML Response\n` +
-        `\`\`\`html\n` +
-        `<div data-sp-notif="auto" data-notif-id="101" data-style="message">\n` +
-        `  <img data-slot="logo" src="${renderUrl}/favicon.ico" />\n` +
-        `  <h4 data-slot="title">Midterm permit cleared</h4>\n` +
-        `  <p data-slot="body">Exams start January 18.</p>\n` +
-        `  <button data-action="mark_read">Mark as Read</button>\n` +
-        `  <button data-action="reply" data-reply>Reply</button>\n` +
-        `</div>\n` +
+        `## Custom Native Notifications, Sprite Slots & Supabase SQL (\`/notifications\`)\n` +
+        `- **Display Mode:** ${nativeOnly ? "**Android-Only Mode ON** — web notification bell/dropdown is hidden; all notifications (`showToast`, `#notif-dropdown-list`, `/notifications`, FCM) go straight to native Android notifications." : bgOnly ? "**Background-Only ON** — when app is open, notifications fire `window.onStylePeekInAppNotification(notif)`; when closed/locked, Android shows the native glassmorphic notification." : "**Always Show** — Android shows a native notification even when the app is open."}\n` +
+        `- **Logo Rule:** Name \`alt="Logo for App"\` (or \`data-logo-mode="app"\`) to **always** show the App Logo. Otherwise, StylePeek automatically shows the **sender's circular profile picture** (\`logoUrl\`).\n` +
+        `- **Non-Const / Changing Text Boolean:** Add \`data-dynamic="true"\` (or \`data-const="false"\`) on any changing title/subtext/image so StylePeek's \`MutationObserver\` & \`/notifications\` compiler always capture live updates.\n` +
+        `- **Sprite Slot Mapping (Zero-AI):** \`data-slot="logo"\` (or \`.logo\`/\`.avatar\`), \`data-slot="title"\` (or \`.text-block\`/\`h1-h4\`), \`data-slot="body"\` (or \`.subtext\`/\`p\`), \`data-slot="photo" data-photo\`, and up to 3 \`<button data-action="...">\` (add \`data-reply\` for inline Reply).\n\n` +
+        `### Supabase SQL Schema + Storage Bucket + Geo-Sharded Targeting\n` +
+        `\`\`\`sql\n` +
+        `-- 1. Device Push Tokens with Role & Geo-Shard (e.g. 'PH-LEYTE', 'PH-CEBU')\n` +
+        `CREATE TABLE IF NOT EXISTS public.device_push_tokens (\n` +
+        `  id BIGSERIAL PRIMARY KEY,\n` +
+        `  user_id TEXT NOT NULL,\n` +
+        `  role TEXT DEFAULT 'student',\n` +
+        `  region_shard TEXT DEFAULT 'GLOBAL',\n` +
+        `  fcm_token TEXT NOT NULL UNIQUE,\n` +
+        `  updated_at TIMESTAMPTZ DEFAULT NOW()\n` +
+        `);\n\n` +
+        `-- 2. Notifications Table (image_path points to Supabase Storage bucket 'notification-media')\n` +
+        `CREATE TABLE IF NOT EXISTS public.notifications (\n` +
+        `  id BIGSERIAL PRIMARY KEY,\n` +
+        `  target_user_id TEXT,             -- NULL = broadcast / group / geo-shard\n` +
+        `  target_region_shard TEXT,        -- e.g. 'PH-LEYTE' for geo-sharding\n` +
+        `  sender_avatar_url TEXT,\n` +
+        `  logo_mode TEXT DEFAULT 'sender', -- 'sender' | 'app'\n` +
+        `  title TEXT NOT NULL,\n` +
+        `  body TEXT NOT NULL,\n` +
+        `  image_bucket_path TEXT,          -- e.g. 'banners/exam_alert.png' (serve via 60s signed URL)\n` +
+        `  unread BOOLEAN DEFAULT TRUE,\n` +
+        `  created_at TIMESTAMPTZ DEFAULT NOW()\n` +
+        `);\n\n` +
+        `-- Example Targeting Queries:\n` +
+        `-- Single user:   SELECT fcm_token FROM device_push_tokens WHERE user_id = '2026-001';\n` +
+        `-- First N users: SELECT fcm_token FROM device_push_tokens WHERE role = 'student' LIMIT 50;\n` +
+        `-- Geo-shard:     SELECT fcm_token FROM device_push_tokens WHERE region_shard = 'PH-LEYTE';\n` +
+        `-- Everybody:     Send to FCM topic 'all_devices' (or SELECT fcm_token FROM device_push_tokens);\n` +
         `\`\`\`\n\n` +
         `### Connect Frontend (1 Line)\n` +
         `\`\`\`javascript\n` +
         `window.StylePeekNotif?.watchEndpoint?.("${renderUrl}/notifications", 15000);\n` +
-        `window.onStylePeekNotificationAction = (actionId, replyText, notifId) => {\n` +
-        `  // Handle Mute, End Call, Mark as Read, or inline Reply back to ${renderUrl}/api/...\n` +
-        `};\n` +
+        `window.onStylePeekInAppNotification = (notif) => { /* render in-app banner when app is open */ };\n` +
+        `window.onStylePeekNotificationAction = (actionId, replyText, notifId) => { /* handle button tap or inline reply */ };\n` +
         `\`\`\``
       );
     }

@@ -588,8 +588,83 @@
       detected.reasons.push("Notifications: Web Notifications / Push API detected");
     }
 
+    // Detect Notification Bell icon / trigger in HTML (no AI needed)
+    if (/<(?:button|a|div|span|svg)\b[^>]*(?:id|class|aria-label|title)\s*=\s*["'][^"']*(?:notif|bell)[^"']*["']/i.test(html || "")) {
+      detected.notifications = true;
+      detected.reasons.push("Notifications: Notification bell / icon detected in page UI");
+    }
+
     detected.reasons = Array.from(new Set(detected.reasons));
     return detected;
+  }
+
+  /* ── 6. Zero-AI Algorithmic Notification Card / Sprite Slot Extractor ── */
+  function extractNotificationSlotsFromHtml(htmlString = "", baseOrigin = "") {
+    if (!htmlString || typeof DOMParser === "undefined") return [];
+    const doc = new DOMParser().parseFromString(htmlString, "text/html");
+    let cards = Array.from(doc.querySelectorAll("[data-sp-notif]"));
+    if (!cards.length) {
+      const rootCandidate = doc.querySelector(".card, [role='alert'], [role='status'], body > div") || doc.body;
+      if (rootCandidate) cards = [rootCandidate];
+    }
+
+    const resolveUrl = (u) => {
+      if (!u) return "";
+      if (/^data:/i.test(u)) return u;
+      try { return baseOrigin ? new URL(u, baseOrigin).href : u; } catch { return u; }
+    };
+
+    return cards.map((card) => {
+      // 1. Logo / Sender Avatar vs Photo (heuristic: class/slot/size)
+      const logoEl =
+        card.querySelector("[data-slot='logo'], [class*='logo' i] img, [class*='avatar' i] img, [class*='pfp' i] img, img[class*='logo' i], img[class*='avatar' i]") ||
+        card.querySelector("img:not([data-photo])");
+      const photoEl =
+        card.querySelector("[data-slot='photo'], img[data-photo], [class*='photo' i] img, [class*='image' i] img") ||
+        Array.from(card.querySelectorAll("img")).find((im) => im !== logoEl) || null;
+
+      // 2. Title (Main Text) & Subtext (Body) by semantic tag / class / order
+      const titleEl =
+        card.querySelector("[data-slot='title'], .text-block, .title, h1, h2, h3, h4, strong");
+      const bodyEl =
+        card.querySelector("[data-slot='body'], .subtext, .subtitle, .body, .detail, .details, p") ||
+        Array.from(card.querySelectorAll("p, span, div")).find((el) => el !== titleEl && el.children.length === 0 && (el.textContent || "").trim().length > 2) || null;
+
+      // 3. Clickable Action Buttons (buttons, links, [role=button], [onclick])
+      const clickableEls = Array.from(card.querySelectorAll("button, [role='button'], [data-action], a[href], [onclick]"))
+        .filter((b) => !b.hasAttribute("hidden"))
+        .slice(0, 3);
+      const actions = clickableEls.map((b, i) => {
+        const label = (b.textContent || b.getAttribute("aria-label") || "Action").replace(/\s+/g, " ").trim().slice(0, 24);
+        const explicit = b.getAttribute("data-action");
+        const slug = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || `act_${i}`;
+        return {
+          id: explicit || slug,
+          label,
+          remoteInput: b.hasAttribute("data-reply") || /\breply\b/i.test(label)
+        };
+      });
+
+      const logoAlt = (logoEl?.getAttribute?.("alt") || logoEl?.getAttribute?.("aria-label") || "").toLowerCase();
+      const logoMode = (logoEl?.getAttribute?.("data-logo-mode") === "app" || /logo\s+for\s+(the\s+)?app|app\s+logo/.test(logoAlt))
+        ? "app"
+        : "sender";
+      const isDynamic = (el) => Boolean(el && (el.getAttribute?.("data-dynamic") === "true" || el.getAttribute?.("data-const") === "false"));
+
+      return {
+        style: card.getAttribute("data-style") || (actions.some((a) => /mute|end_call/i.test(a.id)) ? "call" : "message"),
+        accentColor: card.getAttribute("data-color") || "",
+        logoMode,
+        dynamicTitle: isDynamic(titleEl),
+        dynamicBody: isDynamic(bodyEl),
+        dynamicImage: isDynamic(photoEl),
+        title: (titleEl?.textContent || "").replace(/\s+/g, " ").trim(),
+        body: (bodyEl && bodyEl !== titleEl ? bodyEl.textContent : "").replace(/\s+/g, " ").trim(),
+        logoUrl: logoMode === "app" ? "" : resolveUrl(logoEl?.getAttribute?.("src") || ""),
+        imageUrl: resolveUrl(photoEl?.getAttribute?.("src") || ""),
+        actions
+      };
+    }).filter((c) => c.title || c.body);
   }
 
   SP.complianceScanner = {
@@ -598,7 +673,8 @@
     scanLiveResources,
     scanSourceZip,
     summarizeFindings,
-    detectRequiredPermissions
+    detectRequiredPermissions,
+    extractNotificationSlotsFromHtml
   };
   window.spComplianceScanner = SP.complianceScanner;
 })();

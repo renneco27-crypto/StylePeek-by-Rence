@@ -931,9 +931,19 @@
             <div><div class="toggle-title">Push Notifications (Android 13+)</div><div class="toggle-sub">Adds POST_NOTIFICATIONS permission.</div></div>
             <input type="checkbox" id="permNotifications" checked>
           </label>
-          <div id="notifPermMdRow" style="display:flex;margin:4px 0 8px;padding:9px 11px;border-radius:8px;background:#F0F9FF;border:1px solid #BAE6FD;align-items:center;justify-content:space-between;gap:10px;">
-            <span style="font-size:11.5px;color:#0369A1;">Copy the <code>/notifications</code> HTML &rarr; Android guide for your coding agent:</span>
-            <button type="button" id="btnCopyNotifPermMd" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Copy .MD</button>
+          <div id="notifPermMdRow" style="display:flex;flex-direction:column;gap:8px;margin:4px 0 8px;padding:10px 12px;border-radius:8px;background:#F0F9FF;border:1px solid #BAE6FD;">
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;cursor:pointer;">
+              <span style="font-size:11.5px;font-weight:600;color:#0C4A6E;">Only send native Android popup when app is closed / background <span style="font-weight:400;color:#0369A1;">(in-app banner when open)</span></span>
+              <input type="checkbox" id="cfgNotifBackgroundOnly" checked style="width:16px;height:16px;accent-color:#0284C7;flex-shrink:0;">
+            </label>
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;cursor:pointer;">
+              <span style="font-size:11.5px;font-weight:600;color:#0C4A6E;">Move Notifications to Android Only <span style="font-weight:400;color:#0369A1;">(hides web notification bell &amp; routes to native Android)</span></span>
+              <input type="checkbox" id="cfgNotifNativeOnly" style="width:16px;height:16px;accent-color:#0284C7;flex-shrink:0;">
+            </label>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+              <span style="font-size:11.5px;color:#0369A1;">Copy the <code>/notifications</code> sprite &rarr; Android guide for your coding agent:</span>
+              <button type="button" id="btnCopyNotifPermMd" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Copy .MD</button>
+            </div>
           </div>
           <label class="toggle-row">
             <div><div class="toggle-title">Contacts Access</div><div class="toggle-sub">Adds READ_CONTACTS for invite/contact pickers.</div></div>
