@@ -1400,10 +1400,60 @@
     );
 
     if (tickedPerms.length) {
+      const permRecipes = [];
+      if ($("permBluetooth")?.checked) {
+        permRecipes.push(
+          `// Bluetooth Devices (Android WebView has no navigator.bluetooth — use StylePeekNative):\n` +
+          `window.StylePeekNative?.requestPermission?.("bluetooth");\n` +
+          `const paired = JSON.parse(window.StylePeekNative?.getPairedBluetoothDevices?.() || "[]");\n` +
+          `// Open Android Bluetooth pairing screen:\n` +
+          `window.StylePeekNative?.openBluetoothSettings?.();`
+        );
+      }
+      if ($("permCamera")?.checked) {
+        permRecipes.push(
+          `// Camera (native popup + WebRTC):\n` +
+          `window.StylePeekNative?.requestPermission?.("camera");\n` +
+          `const camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });`
+        );
+      }
+      if ($("permMic")?.checked) {
+        permRecipes.push(
+          `// Microphone:\n` +
+          `window.StylePeekNative?.requestPermission?.("microphone");\n` +
+          `const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });`
+        );
+      }
+      if ($("permLocation")?.checked) {
+        permRecipes.push(
+          `// GPS Location (auto-prompts to enable Location if off):\n` +
+          `window.StylePeekNative?.requestPermission?.("location");\n` +
+          `navigator.geolocation.getCurrentPosition((pos) => console.log(pos.coords.latitude, pos.coords.longitude));\n` +
+          `// Or open Android GPS settings directly: window.StylePeekNative?.openLocationSettings?.();`
+        );
+      }
+      if ($("permMedia")?.checked) {
+        permRecipes.push(
+          `// Photos/Videos (uses Play-Store-safe Android 13+ System Photo Picker automatically):\n` +
+          `// Use standard <input type="file" accept="image/*" /> — MainActivity launches ACTION_PICK_IMAGES.`
+        );
+      }
+      if ($("permStorage")?.checked) {
+        permRecipes.push(
+          `// Files & Documents (launches native Android ACTION_OPEN_DOCUMENT picker):\n` +
+          `// Use <input type="file" accept=".pdf,.zip,.csv,*/*" />`
+        );
+      }
+      if ($("permContacts")?.checked) {
+        permRecipes.push(
+          `// Contacts:\n` +
+          `window.StylePeekNative?.requestPermission?.("contacts");`
+        );
+      }
       sections.push(
-        `## Enabled Android Permissions\n` +
+        `## Enabled Android Permissions & Native Bridge Calls (\`window.StylePeekNative\`)\n` +
         tickedPerms.map((p) => `- \`${p}\``).join("\n") +
-        `\n\nOn-demand JS trigger: \`window.StylePeekNative?.requestPermission?.("<permission>")\``
+        (permRecipes.length ? `\n\n\`\`\`javascript\n${permRecipes.join("\n\n")}\n\`\`\`` : `\n\nOn-demand JS trigger: \`window.StylePeekNative?.requestPermission?.("<permission>")\``)
       );
     }
 

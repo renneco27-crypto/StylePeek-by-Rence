@@ -556,10 +556,61 @@ public class MainActivity extends AppCompatActivity {
                     } else {
                         req.add(Manifest.permission.READ_EXTERNAL_STORAGE);
                     }
+                } else if (k.equals("bluetooth") || k.equals("ble")) {
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        req.add(Manifest.permission.BLUETOOTH_CONNECT);
+                        req.add(Manifest.permission.BLUETOOTH_SCAN);
+                    } else {
+                        req.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                    }
+                } else if (k.equals("contacts")) {
+                    req.add(Manifest.permission.READ_CONTACTS);
                 }
                 if (!req.isEmpty()) {
                     ActivityCompat.requestPermissions(MainActivity.this, req.toArray(new String[0]), 2003);
                 }
+            });
+        }
+
+        @JavascriptInterface
+        public String getPairedBluetoothDevices() {
+            ${cfg.permissions?.bluetooth ? `try {
+                if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                    requestPermission("bluetooth");
+                    return "[]";
+                }
+                android.bluetooth.BluetoothManager bm = (android.bluetooth.BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                android.bluetooth.BluetoothAdapter adapter = bm != null ? bm.getAdapter() : android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+                if (adapter == null || !adapter.isEnabled()) return "[]";
+                org.json.JSONArray arr = new org.json.JSONArray();
+                java.util.Set<android.bluetooth.BluetoothDevice> bonded = adapter.getBondedDevices();
+                if (bonded != null) {
+                    for (android.bluetooth.BluetoothDevice d : bonded) {
+                        org.json.JSONObject obj = new org.json.JSONObject();
+                        obj.put("name", d.getName() != null ? d.getName() : "Unknown");
+                        obj.put("address", d.getAddress() != null ? d.getAddress() : "");
+                        arr.put(obj);
+                    }
+                }
+                return arr.toString();
+            } catch (Exception e) { return "[]"; }` : `return "[]";`}
+        }
+
+        @JavascriptInterface
+        public void openBluetoothSettings() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void openLocationSettings() {
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                } catch (Exception ignored) {}
             });
         }
 
@@ -908,6 +959,8 @@ public class MainActivity extends AppCompatActivity {
         ${cfg.permissions?.location ? `if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.ACCESS_FINE_LOCATION);` : ""}
         ${cfg.permissions?.notifications || cfg.plugins?.fcm || cfg.plugins?.oneSignal ? `if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.POST_NOTIFICATIONS);` : ""}
         ${cfg.permissions?.storage ? `if (Build.VERSION.SDK_INT < 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);` : ""}
+        ${cfg.permissions?.bluetooth ? `if (Build.VERSION.SDK_INT >= 31) { if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.BLUETOOTH_CONNECT); if (ContextCompat.checkSelfPermission(this, Manifest.permission.BLUETOOTH_SCAN) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.BLUETOOTH_SCAN); }` : ""}
+        ${cfg.permissions?.contacts ? `if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) needed.add(Manifest.permission.READ_CONTACTS);` : ""}
         if (!needed.isEmpty()) {
             ActivityCompat.requestPermissions(this, needed.toArray(new String[0]), 2001);
         }
