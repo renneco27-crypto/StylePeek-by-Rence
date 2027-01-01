@@ -447,14 +447,22 @@
         }
       }
 
-      if (node.type === "NewExpression" && node.callee?.type === "Identifier") {
-        if (node.callee.name === "BarcodeDetector") {
+      if (node.type === "NewExpression") {
+        const ctorName = node.callee?.type === "Identifier"
+          ? node.callee.name
+          : (node.callee?.type === "MemberExpression" ? node.callee.property?.name : "");
+        if (ctorName === "BarcodeDetector" || ctorName === "Html5Qrcode" || ctorName === "Html5QrcodeScanner" || ctorName === "QrScanner" || ctorName === "BrowserMultiFormatReader" || ctorName === "BrowserQRCodeReader") {
           detected.camera = true;
-          detected.reasons.push("Camera: BarcodeDetector detected (Acorn AST)");
-        } else if (node.callee.name === "SpeechRecognition" || node.callee.name === "webkitSpeechRecognition") {
+          detected.reasons.push(`Camera: ${ctorName} camera/QR scanner detected (Acorn AST)`);
+        } else if (ctorName === "SpeechRecognition" || ctorName === "webkitSpeechRecognition") {
           detected.microphone = true;
           detected.reasons.push("Microphone: SpeechRecognition detected (Acorn AST)");
         }
+      }
+
+      if (node.type === "Property" && (node.key?.name === "facingMode" || node.key?.value === "facingMode")) {
+        detected.camera = true;
+        detected.reasons.push("Camera: facingMode camera constraint detected (Acorn AST)");
       }
 
       if (node.type === "MemberExpression" && node.object?.name === "navigator") {
@@ -549,9 +557,13 @@
           detected.reasons.push("External Files: showOpenFilePicker() for general files detected");
         }
       }
-      if (/getUserMedia\s*\([^)]*video/i.test(src) || /\bBarcodeDetector\b/.test(src)) {
+      if (
+        /getUserMedia\s*\([^)]*video/i.test(src) ||
+        /\b(BarcodeDetector|Html5Qrcode|Html5QrcodeScanner|QrScanner|BrowserMultiFormatReader|BrowserQRCodeReader|Quagga)\b/.test(src) ||
+        /\bfacingMode\s*:\s*["'](?:environment|user)["']/i.test(src)
+      ) {
         detected.camera = true;
-        detected.reasons.push("Camera: getUserMedia(video) / BarcodeDetector detected");
+        detected.reasons.push("Camera: camera / QR scanner API detected");
       }
       if (/getUserMedia\s*\([^)]*audio/i.test(src) || /\b(SpeechRecognition|webkitSpeechRecognition)\b/.test(src)) {
         detected.microphone = true;

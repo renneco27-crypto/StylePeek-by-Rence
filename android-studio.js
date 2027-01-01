@@ -94,6 +94,79 @@
     $("receiverHelpPopover")?.classList.toggle("open");
   });
 
+  function sampleLogoEdgeColor(dataUrl) {
+    return new Promise((resolve) => {
+      if (!dataUrl) return resolve(null);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        try {
+          const size = 64;
+          const c = document.createElement("canvas");
+          c.width = size;
+          c.height = size;
+          const ctx = c.getContext("2d");
+          if (!ctx) return resolve(null);
+          ctx.clearRect(0, 0, size, size);
+          ctx.drawImage(img, 0, 0, size, size);
+          const data = ctx.getImageData(0, 0, size, size).data;
+          const buckets = new Map();
+          let opaqueEdgeCount = 0;
+          let opaqueTotal = 0;
+          let lumSum = 0;
+
+          for (let y = 0; y < size; y++) {
+            for (let x = 0; x < size; x++) {
+              const i = (y * size + x) * 4;
+              const a = data[i + 3];
+              if (a > 40) {
+                opaqueTotal++;
+                lumSum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+              }
+              const isEdge = x < 3 || x >= size - 3 || y < 3 || y >= size - 3;
+              if (isEdge && a >= 200) {
+                opaqueEdgeCount++;
+                // Quantize slightly (step 8) so anti-aliased edge noise groups cleanly
+                const qr = Math.min(255, Math.round(data[i] / 8) * 8);
+                const qg = Math.min(255, Math.round(data[i + 1] / 8) * 8);
+                const qb = Math.min(255, Math.round(data[i + 2] / 8) * 8);
+                const key = `${qr},${qg},${qb}`;
+                const prev = buckets.get(key) || { count: 0, r: 0, g: 0, b: 0 };
+                prev.count++;
+                prev.r += data[i];
+                prev.g += data[i + 1];
+                prev.b += data[i + 2];
+                buckets.set(key, prev);
+              }
+            }
+          }
+
+          if (opaqueEdgeCount >= 12 && buckets.size > 0) {
+            let best = null;
+            for (const b of buckets.values()) {
+              if (!best || b.count > best.count) best = b;
+            }
+            if (best) {
+              const hex = "#" + [best.r / best.count, best.g / best.count, best.b / best.count]
+                .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0"))
+                .join("")
+                .toUpperCase();
+              return resolve(hex);
+            }
+          }
+
+          // Transparent cutout logo: pick high-contrast clean background
+          const avgLum = opaqueTotal > 0 ? lumSum / opaqueTotal : 128;
+          return resolve(avgLum > 175 ? "#000000" : "#FFFFFF");
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = dataUrl;
+    });
+  }
+
   async function setIconPreview(rawDataUrl, custom) {
     currentIconDataUrl = rawDataUrl;
     isCustomIcon = Boolean(custom);
@@ -103,6 +176,13 @@
     }
     $("sidebarAppIcon").src = previewUrl;
     $("brandingIconPreview").src = previewUrl;
+
+    // Auto-match Icon / Splash Background to the uploaded/hydrated logo's edge color
+    const edgeHex = await sampleLogoEdgeColor(rawDataUrl);
+    if (edgeHex && $("cfgSplashLight") && $("cfgSplashLightHex")) {
+      $("cfgSplashLight").value = edgeHex;
+      $("cfgSplashLightHex").value = edgeHex;
+    }
   }
 
   async function hydrateFavicon(url, faviconUrl, asCustom = false) {
@@ -266,10 +346,28 @@
     statusBar.style.display = safeOn ? "flex" : "none";
     navBar.style.display = safeOn ? "flex" : "none";
     navBar.classList.toggle("three-btn", isThreeBtnNav);
-    statusBar.style.background = $("cfgStatusBg").value || "#000000";
+    const statusBgVal = $("cfgStatusBg").value || "#000000";
+    const navBgVal = $("cfgNavBg").value || "#000000";
+    const isLightHex = (hex) => {
+      const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+      if (!m) return false;
+      const r = parseInt(m[1].slice(0, 2), 16);
+      const g = parseInt(m[1].slice(2, 4), 16);
+      const b = parseInt(m[1].slice(4, 6), 16);
+      return (0.299 * r + 0.587 * g + 0.114 * b) > 155;
+    };
+    statusBar.style.background = statusBgVal;
     statusBar.style.color = $("cfgStatusStyle").value === "light" ? "#111827" : "#F8FAFC";
-    navBar.style.background = $("cfgNavBg").value || "#000000";
-    navBar.style.color = $("cfgStatusStyle").value === "light" ? "#111827" : "#F8FAFC";
+    navBar.style.background = navBgVal;
+    navBar.style.color = isLightHex(navBgVal) ? "#111827" : "#F8FAFC";
+
+    const topPad = Math.max(0, Math.min(80, Number($("cfgTopPadding")?.value ?? 10) || 0));
+    if ($("cfgTopPaddingVal")) $("cfgTopPaddingVal").textContent = `${topPad}px`;
+    const iframeWrap = document.querySelector(".phone-iframe-wrap");
+    if (iframeWrap) {
+      iframeWrap.style.paddingTop = `${topPad}px`;
+      iframeWrap.style.background = statusBgVal;
+    }
 
     screen.classList.toggle("dark-mode", isDarkSim);
 
@@ -480,6 +578,7 @@
   ["cfgSafeAreas", "cfgHideScrollbars", "cfgFullscreen", "cfgStatusStyle"].forEach((id) => {
     $(id).addEventListener("change", updatePhoneSimulator);
   });
+  $("cfgTopPadding")?.addEventListener("input", updatePhoneSimulator);
   window.addEventListener("resize", updatePhoneSimulator);
 
   updatePhoneSimulator();
@@ -497,9 +596,15 @@
       statusBarBg: $("cfgStatusBg").value,
       statusBarStyle: $("cfgStatusStyle").value,
       navBarBg: $("cfgNavBg").value,
-      navBarStyle: $("cfgStatusStyle").value,
+      navBarStyle: (() => {
+        const m = /^#?([0-9a-f]{6})$/i.exec(String($("cfgNavBg").value || "").trim());
+        if (!m) return $("cfgStatusStyle").value;
+        const lum = 0.299 * parseInt(m[1].slice(0, 2), 16) + 0.587 * parseInt(m[1].slice(2, 4), 16) + 0.114 * parseInt(m[1].slice(4, 6), 16);
+        return lum > 155 ? "light" : "dark";
+      })(),
       splashBgLight: $("cfgSplashLight").value,
       safeAreas: $("cfgSafeAreas").checked,
+      topPaddingPx: Math.max(0, Math.min(80, Number($("cfgTopPadding")?.value ?? 10) || 0)),
       hideScrollbars: $("cfgHideScrollbars").checked,
       fullscreen: $("cfgFullscreen").checked,
       keepScreenOn: $("cfgKeepScreenOn").checked,
@@ -609,8 +714,32 @@
   } catch {}
 
   let buildInFlight = false;
+  let activeBuildPackageId = "";
   let statusPollTimer = null;
   let lastPhoneConnected = false;
+
+  // When this Android Studio tab is closed, kill any hidden PowerShell / Gradle / ADB build tree it spawned
+  let cancelSentOnClose = false;
+  function cancelActiveAndroidBuildOnClose() {
+    if (cancelSentOnClose) return;
+    if (!buildInFlight && !activeBuildPackageId) return;
+    cancelSentOnClose = true;
+    const payload = JSON.stringify({ packageId: activeBuildPackageId || "" });
+    try {
+      const blob = new Blob([payload], { type: "application/json" });
+      if (navigator.sendBeacon && navigator.sendBeacon("http://127.0.0.1:47821/android-build-cancel", blob)) return;
+    } catch {}
+    try {
+      fetch("http://127.0.0.1:47821/android-build-cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        keepalive: true
+      }).catch(() => {});
+    } catch {}
+  }
+  window.addEventListener("pagehide", cancelActiveAndroidBuildOnClose);
+  window.addEventListener("beforeunload", cancelActiveAndroidBuildOnClose);
 
   async function pollAdbPhoneStatus() {
     const pill = $("phoneLivePill");
@@ -735,6 +864,48 @@
         setBuildProgress(20, "Live website — skipping local capture...", 1, "active");
       }
 
+      // Pre-build: fetch /notifications endpoint (if present) and compile its HTML/CSS notification cards into StylePeekFirebaseMessagingService.java
+      try {
+        const baseOrigin = resolveServerUrl();
+        if (baseOrigin && /^https?:\/\//i.test(baseOrigin) && !baseOrigin.includes("your-app.onrender.com")) {
+          const ctrl = new AbortController();
+          const t = setTimeout(() => ctrl.abort(), 2500);
+          const nResp = await fetch(`${baseOrigin}/notifications`, { signal: ctrl.signal, cache: "no-store" }).catch(() => null);
+          clearTimeout(t);
+          if (nResp && nResp.ok) {
+            const nHtml = await nResp.text();
+            const nDoc = new DOMParser().parseFromString(nHtml, "text/html");
+            const cards = Array.from(nDoc.querySelectorAll("[data-sp-notif]"));
+            if (cards.length) {
+              cfg.notificationTemplates = cards.map((card) => {
+                const titleEl = card.querySelector("[data-slot='title'],h1,h2,h3,h4,strong");
+                const bodyEl = card.querySelector("[data-slot='body'],p,.body");
+                const photoEl = card.querySelector("[data-slot='photo'],img[data-photo]");
+                const logoEl = card.querySelector("[data-slot='logo'],img:not([data-photo])");
+                const resolveAbs = (u) => {
+                  if (!u) return "";
+                  try { return new URL(u, baseOrigin).href; } catch { return u; }
+                };
+                const actions = Array.from(card.querySelectorAll("button,[data-action]")).slice(0, 3).map((b, i) => ({
+                  id: b.getAttribute("data-action") || `act_${i}`,
+                  label: (b.textContent || "Action").trim().slice(0, 24),
+                  remoteInput: b.hasAttribute("data-reply") || /reply/i.test(b.textContent || "")
+                }));
+                return {
+                  style: card.getAttribute("data-style") || "default",
+                  accentColor: card.getAttribute("data-color") || "",
+                  title: (titleEl?.textContent || cfg.appName || "Notification").trim(),
+                  body: (bodyEl?.textContent || "").trim(),
+                  logoUrl: resolveAbs(logoEl?.getAttribute("src") || ""),
+                  imageUrl: resolveAbs(photoEl?.getAttribute("src") || ""),
+                  actions
+                };
+              });
+            }
+          }
+        }
+      } catch {}
+
       setBuildProgress(30, "Generating Android project & app icons...", 1, "active");
       const { outZip, cleanAppName, packageId } = await window.generateOfflineAndroidAppZip(sourceWebZip, cfg);
 
@@ -758,6 +929,8 @@
             const data = await res.json();
             if (res.ok && data?.ok) {
               handedOffToDaemon = true;
+              activeBuildPackageId = packageId;
+              cancelSentOnClose = false;
               setBuildProgress(45, "PowerShell opened — building APK with shared cache...", 1, "active");
               startBuildStatusPolling(packageId);
               return;
@@ -869,14 +1042,55 @@
               .map((s) => s.src)
               .filter((u) => u && u.startsWith(location.origin))
               .slice(0, 15);
+
+            // Sample top & bottom edge colors of the rendered page so Status Bar & Android Nav Bar blend seamlessly
+            const rgbToHex = (rgb) => {
+              const m = /rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i.exec(rgb || "");
+              if (!m) return null;
+              if (m[4] !== undefined && parseFloat(m[4]) < 0.2) return null;
+              return "#" + [m[1], m[2], m[3]].map((n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, "0")).join("").toUpperCase();
+            };
+            const sampleEdgeColor = (y) => {
+              const xs = [window.innerWidth * 0.5, window.innerWidth * 0.25, window.innerWidth * 0.75];
+              for (const x of xs) {
+                const els = document.elementsFromPoint(Math.round(x), Math.round(y)) || [];
+                for (const el of els) {
+                  const hex = rgbToHex(window.getComputedStyle(el).backgroundColor);
+                  if (hex) return hex;
+                }
+              }
+              return rgbToHex(window.getComputedStyle(document.body).backgroundColor) ||
+                rgbToHex(window.getComputedStyle(document.documentElement).backgroundColor) || null;
+            };
+            const topEdgeColor = sampleEdgeColor(6);
+            const bottomEdgeColor = sampleEdgeColor(Math.max(6, window.innerHeight - 6));
+
             return {
               html: "<!DOCTYPE html>\n" + document.documentElement.outerHTML,
               resources,
               fileInputs,
-              scriptUrls
+              scriptUrls,
+              topEdgeColor,
+              bottomEdgeColor
             };
           }
         }).catch(() => [{}]);
+
+        // Auto-match Status Bar (top) and Android Nav Bar (bottom) to the page's actual edge colors on initial scan
+        if (!window.__spUserEditedBarColors) {
+          const isLight = (hex) => {
+            const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+            if (!m) return false;
+            return (0.299 * parseInt(m[1].slice(0, 2), 16) + 0.587 * parseInt(m[1].slice(2, 4), 16) + 0.114 * parseInt(m[1].slice(4, 6), 16)) > 155;
+          };
+          if (result?.topEdgeColor && $("cfgStatusBg") && $("cfgStatusBgHex")) {
+            $("cfgStatusBg").value = result.topEdgeColor;
+            $("cfgStatusBgHex").value = result.topEdgeColor;
+            if ($("cfgStatusStyle")) $("cfgStatusStyle").value = isLight(result.topEdgeColor) ? "light" : "dark";
+          }
+          // Keep Android Nav Bar #000000 by default so the 3-button / gesture nav bar is always high-contrast
+          updatePhoneSimulator();
+        }
 
         if (result?.html) {
           scannedHtml = result.html;
@@ -945,10 +1159,13 @@
   function syncPluginSetupCards() {
     const fcmOn = Boolean($("plugFcm")?.checked);
     const bioOn = Boolean($("plugBiometric")?.checked);
+    const notifPermOn = Boolean($("permNotifications")?.checked);
     const fcmCard = $("fcmSetupPromptCard");
     const bioCard = $("biometricSetupCard");
+    const notifRow = $("notifPermMdRow");
     if (fcmCard) fcmCard.style.display = fcmOn ? "block" : "none";
     if (bioCard) bioCard.style.display = bioOn ? "block" : "none";
+    if (notifRow) notifRow.style.display = notifPermOn ? "flex" : "none";
   }
 
   $("plugFcm")?.addEventListener("change", () => {
@@ -958,165 +1175,159 @@
     }
   });
   $("plugBiometric")?.addEventListener("change", syncPluginSetupCards);
+  $("permNotifications")?.addEventListener("change", syncPluginSetupCards);
   syncPluginSetupCards();
 
-  // Keep Render Server URL synced between Overview and Native Plugins
-  $("cfgBackendApiUrl")?.addEventListener("input", () => {
-    if ($("cfgPluginRenderUrl")) $("cfgPluginRenderUrl").value = $("cfgBackendApiUrl").value;
+  // Keep Render Server URL synced across Overview, Links & Permissions, and Native Plugins (and auto-fill from https:// target URL)
+  const renderUrlInputs = [$("cfgBackendApiUrl"), $("cfgPermRenderUrl"), $("cfgPluginRenderUrl")].filter(Boolean);
+  function syncRenderUrlInputs(val, exceptEl = null) {
+    renderUrlInputs.forEach((el) => {
+      if (el && el !== exceptEl) el.value = val;
+    });
+  }
+  renderUrlInputs.forEach((el) => {
+    el.addEventListener("input", () => syncRenderUrlInputs(el.value, el));
   });
-  $("cfgPluginRenderUrl")?.addEventListener("input", () => {
-    if ($("cfgBackendApiUrl")) $("cfgBackendApiUrl").value = $("cfgPluginRenderUrl").value;
-  });
+  try {
+    if (initialUrl && /^https?:\/\//i.test(initialUrl)) {
+      const origin = new URL(initialUrl).origin;
+      if (!isLocalSiteUrl(origin)) syncRenderUrlInputs(origin);
+    }
+  } catch {}
+
+  function resolveServerUrl() {
+    for (const el of renderUrlInputs) {
+      if (el && el.value.trim()) return el.value.trim().replace(/\/+$/, "");
+    }
+    try {
+      const t = ($("cfgTargetUrl")?.value || "").trim();
+      if (/^https?:\/\//i.test(t)) return new URL(t).origin;
+    } catch {}
+    return "https://your-app.onrender.com";
+  }
 
   function buildAgentIntegrationMarkdown() {
     const appName = $("cfgAppName")?.value.trim() || "MyApp";
-    const renderUrl = ($("cfgBackendApiUrl")?.value || $("cfgPluginRenderUrl")?.value || "https://your-app.onrender.com").trim().replace(/\/+$/, "");
-    const fcmEnabled = Boolean($("plugFcm")?.checked);
-    const bioEnabled = Boolean($("plugBiometric")?.checked);
+    const renderUrl = resolveServerUrl();
 
-    return `# ${appName} — StylePeek Mobile + Python Render JSON Backend Integration Guide
+    const fcmOn = Boolean($("plugFcm")?.checked);
+    const bioOn = Boolean($("plugBiometric")?.checked || $("permBiometric")?.checked);
+    const analyticsOn = Boolean($("plugAnalytics")?.checked);
+    const oneSignalOn = Boolean($("plugOneSignal")?.checked);
+    const qrOn = Boolean($("plugQr")?.checked);
+    const hapticsOn = Boolean($("plugHaptics")?.checked || $("permVibrate")?.checked);
+    const shareOn = Boolean($("plugShare")?.checked);
 
-> Copy-paste this guide into your coding agent so the frontend, Android native bridges (\`window.StylePeekNative\`), SQL database, and Render Python server work together cleanly (Google Play & Apple 2.5.2 safe).
+    const tickedPerms = [];
+    if ($("permStorage")?.checked) tickedPerms.push("storage");
+    if ($("permMedia")?.checked) tickedPerms.push("photos (Android 13+ System Photo Picker)");
+    if ($("permCamera")?.checked) tickedPerms.push("camera");
+    if ($("permMic")?.checked) tickedPerms.push("microphone");
+    if ($("permLocation")?.checked) tickedPerms.push("location");
+    if ($("permNotifications")?.checked) tickedPerms.push("notifications");
+    if ($("permContacts")?.checked) tickedPerms.push("contacts");
+    if ($("permBluetooth")?.checked) tickedPerms.push("bluetooth");
+    if (bioOn) tickedPerms.push("biometric");
 
----
+    const sections = [];
+    sections.push(`# ${appName} — Android Bridge & Backend Endpoint Prompt`);
+    sections.push(
+      `This is the server link: \`${renderUrl}\`\n` +
+      `Create the JSON \`/api/...\` endpoints on this server and wire ONLY the ticked Android features below (never return remote \`<script>\` or raw HTML pages for UI updates — JSON only).`
+    );
 
-## 1. How Phone <-> Render Python Server Communicates (JSON SDUI)
-- **Rule:** Never send \`<script>\` or raw HTML pages from the server to execute on the phone. Always send **JSON** from \`${renderUrl}\`.
-- **Render Endpoint:** \`${renderUrl}\`
-
-\`\`\`python
-# Python (FastAPI / ThreadingHTTPServer) — JSON endpoint example
-# GET ${renderUrl}/api/ui/home -> returns pure JSON
-{
-  "version": 1,
-  "blocks": [
-    {"type": "banner", "title": "Exam Week", "body": "Midterm permits are ready.", "visible": True}
-  ]
-}
-\`\`\`
-
-\`\`\`javascript
-// Frontend JS inside the app (already bundled offline)
-const res = await fetch("${renderUrl}/api/ui/home", { headers: { Accept: "application/json" } });
-const data = await res.json();
-// Render blocks locally (or call window.StylePeekSDUI.render("/api/ui/home", "#mount"))
-\`\`\`
-
----
-
-## 2. ${fcmEnabled ? "ACTIVE" : "Optional"}: Firebase Cloud Messaging (FCM) + SQL Push Tokens
-1. Download \`google-services.json\` from Firebase Console and load it in StylePeek Android Studio -> **Native Plugins**.
-2. Add this SQL table to your SQLite / PostgreSQL / Supabase database:
-
-\`\`\`sql
-CREATE TABLE IF NOT EXISTS device_push_tokens (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  user_id TEXT NOT NULL,
-  fcm_token TEXT NOT NULL UNIQUE,
-  platform TEXT DEFAULT 'android',
-  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
-);
-\`\`\`
-
-3. In your frontend JS after login, read the native Android FCM token and save it to your Render backend:
-
-\`\`\`javascript
-async function registerPushToken(userId) {
-  const token = window.__STYLEPEEK_FCM_TOKEN__ || window.StylePeekNative?.getFcmToken?.() || "";
-  if (!token) return;
-  await fetch("${renderUrl}/api/devices/register", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: userId, fcm_token: token, platform: "android" })
-  });
-}
-window.addEventListener("stylepeek:fcm-token", (e) => {
-  if (window.currentUserId) registerPushToken(window.currentUserId);
-});
-\`\`\`
-
-4. In Python on Render, send push notifications using **Zero-SDK FCM HTTP v1** (no \`firebase-admin\` bloat needed, just standard \`requests\` + \`cryptography\` or \`google-auth\`):
-
-\`\`\`python
-# Render Server ONLY — store FIREBASE_SERVICE_ACCOUNT_JSON in Render Environment Variables (never in APK!)
-import json, os, time, urllib.request
-from google.oauth2 import service_account
-from google.auth.transport.requests import Request
-
-def send_fcm_v1(fcm_token: str, title: str, body: str, data: dict | None = None):
-    sa = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"])
-    creds = service_account.Credentials.from_service_account_info(
-        sa, scopes=["https://www.googleapis.com/auth/firebase.messaging"]
-    )
-    creds.refresh(Request())
-    url = f"https://fcm.googleapis.com/v1/projects/{sa['project_id']}/messages:send"
-    payload = {
-        "message": {
-            "token": fcm_token,
-            "notification": {"title": title, "body": body},
-            "data": data or {},
-            "android": {"priority": "HIGH"},
-        }
+    if (tickedPerms.length) {
+      sections.push(
+        `## Enabled Android Permissions\n` +
+        tickedPerms.map((p) => `- \`${p}\``).join("\n") +
+        `\n\nOn-demand JS trigger: \`window.StylePeekNative?.requestPermission?.("<permission>")\``
+      );
     }
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Authorization": f"Bearer {creds.token}", "Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=10) as resp:
-        return json.loads(resp.read().decode("utf-8"))
-\`\`\`
 
----
+    // Always include the core JSON endpoint rule using their exact server link
+    sections.push(
+      `## JSON Endpoint (\`${renderUrl}/api/ui/home\`)\n` +
+      `Create \`GET ${renderUrl}/api/ui/home\` returning pure JSON (\`Content-Type: application/json\`):\n` +
+      `\`\`\`json\n{\n  "version": 1,\n  "blocks": [\n    { "type": "banner", "title": "Update", "body": "Live JSON update", "visible": true }\n  ]\n}\n\`\`\``
+    );
 
-## 3. ${bioEnabled ? "ACTIVE" : "Optional"}: Native Biometric Auth (Fingerprint / Face Unlock on Next Login)
-When the user logs in once and enables Biometric Login, store a flag locally and use \`window.StylePeekNative.authenticateBiometric()\` on the next login:
-
-\`\`\`javascript
-function promptBiometricLogin(onSuccess) {
-  if (!window.StylePeekNative?.authenticateBiometric) return;
-  window.onStylePeekBiometricResult = (ok, message) => {
-    if (ok) {
-      // Unlock saved session / refresh token from ${renderUrl}/api/auth/session
-      onSuccess();
-    } else {
-      console.warn("Biometric cancelled/failed:", message);
+    if (fcmOn) {
+      sections.push(
+        `## Firebase Cloud Messaging (FCM Push + SQL)\n` +
+        `1. Create SQL table \`device_push_tokens (id, user_id, fcm_token UNIQUE, platform, updated_at)\`.\n` +
+        `2. Create \`POST ${renderUrl}/api/devices/register\` to save \`{ user_id, fcm_token, platform: "android" }\`.\n` +
+        `3. In frontend JS after login:\n` +
+        `\`\`\`javascript\n` +
+        `const token = window.__STYLEPEEK_FCM_TOKEN__ || window.StylePeekNative?.getFcmToken?.() || "";\n` +
+        `if (token) {\n` +
+        `  fetch("${renderUrl}/api/devices/register", {\n` +
+        `    method: "POST",\n` +
+        `    headers: { "Content-Type": "application/json" },\n` +
+        `    body: JSON.stringify({ user_id: currentUserId, fcm_token: token, platform: "android" })\n` +
+        `  });\n` +
+        `}\n` +
+        `window.StylePeekNative?.subscribeTopic?.("all_devices");\n` +
+        `\`\`\`\n` +
+        `4. On the server (using \`FIREBASE_SERVICE_ACCOUNT_JSON\` env var), POST to \`https://fcm.googleapis.com/v1/projects/<project_id>/messages:send\` (Zero-SDK FCM HTTP v1).`
+      );
     }
-  };
-  window.StylePeekNative.authenticateBiometric("Unlock ${appName}", "Use Fingerprint or Face to sign in");
-}
-\`\`\`
 
----
+    if ($("permNotifications")?.checked || fcmOn) {
+      sections.push(
+        `## Custom Native Notifications via \`/notifications\` Endpoint (HTML/CSS -> Android)\n` +
+        `Control all notification design & content in ONE server endpoint: \`GET ${renderUrl}/notifications\`.\n\n` +
+        `### Rules (Google Play & Apple 2.5.2 Safe)\n` +
+        `1. Return **pure HTML** inside \`/notifications\` — **NO \`<script>\` tags** and **no background fill needed** (Android natively renders the glassmorphic notification shade; only text, buttons, photo, and logo/favicon are extracted).\n` +
+        `2. Put \`data-sp-notif="auto"\` on the card \`<div>\` and use \`data-notif-id\` and \`data-style\` (\`"default"\` | \`"message"\` | \`"call"\`; add \`data-color="#DC2626"\` only if you want a colored call banner).\n` +
+        `3. Use slots: \`data-slot="logo"\`, \`data-slot="photo"\` (with \`data-photo\`), \`data-slot="title"\`, \`data-slot="body"\`, and up to 3 \`<button data-action="...">\` (add \`data-reply\` for Android inline reply).\n` +
+        `4. StylePeek compiles \`/notifications\` into \`StylePeekFirebaseMessagingService.java\` at build time, and dynamically updates whenever your DB/FCM sends new text, logo, or image.\n\n` +
+        `### Example \`GET ${renderUrl}/notifications\` HTML Response\n` +
+        `\`\`\`html\n` +
+        `<div data-sp-notif="auto" data-notif-id="101" data-style="message">\n` +
+        `  <img data-slot="logo" src="${renderUrl}/favicon.ico" />\n` +
+        `  <h4 data-slot="title">Midterm permit cleared</h4>\n` +
+        `  <p data-slot="body">Exams start January 18.</p>\n` +
+        `  <button data-action="mark_read">Mark as Read</button>\n` +
+        `  <button data-action="reply" data-reply>Reply</button>\n` +
+        `</div>\n` +
+        `\`\`\`\n\n` +
+        `### Connect Frontend (1 Line)\n` +
+        `\`\`\`javascript\n` +
+        `window.StylePeekNotif?.watchEndpoint?.("${renderUrl}/notifications", 15000);\n` +
+        `window.onStylePeekNotificationAction = (actionId, replyText, notifId) => {\n` +
+        `  // Handle Mute, End Call, Mark as Read, or inline Reply back to ${renderUrl}/api/...\n` +
+        `};\n` +
+        `\`\`\``
+      );
+    }
 
-## 4. Complete \`window.StylePeekNative\` Bridge Cheat Sheet (Web <-> Android)
-\`\`\`javascript
-// 1. FCM Push Token & Topic
-const fcmToken = window.__STYLEPEEK_FCM_TOKEN__ || window.StylePeekNative?.getFcmToken?.();
-window.StylePeekNative?.subscribeTopic?.("all_devices");
+    if (bioOn) {
+      sections.push(
+        `## Biometric Auth (Fingerprint / Face Unlock)\n` +
+        `Wire \`POST ${renderUrl}/api/auth/session\` and trigger native Android BiometricPrompt on next login:\n` +
+        `\`\`\`javascript\n` +
+        `window.onStylePeekBiometricResult = (ok, msg) => {\n` +
+        `  if (ok) { /* restore user session */ }\n` +
+        `};\n` +
+        `window.StylePeekNative?.authenticateBiometric?.("Unlock ${appName}", "Use Fingerprint or Face");\n` +
+        `\`\`\``
+      );
+    }
 
-// 2. Firebase Analytics Event
-window.StylePeekNative?.logEvent?.("deck_opened", JSON.stringify({ deck_id: "123" }));
+    const activeBridges = [];
+    if (analyticsOn) activeBridges.push(`window.StylePeekNative?.logEvent?.("event_name", JSON.stringify({ key: "value" }));`);
+    if (oneSignalOn) activeBridges.push(`const oneSignalId = window.StylePeekNative?.getOneSignalId?.();`);
+    if (qrOn) activeBridges.push(`window.onStylePeekQrResult = (code, err) => console.log(code, err);\nwindow.StylePeekNative?.scanQrCode?.();`);
+    if (hapticsOn) activeBridges.push(`window.StylePeekNative?.vibrate?.(40);`);
+    if (shareOn) activeBridges.push(`window.StylePeekNative?.share?.("${appName}", "Share text", "${renderUrl}");`);
 
-// 3. OneSignal Subscription ID
-const osId = window.StylePeekNative?.getOneSignalId?.();
+    if (activeBridges.length) {
+      sections.push(
+        `## Enabled Native JS Bridges\n\`\`\`javascript\n${activeBridges.join("\n")}\n\`\`\``
+      );
+    }
 
-// 4. Haptics / Vibration
-window.StylePeekNative?.vibrate?.(40);
-
-// 5. Biometric Fingerprint / Face Unlock
-window.StylePeekNative?.authenticateBiometric?.("Unlock ${appName}", "Verify identity");
-
-// 6. ML Kit QR / Barcode Scanner
-window.onStylePeekQrResult = (code, err) => console.log("Scanned QR:", code, err);
-window.StylePeekNative?.scanQrCode?.();
-
-// 7. Native Share Sheet & Runtime Permissions
-window.StylePeekNative?.share?.("${appName}", "Check this out", "${renderUrl}");
-window.StylePeekNative?.requestPermission?.("camera"); // "camera" | "microphone" | "location" | "notifications" | "photos" | "storage"
-\`\`\`
-`;
+    return sections.join("\n\n");
   }
 
   async function copyAgentIntegrationMd(btnEl) {
@@ -1128,7 +1339,7 @@ window.StylePeekNative?.requestPermission?.("camera"); // "camera" | "microphone
         btnEl.textContent = "Copied .MD!";
         setTimeout(() => { btnEl.textContent = prev; }, 1600);
       }
-      setBuildStatus("Copied Coding Agent Setup Prompt (.md) to clipboard!", "ok");
+      setBuildStatus("Copied focused Agent Prompt (.md) for ticked features!", "ok");
     } catch {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
@@ -1139,4 +1350,6 @@ window.StylePeekNative?.requestPermission?.("camera"); // "camera" | "microphone
 
   $("btnCopyAgentIntegrationMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyAgentIntegrationMd")));
   $("btnCopyOverviewAgentMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyOverviewAgentMd")));
+  $("btnCopyPermAgentMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyPermAgentMd")));
+  $("btnCopyNotifPermMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyNotifPermMd")));
 })();

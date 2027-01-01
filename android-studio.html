@@ -829,6 +829,16 @@
             </div>
             <input type="checkbox" id="cfgSafeAreas" checked>
           </label>
+          <div class="toggle-row" style="flex-direction:column;align-items:stretch;gap:6px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div>
+                <div class="toggle-title">Top App Padding</div>
+                <div class="toggle-sub">Extra breathing room at the very top of the web app below the status bar.</div>
+              </div>
+              <span id="cfgTopPaddingVal" style="font-family:var(--font-mono);font-size:12px;font-weight:700;color:var(--accent);min-width:40px;text-align:right;">10px</span>
+            </div>
+            <input type="range" id="cfgTopPadding" min="0" max="80" step="1" value="10" style="width:100%;accent-color:var(--accent);cursor:pointer;">
+          </div>
           <label class="toggle-row">
             <div>
               <div class="toggle-title">Hide All Scrollbars (Native App Feel)</div>
@@ -876,6 +886,19 @@
         <h1 class="section-title">Link Handling &amp; Permissions</h1>
         <p class="section-desc">Control how external links open and which Android manifest permissions are requested.</p>
 
+        <div class="field-group" style="background:#F0F9FF;border-color:#BAE6FD;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
+            <div>
+              <h3 style="margin-bottom:2px;color:#0C4A6E;">Copy Agent Prompt (.md) — Only Ticked Features</h3>
+              <div style="font-size:11.5px;color:#0369A1;">Copies a focused prompt with your server link + only the permissions &amp; native plugins you ticked.</div>
+            </div>
+            <button type="button" id="btnCopyPermAgentMd" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Copy Agent .MD</button>
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <input type="url" id="cfgPermRenderUrl" placeholder="Server URL (auto-filled from site, e.g. https://your-app.onrender.com)">
+          </div>
+        </div>
+
         <div class="field-group">
           <label class="toggle-row">
             <div>
@@ -908,6 +931,10 @@
             <div><div class="toggle-title">Push Notifications (Android 13+)</div><div class="toggle-sub">Adds POST_NOTIFICATIONS permission.</div></div>
             <input type="checkbox" id="permNotifications" checked>
           </label>
+          <div id="notifPermMdRow" style="display:flex;margin:4px 0 8px;padding:9px 11px;border-radius:8px;background:#F0F9FF;border:1px solid #BAE6FD;align-items:center;justify-content:space-between;gap:10px;">
+            <span style="font-size:11.5px;color:#0369A1;">Copy the <code>/notifications</code> HTML &rarr; Android guide for your coding agent:</span>
+            <button type="button" id="btnCopyNotifPermMd" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Copy .MD</button>
+          </div>
           <label class="toggle-row">
             <div><div class="toggle-title">Contacts Access</div><div class="toggle-sub">Adds READ_CONTACTS for invite/contact pickers.</div></div>
             <input type="checkbox" id="permContacts">

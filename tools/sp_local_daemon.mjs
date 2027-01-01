@@ -15,6 +15,30 @@ const DAEMON_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 const PORT = 47821;
 const DEFAULT_CWD = path.resolve(process.argv[2] || process.cwd());
+const activeAndroidBuilds = new Map(); // packageId -> { proc, pid, statusPath }
+
+function killAndroidBuildEntry(entry, reason = "Cancelled (Android Studio tab closed)") {
+  if (!entry) return false;
+  try {
+    if (entry.pid) {
+      if (process.platform === "win32") {
+        spawn("taskkill", ["/PID", String(entry.pid), "/T", "/F"], { windowsHide: true, stdio: "ignore" });
+      } else {
+        try { process.kill(entry.pid, "SIGTERM"); } catch {}
+      }
+    }
+    if (entry.statusPath) {
+      fs.writeFileSync(
+        entry.statusPath,
+        JSON.stringify({ state: "cancelled", percent: 0, message: reason, updatedAt: Date.now() }),
+        "utf8"
+      );
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const ALLOWED_BINS = new Set([
   "pnpm",
@@ -1038,6 +1062,32 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/android-build-cancel") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      try {
+        const { packageId } = JSON.parse(body || "{}");
+        let killed = 0;
+        if (packageId && activeAndroidBuilds.has(packageId)) {
+          if (killAndroidBuildEntry(activeAndroidBuilds.get(packageId))) killed++;
+          activeAndroidBuilds.delete(packageId);
+        } else {
+          for (const [pkg, entry] of activeAndroidBuilds.entries()) {
+            if (killAndroidBuildEntry(entry)) killed++;
+            activeAndroidBuilds.delete(pkg);
+          }
+        }
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true, killed }));
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/android-build") {
     const chunks = [];
     req.on("data", (chunk) => chunks.push(chunk));
@@ -1088,12 +1138,19 @@ const server = http.createServer((req, res) => {
 
         const ps1Path = path.join(buildDir, "install_to_phone.ps1");
         if (process.platform === "win32") {
+          // Kill any previous build for this package before spawning a fresh PowerShell/Gradle tree
+          if (activeAndroidBuilds.has(packageId)) {
+            killAndroidBuildEntry(activeAndroidBuilds.get(packageId), "Replaced by new build");
+            activeAndroidBuilds.delete(packageId);
+          }
+
           // Run install_to_phone.ps1 directly and stream live stdout/stderr into build.log + build_status.json
           // so the website progress bar ALWAYS moves and NEVER gets stuck silently!
           const proc = spawn("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", ps1Path], {
             cwd: buildDir,
             windowsHide: true
           });
+          activeAndroidBuilds.set(packageId, { proc, pid: proc.pid, statusPath });
 
           let curPct = 40;
           let lastErrorLine = "";
@@ -1129,10 +1186,15 @@ const server = http.createServer((req, res) => {
           proc.stderr.on("data", (d) => handleChunk(d, true));
           proc.on("error", (err) => {
             finished = true;
+            if (activeAndroidBuilds.get(packageId)?.pid === proc.pid) activeAndroidBuilds.delete(packageId);
             writeStatus("error", 100, `Failed to start PowerShell: ${err.message}`);
           });
           proc.on("close", (code) => {
             finished = true;
+            const tracked = activeAndroidBuilds.get(packageId);
+            const wasCancelled = !tracked || tracked.pid !== proc.pid;
+            if (tracked && tracked.pid === proc.pid) activeAndroidBuilds.delete(packageId);
+            if (wasCancelled) return;
             if (code === 0) {
               writeStatus("done", 100, `Installed and launched ${appName || packageId} on your phone!`);
             } else {
