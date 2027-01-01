@@ -732,8 +732,11 @@
         <div class="field-group">
           <h3>Backend API &amp; Server-Driven UI (Python / TypeScript / PHP / Any JSON API)</h3>
           <div class="field">
-            <label for="cfgBackendApiUrl">JSON Backend API Base URL (Optional)</label>
-            <input type="url" id="cfgBackendApiUrl" placeholder="https://api.myapp.com (FastAPI, Express/Hono, Laravel/PHP, Supabase)">
+            <label for="cfgBackendApiUrl">Render Server / JSON Backend URL (Python, Node/TS, PHP)</label>
+            <div style="display:flex;gap:8px;">
+              <input type="url" id="cfgBackendApiUrl" placeholder="https://your-app.onrender.com">
+              <button type="button" id="btnCopyOverviewAgentMd" class="btn-secondary" style="white-space:nowrap;">Copy Agent .MD</button>
+            </div>
           </div>
           <div class="field">
             <label for="cfgBackendTemplate">Include Ready-to-Run JSON SDUI Backend Starter in ZIP</label>
@@ -860,8 +863,8 @@
           <div class="field">
             <label for="cfgOrientation">Screen Orientation</label>
             <select id="cfgOrientation">
+              <option value="portrait" selected>Fixed Portrait</option>
               <option value="auto">Auto-Rotate</option>
-              <option value="portrait">Fixed Portrait</option>
               <option value="landscape">Fixed Landscape</option>
             </select>
           </div>
@@ -987,6 +990,41 @@
             <div><strong>Offline Cache + AdBlock</strong><span>0ms local asset interceptor</span></div>
             <input type="checkbox" id="plugOffline" checked>
           </label>
+        </div>
+
+        <div id="fcmSetupPromptCard" class="field-group" style="display:none;border-color:#F59E0B;background:#FFFBEB;">
+          <h3 style="color:#92400E;">Firebase Push (FCM) &amp; SQL Backend Setup</h3>
+          <div style="font-size:12px;color:#78350F;margin-bottom:10px;line-height:1.45;">
+            To send push notifications from your Render Python/SQL backend to this app:
+            1) Paste or load <code>google-services.json</code> below, and 2) Enter your Render server URL to copy the coding-agent prompt.
+          </div>
+          <div class="field">
+            <label for="cfgPluginRenderUrl">Render Server URL (where Python + SQL runs)</label>
+            <input type="url" id="cfgPluginRenderUrl" placeholder="https://your-app.onrender.com">
+          </div>
+        </div>
+
+        <div id="biometricSetupCard" class="field-group" style="display:none;">
+          <h3>Biometric Auth (Fingerprint / Face Unlock)</h3>
+          <label class="toggle-row">
+            <div>
+              <div class="toggle-title">Auto-Prompt Fingerprint / Face Unlock on Launch &amp; Next Login</div>
+              <div class="toggle-sub">Saves biometric preference on the device and prompts Android BiometricPrompt automatically on next login.</div>
+            </div>
+            <input type="checkbox" id="cfgBiometricOnLaunch" checked>
+          </label>
+        </div>
+
+        <div class="field-group" style="background:#F0F9FF;border-color:#BAE6FD;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+            <div>
+              <h3 style="margin-bottom:4px;color:#0C4A6E;">Coding Agent Setup Prompt (.MD)</h3>
+              <div style="font-size:11.5px;color:#0369A1;line-height:1.4;">
+                Copies exact Python/JSON Render endpoints, SQL <code>device_push_tokens</code> table, FCM push sender, and <code>StylePeekNative</code> Biometric login code for your AI coding agent.
+              </div>
+            </div>
+            <button type="button" id="btnCopyAgentIntegrationMd" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Copy Agent Prompt (.md)</button>
+          </div>
         </div>
 
         <div class="field-group">

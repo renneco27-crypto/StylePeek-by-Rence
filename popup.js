@@ -2418,16 +2418,34 @@ document.addEventListener("DOMContentLoaded", async () => {
     }
   });
 
-  /* ── Open Live Server (Auto-Detect package.json / Python / PHP / Static HTML) ── */
+  /* ── Open Live Server (Auto-Detect OR Custom Root Folder + Run Command for Node / React / Python / PHP / Go / Rust) ── */
+  const customServerRootEl = document.getElementById("customServerRoot");
+  const customServerCmdEl = document.getElementById("customServerCmd");
+  if (customServerRootEl && customServerCmdEl && chrome?.storage?.local) {
+    chrome.storage.local.get(["sp_custom_server_root", "sp_custom_server_cmd"], (res) => {
+      if (res?.sp_custom_server_root) customServerRootEl.value = res.sp_custom_server_root;
+      if (res?.sp_custom_server_cmd) customServerCmdEl.value = res.sp_custom_server_cmd;
+    });
+    const saveCustomServer = () => {
+      chrome.storage.local.set({
+        sp_custom_server_root: customServerRootEl.value.trim(),
+        sp_custom_server_cmd: customServerCmdEl.value.trim()
+      });
+    };
+    customServerRootEl.addEventListener("change", saveCustomServer);
+    customServerCmdEl.addEventListener("change", saveCustomServer);
+  }
+
   document.getElementById("btnOpenLiveServer")?.addEventListener("click", async () => {
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
       if (!tab) throw new Error("No active tab");
       const rawUrl = tab.url || "";
-      let localDir = "";
+      let localDir = (customServerRootEl?.value || "").trim();
+      const customCmd = (customServerCmdEl?.value || "").trim();
       let entryFile = "";
 
-      if (rawUrl.startsWith("file:///")) {
+      if (!localDir && rawUrl.startsWith("file:///")) {
         const cleanFileUrl = rawUrl.replace(/[?#].*$/, "").replace(/^file:\/\/\//i, "");
         const decoded = decodeURIComponent(cleanFileUrl).replace(/\//g, "\\");
         const lastSlash = decoded.lastIndexOf("\\");
@@ -2437,12 +2455,19 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
       }
 
-      setStatus("Detecting stack & booting Live Server...");
+      setStatus(customCmd ? `Starting "${customCmd}"...` : "Detecting stack & booting Live Server...");
       const tryLaunch = async () => {
         const res = await fetch("http://127.0.0.1:47821/launch", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cwd: localDir, entryFile, url: rawUrl, autoDetect: true, noBrowserOpen: true })
+          body: JSON.stringify({
+            cwd: localDir,
+            entryFile,
+            url: rawUrl,
+            command: customCmd || undefined,
+            autoDetect: !customCmd,
+            noBrowserOpen: true
+          })
         });
         const data = await res.json().catch(() => null);
         return { res, data };

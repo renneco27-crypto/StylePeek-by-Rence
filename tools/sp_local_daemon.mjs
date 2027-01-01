@@ -361,7 +361,9 @@ function detectPythonStack(cur) {
     if (!fs.existsSync(full)) continue;
     let src = "";
     try {
-      src = fs.readFileSync(full, "utf8").slice(0, 20000);
+      const raw = fs.readFileSync(full, "utf8");
+      // Read both head (imports/app init) and tail (if __name__ == "__main__") so large single-file servers like 2,000-line server.py are never truncated
+      src = raw.length > 32000 ? (raw.slice(0, 16000) + "\n" + raw.slice(-16000)) : raw;
     } catch {
       continue;
     }
@@ -439,9 +441,9 @@ function detectPythonStack(cur) {
       };
     }
 
-    // Generic runnable Python web server
-    if (/if\s+__name__\s*==\s*["']__main__["']/.test(src) && /(?:http\.server|HTTPServer|aiohttp|tornado|bottle|sanic|uvicorn\.run)/i.test(src)) {
-      const portMatch = /port\s*=\s*(\d{2,5})/i.exec(src);
+    // Generic runnable Python web server (http.server, ThreadingHTTPServer, aiohttp, tornado, etc.)
+    if (/if\s+__name__\s*==\s*["']__main__["']/.test(src) && /(?:http\.server|HTTPServer|ThreadingHTTPServer|aiohttp|tornado|bottle|sanic|uvicorn\.run)/i.test(src)) {
+      const portMatch = /port\s*=\s*(\d{2,5})/i.exec(src) || /os\.environ\.get\(\s*["']PORT["']\s*,\s*["']?(\d{2,5})["']?\s*\)/i.exec(src);
       const port = (portMatch ? Number(portMatch[1]) : 0) || envPort || 8000;
       return {
         isStatic: false,

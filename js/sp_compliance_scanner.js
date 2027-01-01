@@ -327,8 +327,160 @@
     return summarizeFindings(all);
   }
 
-  /* ── 5. Zero-LLM Auto-Detector for Required Android Permissions ── */
-  function detectRequiredPermissions(html = "", extraJs = "") {
+  /* ── 5. Zero-LLM Auto-Detector for Required Android Permissions (Live DOM + Acorn AST) ── */
+  function isImageOrVideoToken(t) {
+    return t.startsWith("image/") || t.startsWith("video/") ||
+      /^\.(png|jpe?g|webp|gif|svg|avif|bmp|ico|heic|mp4|webm|mov)$/.test(t);
+  }
+
+  function classifyFileInputDescriptor(detected, { accept = "", capture = false, webkitdirectory = false, sourceLabel = "<input type=\"file\">" } = {}) {
+    if (capture) {
+      detected.camera = true;
+      detected.reasons.push(`Camera: ${sourceLabel} capture detected`);
+    }
+    if (webkitdirectory) {
+      detected.storage = true;
+      detected.reasons.push(`External Files: ${sourceLabel} webkitdirectory folder upload detected`);
+    }
+    const cleanAccept = String(accept || "").trim();
+    if (!cleanAccept) {
+      detected.storage = true;
+      detected.reasons.push(`Storage: unfiltered ${sourceLabel} accepts any file type`);
+      return;
+    }
+    const tokens = cleanAccept.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
+    const anyMedia = tokens.some(isImageOrVideoToken);
+    const anyNonMedia = tokens.some((t) => !isImageOrVideoToken(t));
+    if (anyMedia) {
+      detected.media = true;
+      detected.usesSystemPhotoPicker = true;
+      detected.reasons.push(`Photos/Images: ${sourceLabel} accept="${cleanAccept.slice(0, 48)}" (uses Android 13+ System Photo Picker)`);
+    }
+    if (anyNonMedia) {
+      detected.storage = true;
+      detected.reasons.push(`External Files: ${sourceLabel} accept="${cleanAccept.slice(0, 48)}" requests non-image files`);
+    }
+  }
+
+  function scanJsPermissionsAst(jsCode, detected) {
+    if (!jsCode || !jsCode.trim()) return false;
+    if (!window.acorn || typeof window.acorn.parse !== "function") return false;
+    let ast = null;
+    try {
+      ast = window.acorn.parse(jsCode, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true });
+    } catch {
+      try {
+        ast = window.acorn.parse(jsCode, { ecmaVersion: "latest", sourceType: "script", allowHashBang: true });
+      } catch {
+        return false;
+      }
+    }
+
+    // Track variable names assigned document.createElement("input") regardless of what AI named them
+    const inputVars = new Map(); // varName -> { isFile: false, accept: "", capture: false }
+
+    walkAst(ast, (node) => {
+      // const foo = document.createElement("input")
+      if (node.type === "VariableDeclarator" && node.id?.type === "Identifier" && node.init?.type === "CallExpression") {
+        const callee = node.init.callee;
+        if (callee?.type === "MemberExpression" && callee.object?.name === "document" && callee.property?.name === "createElement") {
+          const arg0 = extractStaticString(node.init.arguments?.[0]).toLowerCase();
+          if (arg0 === "input") inputVars.set(node.id.name, { isFile: false, accept: "", capture: false });
+        }
+      }
+
+      // foo.type = "file" | foo.accept = "image/*" | foo.capture = ...
+      if (node.type === "AssignmentExpression" && node.left?.type === "MemberExpression" && node.left.object?.type === "Identifier") {
+        const varName = node.left.object.name;
+        const prop = node.left.property?.name;
+        if (inputVars.has(varName)) {
+          const info = inputVars.get(varName);
+          const val = extractStaticString(node.right);
+          if (prop === "type" && val.toLowerCase() === "file") info.isFile = true;
+          else if (prop === "accept" && val) info.accept = val;
+          else if (prop === "capture") info.capture = true;
+        }
+      }
+
+      // foo.setAttribute("type", "file") / foo.setAttribute("accept", "...")
+      if (node.type === "CallExpression" && node.callee?.type === "MemberExpression" && node.callee.object?.type === "Identifier" && node.callee.property?.name === "setAttribute") {
+        const varName = node.callee.object.name;
+        if (inputVars.has(varName)) {
+          const info = inputVars.get(varName);
+          const k = extractStaticString(node.arguments?.[0]).toLowerCase();
+          const v = extractStaticString(node.arguments?.[1]);
+          if (k === "type" && v.toLowerCase() === "file") info.isFile = true;
+          else if (k === "accept" && v) info.accept = v;
+          else if (k === "capture") info.capture = true;
+        }
+      }
+
+      // Fixed Web API calls (immune to arbitrary variable/component names)
+      if (node.type === "CallExpression") {
+        const propName = node.callee?.type === "MemberExpression" ? node.callee.property?.name : node.callee?.name;
+        if (propName === "showSaveFilePicker" || propName === "showDirectoryPicker") {
+          detected.storage = true;
+          detected.reasons.push(`External Files: ${propName}() detected (Acorn AST)`);
+        } else if (propName === "showOpenFilePicker") {
+          const argSlice = jsCode.slice(node.start, Math.min(node.end + 40, jsCode.length));
+          if (/image\/|\.png|\.jpe?g|\.webp/i.test(argSlice) && !/\.pdf|\.zip|\.csv|\.json|\.glb|\.txt|application\//i.test(argSlice)) {
+            detected.media = true;
+            detected.usesSystemPhotoPicker = true;
+            detected.reasons.push("Photos/Images: showOpenFilePicker() for images detected (Acorn AST)");
+          } else {
+            detected.storage = true;
+            detected.reasons.push("External Files: showOpenFilePicker() for general files detected (Acorn AST)");
+          }
+        } else if (propName === "getUserMedia") {
+          const argSlice = jsCode.slice(node.start, node.end);
+          if (/video/i.test(argSlice)) {
+            detected.camera = true;
+            detected.reasons.push("Camera: getUserMedia(video) detected (Acorn AST)");
+          }
+          if (/audio/i.test(argSlice)) {
+            detected.microphone = true;
+            detected.reasons.push("Microphone: getUserMedia(audio) detected (Acorn AST)");
+          }
+        } else if (propName === "vibrate" && node.callee?.object?.name === "navigator") {
+          detected.vibrate = true;
+          detected.reasons.push("Vibrate: navigator.vibrate() detected (Acorn AST)");
+        }
+      }
+
+      if (node.type === "NewExpression" && node.callee?.type === "Identifier") {
+        if (node.callee.name === "BarcodeDetector") {
+          detected.camera = true;
+          detected.reasons.push("Camera: BarcodeDetector detected (Acorn AST)");
+        } else if (node.callee.name === "SpeechRecognition" || node.callee.name === "webkitSpeechRecognition") {
+          detected.microphone = true;
+          detected.reasons.push("Microphone: SpeechRecognition detected (Acorn AST)");
+        }
+      }
+
+      if (node.type === "MemberExpression" && node.object?.name === "navigator") {
+        if (node.property?.name === "geolocation") {
+          detected.location = true;
+          detected.reasons.push("Location: navigator.geolocation detected (Acorn AST)");
+        } else if (node.property?.name === "bluetooth") {
+          detected.bluetooth = true;
+          detected.reasons.push("Bluetooth: navigator.bluetooth detected (Acorn AST)");
+        }
+      }
+    });
+
+    for (const info of inputVars.values()) {
+      if (info.isFile) {
+        classifyFileInputDescriptor(detected, {
+          accept: info.accept,
+          capture: info.capture,
+          sourceLabel: 'dynamic createElement("input")'
+        });
+      }
+    }
+    return true;
+  }
+
+  function detectRequiredPermissions(html = "", extraJs = "", liveFileInputs = []) {
     const src = `${html || ""}\n${extraJs || ""}`;
     const detected = {
       media: false,
@@ -343,89 +495,87 @@
       reasons: []
     };
 
-    // Inspect <input type="file" ...> tags in HTML
+    // 1. Live DOM <input type="file"> snapshot (catches React/Vue/Svelte components instantly)
+    if (Array.isArray(liveFileInputs)) {
+      liveFileInputs.forEach((inp) => {
+        classifyFileInputDescriptor(detected, {
+          accept: inp?.accept || "",
+          capture: Boolean(inp?.capture),
+          webkitdirectory: Boolean(inp?.webkitdirectory),
+          sourceLabel: 'live DOM <input type="file">'
+        });
+      });
+    }
+
+    // 2. Static HTML <input type="file"> tags
     const fileInputRe = /<input\b[^>]*\btype\s*=\s*["']?file["']?[^>]*>/gi;
     let m;
     while ((m = fileInputRe.exec(html || "")) !== null) {
       const tag = m[0];
       const acceptMatch = /\baccept\s*=\s*["']([^"']+)["']/i.exec(tag);
-      const hasCapture = /\bcapture\b/i.test(tag);
-      if (hasCapture) {
-        detected.camera = true;
-        detected.reasons.push('Camera: <input type="file" capture> detected');
+      classifyFileInputDescriptor(detected, {
+        accept: acceptMatch ? acceptMatch[1] : "",
+        capture: /\bcapture\b/i.test(tag),
+        webkitdirectory: /\bwebkitdirectory\b/i.test(tag),
+        sourceLabel: '<input type="file">'
+      });
+    }
+
+    // 3. Acorn AST walk on inline <script> blocks + extraJs (immune to AI variable/function names)
+    let astRan = false;
+    const inlineScriptRe = /<script\b(?![^>]*\bsrc\s*=)[^>]*>([\s\S]*?)<\/script>/gi;
+    while ((m = inlineScriptRe.exec(html || "")) !== null) {
+      if (m[1] && m[1].trim()) {
+        if (scanJsPermissionsAst(m[1], detected)) astRan = true;
       }
-      if (!acceptMatch) {
-        // Unfiltered file input -> can pick PDFs, ZIPs, docs, etc. -> External Storage
+    }
+    if (extraJs && extraJs.trim()) {
+      if (scanJsPermissionsAst(extraJs, detected)) astRan = true;
+    }
+
+    // 4. Regex fallback only when Acorn AST wasn't available or couldn't parse
+    if (!astRan) {
+      if (/\b(showSaveFilePicker|showDirectoryPicker)\s*\(/.test(src)) {
         detected.storage = true;
-        detected.reasons.push('Storage: unfiltered <input type="file"> accepts any file type');
-      } else {
-        const tokens = acceptMatch[1].split(",").map((t) => t.trim().toLowerCase()).filter(Boolean);
-        const isImageOrVideoToken = (t) =>
-          t.startsWith("image/") || t.startsWith("video/") ||
-          /^\.(png|jpe?g|webp|gif|svg|avif|bmp|ico|heic|mp4|webm|mov)$/.test(t);
-        const anyMedia = tokens.some(isImageOrVideoToken);
-        const anyNonMedia = tokens.some((t) => !isImageOrVideoToken(t));
-        if (anyMedia) {
+        detected.reasons.push("External Files: File System Access API (save/directory picker) detected");
+      }
+      if (/\bshowOpenFilePicker\s*\(/.test(src)) {
+        if (/image\/|\.png|\.jpe?g|\.webp/i.test(src) && !/\.pdf|\.zip|\.csv|\.json|\.glb|\.txt|application\//i.test(src)) {
           detected.media = true;
           detected.usesSystemPhotoPicker = true;
-          detected.reasons.push(`Photos/Images: <input accept="${acceptMatch[1].slice(0, 48)}"> (uses Android 13+ System Photo Picker)`);
-        }
-        if (anyNonMedia) {
+          detected.reasons.push("Photos/Images: showOpenFilePicker() for images detected");
+        } else {
           detected.storage = true;
-          detected.reasons.push(`External Files: <input accept="${acceptMatch[1].slice(0, 48)}"> requests non-image files`);
+          detected.reasons.push("External Files: showOpenFilePicker() for general files detected");
         }
       }
-      if (/\bwebkitdirectory\b/i.test(tag)) {
-        detected.storage = true;
-        detected.reasons.push("External Files: webkitdirectory folder upload detected");
+      if (/getUserMedia\s*\([^)]*video/i.test(src) || /\bBarcodeDetector\b/.test(src)) {
+        detected.camera = true;
+        detected.reasons.push("Camera: getUserMedia(video) / BarcodeDetector detected");
+      }
+      if (/getUserMedia\s*\([^)]*audio/i.test(src) || /\b(SpeechRecognition|webkitSpeechRecognition)\b/.test(src)) {
+        detected.microphone = true;
+        detected.reasons.push("Microphone: getUserMedia(audio) / SpeechRecognition detected");
+      }
+      if (/navigator\.geolocation\b/.test(src)) {
+        detected.location = true;
+        detected.reasons.push("Location: navigator.geolocation detected");
+      }
+      if (/navigator\.bluetooth\b/.test(src)) {
+        detected.bluetooth = true;
+        detected.reasons.push("Bluetooth: navigator.bluetooth detected");
+      }
+      if (/navigator\.vibrate\b/.test(src)) {
+        detected.vibrate = true;
+        detected.reasons.push("Vibrate: navigator.vibrate detected");
       }
     }
 
-    // JS File System Access API & dynamic file inputs
-    if (/\b(showSaveFilePicker|showDirectoryPicker)\s*\(/.test(src)) {
-      detected.storage = true;
-      detected.reasons.push("External Files: File System Access API (save/directory picker) detected");
-    }
-    if (/\bshowOpenFilePicker\s*\(/.test(src)) {
-      if (/image\/|\.png|\.jpe?g|\.webp/i.test(src) && !/\.pdf|\.zip|\.csv|\.json|\.glb|\.txt|application\//i.test(src)) {
-        detected.media = true;
-        detected.usesSystemPhotoPicker = true;
-        detected.reasons.push("Photos/Images: showOpenFilePicker() for images detected");
-      } else {
-        detected.storage = true;
-        detected.reasons.push("External Files: showOpenFilePicker() for general files detected");
-      }
-    }
-
-    // Camera & Microphone (WebRTC getUserMedia, BarcodeDetector, SpeechRecognition)
-    if (/getUserMedia\s*\([^)]*video/i.test(src) || /\bBarcodeDetector\b/.test(src)) {
-      detected.camera = true;
-      detected.reasons.push("Camera: getUserMedia(video) / BarcodeDetector detected");
-    }
-    if (/getUserMedia\s*\([^)]*audio/i.test(src) || /\b(SpeechRecognition|webkitSpeechRecognition)\b/.test(src)) {
-      detected.microphone = true;
-      detected.reasons.push("Microphone: getUserMedia(audio) / SpeechRecognition detected");
-    }
-
-    // Geolocation, Notifications, Bluetooth, Vibrate
-    if (/navigator\.geolocation\b/.test(src)) {
-      detected.location = true;
-      detected.reasons.push("Location: navigator.geolocation detected");
-    }
     if (/Notification\.requestPermission|PushManager|serviceWorker\.ready/.test(src) && /Notification|pushManager/i.test(src)) {
       detected.notifications = true;
       detected.reasons.push("Notifications: Web Notifications / Push API detected");
     }
-    if (/navigator\.bluetooth\b/.test(src)) {
-      detected.bluetooth = true;
-      detected.reasons.push("Bluetooth: navigator.bluetooth detected");
-    }
-    if (/navigator\.vibrate\b/.test(src)) {
-      detected.vibrate = true;
-      detected.reasons.push("Vibrate: navigator.vibrate detected");
-    }
 
-    // Deduplicate reasons
     detected.reasons = Array.from(new Set(detected.reasons));
     return detected;
   }

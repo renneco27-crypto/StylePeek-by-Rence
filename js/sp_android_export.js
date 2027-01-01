@@ -444,6 +444,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
 import androidx.appcompat.app.AppCompatActivity;
+${cfg.plugins?.biometric ? `import androidx.biometric.BiometricManager;
+import androidx.biometric.BiometricPrompt;` : ""}
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
@@ -451,14 +453,17 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+${cfg.plugins?.fcm ? `import com.google.firebase.messaging.FirebaseMessaging;` : ""}
 
 import java.util.ArrayList;
 import java.util.List;
+${cfg.plugins?.biometric ? `import java.util.concurrent.Executor;` : ""}
 
 public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermissionRequest;
+    private String cachedFcmToken = "";
     private static final int FILE_CHOOSER_REQ = 1001;
     private static final int WEB_PERM_REQ = 2002;
     private static final String START_URL = "${startUrl}";
@@ -513,6 +518,16 @@ public class MainActivity extends AppCompatActivity {
                     ActivityCompat.requestPermissions(MainActivity.this, req.toArray(new String[0]), 2003);
                 }
             });
+        }
+
+        @JavascriptInterface
+        public String getFcmToken() {
+            return cachedFcmToken != null ? cachedFcmToken : "";
+        }
+
+        @JavascriptInterface
+        public void authenticateBiometric(String title, String subtitle) {
+            ${cfg.plugins?.biometric ? `runOnUiThread(() -> showNativeBiometricPrompt(title, subtitle));` : `runOnUiThread(() -> dispatchBiometricResult(false, "Biometric plugin not enabled in build"));`}
         }
     }
 
@@ -575,6 +590,8 @@ public class MainActivity extends AppCompatActivity {
         ${customUa ? `settings.setUserAgentString("${customUa}");` : ""}
 
         requestDeclaredRuntimePermissions();
+        ${cfg.plugins?.fcm ? `fetchAndExposeFcmToken();` : ""}
+        ${cfg.plugins?.biometric && cfg.biometricOnLaunch !== false ? `showNativeBiometricPrompt("Unlock ${escapeJava(cfg.appName || "App")}", "Verify with Fingerprint or Face");` : ""}
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
         webView.addJavascriptInterface(new StylePeekNativeBridge(), "StylePeekNative");
@@ -595,8 +612,8 @@ public class MainActivity extends AppCompatActivity {
                                 String t = tok.trim().toLowerCase();
                                 if (t.isEmpty()) continue;
                                 nonEmpty++;
-                                boolean isImg = t.startsWith("image/") || t.matches("^\\.(png|jpe?g|webp|gif|bmp|heic|avif)$");
-                                boolean isVid = t.startsWith("video/") || t.matches("^\\.(mp4|webm|mov)$");
+                                boolean isImg = t.startsWith("image/") || t.matches("^\\\\.(png|jpe?g|webp|gif|bmp|heic|avif)$");
+                                boolean isVid = t.startsWith("video/") || t.matches("^\\\\.(mp4|webm|mov)$");
                                 if (isImg || isVid) {
                                     wantsMediaOnly = true;
                                     if (isVid) wantsImageOnly = false;
@@ -728,6 +745,69 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void dispatchBiometricResult(boolean ok, String message) {
+        if (webView == null) return;
+        String js = "window.__STYLEPEEK_BIOMETRIC_OK__=" + (ok ? "true" : "false") + ";" +
+            "if(typeof window.onStylePeekBiometricResult==='function'){window.onStylePeekBiometricResult(" + (ok ? "true" : "false") + "," + org.json.JSONObject.quote(message != null ? message : "") + ");}" +
+            "window.dispatchEvent(new CustomEvent('stylepeek:biometric',{detail:{ok:" + (ok ? "true" : "false") + ",message:" + org.json.JSONObject.quote(message != null ? message : "") + "}}));";
+        webView.evaluateJavascript(js, null);
+    }
+
+    ${cfg.plugins?.biometric ? `
+    private void showNativeBiometricPrompt(String title, String subtitle) {
+        try {
+            BiometricManager bm = BiometricManager.from(this);
+            int authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+            if (bm.canAuthenticate(authenticators) != BiometricManager.BIOMETRIC_SUCCESS) {
+                dispatchBiometricResult(false, "No fingerprint/face or screen lock enrolled on device");
+                return;
+            }
+            Executor executor = ContextCompat.getMainExecutor(this);
+            BiometricPrompt prompt = new BiometricPrompt(this, executor, new BiometricPrompt.AuthenticationCallback() {
+                @Override
+                public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                    super.onAuthenticationSucceeded(result);
+                    dispatchBiometricResult(true, "Authenticated");
+                }
+
+                @Override
+                public void onAuthenticationError(int errorCode, CharSequence errString) {
+                    super.onAuthenticationError(errorCode, errString);
+                    dispatchBiometricResult(false, errString != null ? errString.toString() : "Biometric error");
+                }
+
+                @Override
+                public void onAuthenticationFailed() {
+                    super.onAuthenticationFailed();
+                    dispatchBiometricResult(false, "Biometric mismatch");
+                }
+            });
+            BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                .setTitle(title != null && !title.isEmpty() ? title : "Biometric Unlock")
+                .setSubtitle(subtitle != null && !subtitle.isEmpty() ? subtitle : "Confirm Fingerprint or Face")
+                .setAllowedAuthenticators(authenticators)
+                .build();
+            prompt.authenticate(info);
+        } catch (Exception e) {
+            dispatchBiometricResult(false, e.getMessage() != null ? e.getMessage() : "Biometric failed");
+        }
+    }` : ""}
+
+    ${cfg.plugins?.fcm ? `
+    private void fetchAndExposeFcmToken() {
+        try {
+            FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
+                if (!task.isSuccessful() || task.getResult() == null) return;
+                cachedFcmToken = task.getResult();
+                if (webView != null) {
+                    String js = "window.__STYLEPEEK_FCM_TOKEN__=" + org.json.JSONObject.quote(cachedFcmToken) + ";" +
+                        "window.dispatchEvent(new CustomEvent('stylepeek:fcm-token',{detail:{token:" + org.json.JSONObject.quote(cachedFcmToken) + "}}));";
+                    webView.post(() -> webView.evaluateJavascript(js, null));
+                }
+            });
+        } catch (Exception ignored) {}
+    }` : ""}
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -799,9 +879,10 @@ public class MainActivity extends AppCompatActivity {
     if (cfg.permissions?.biometric || cfg.plugins?.biometric) perms.add("android.permission.USE_BIOMETRIC");
     if (cfg.permissions?.wakeLock || cfg.keepScreenOn) perms.add("android.permission.WAKE_LOCK");
 
-    const orientationAttr = cfg.orientation === "portrait"
+    const orientation = cfg.orientation || "portrait";
+    const orientationAttr = orientation === "portrait"
       ? '\n            android:screenOrientation="portrait"'
-      : cfg.orientation === "landscape"
+      : orientation === "landscape"
         ? '\n            android:screenOrientation="landscape"'
         : "";
 
@@ -1428,7 +1509,7 @@ pause
       general: {
         appName: cleanAppName,
         packageId: pkgId,
-        screenOrientation: { androidPhone: cfg.orientation || "auto", androidTablet: cfg.orientation || "auto" },
+        screenOrientation: { androidPhone: cfg.orientation || "portrait", androidTablet: cfg.orientation || "portrait" },
         keepScreenOn: Boolean(cfg.keepScreenOn)
       },
       styling: {

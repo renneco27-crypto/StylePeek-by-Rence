@@ -539,8 +539,9 @@
         customPluginToken: $("cfgCustomPluginToken")?.value.trim() || ""
       },
       googleServicesJson: $("cfgGoogleServices").value,
+      biometricOnLaunch: $("cfgBiometricOnLaunch") ? $("cfgBiometricOnLaunch").checked : true,
       backend: {
-        apiUrl: $("cfgBackendApiUrl")?.value.trim() || "",
+        apiUrl: ($("cfgBackendApiUrl")?.value || $("cfgPluginRenderUrl")?.value || "").trim(),
         template: $("cfgBackendTemplate")?.value || "none"
       },
       security: {
@@ -842,6 +843,7 @@
       const allFindings = [];
 
       let scannedHtml = "";
+      let liveFileInputs = [];
       if (isLocalPcUrl(targetUrl)) {
         const resp = await fetch(targetUrl).catch(() => null);
         if (resp && resp.ok) {
@@ -857,9 +859,15 @@
               contentType: e.contentType || "",
               initiatorType: e.initiatorType || ""
             }));
+            const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).map((el) => ({
+              accept: el.getAttribute("accept") || "",
+              capture: el.hasAttribute("capture"),
+              webkitdirectory: el.hasAttribute("webkitdirectory")
+            }));
             return {
               html: "<!DOCTYPE html>\n" + document.documentElement.outerHTML,
-              resources
+              resources,
+              fileInputs
             };
           }
         }).catch(() => [{}]);
@@ -871,11 +879,14 @@
         if (result?.resources) {
           allFindings.push(...window.spComplianceScanner.scanLiveResources(result.resources));
         }
+        if (Array.isArray(result?.fileInputs)) {
+          liveFileInputs = result.fileInputs;
+        }
       }
 
-      // Auto-tick required Android permissions based on detected HTML/JS APIs (images -> System Photo Picker, other files -> External Storage, etc.)
-      if (scannedHtml && typeof window.spComplianceScanner.detectRequiredPermissions === "function") {
-        const det = window.spComplianceScanner.detectRequiredPermissions(scannedHtml, $("cfgCustomJs")?.value || "");
+      // Auto-tick required Android permissions based on live DOM + Acorn AST (immune to AI variable/function names)
+      if ((scannedHtml || liveFileInputs.length) && typeof window.spComplianceScanner.detectRequiredPermissions === "function") {
+        const det = window.spComplianceScanner.detectRequiredPermissions(scannedHtml, $("cfgCustomJs")?.value || "", liveFileInputs);
         const map = [
           ["permMedia", det.media],
           ["permStorage", det.storage],
@@ -914,4 +925,158 @@
   $("btnRunComplianceScan")?.addEventListener("click", runStoreComplianceScan);
   // Auto-run once on studio open so permissions are pre-ticked automatically!
   setTimeout(() => { runStoreComplianceScan().catch(() => {}); }, 600);
+
+  /* ── FCM + Biometric Setup Cards + Coding Agent Integration Prompt (.MD) ── */
+  function syncPluginSetupCards() {
+    const fcmOn = Boolean($("plugFcm")?.checked);
+    const bioOn = Boolean($("plugBiometric")?.checked);
+    const fcmCard = $("fcmSetupPromptCard");
+    const bioCard = $("biometricSetupCard");
+    if (fcmCard) fcmCard.style.display = fcmOn ? "block" : "none";
+    if (bioCard) bioCard.style.display = bioOn ? "block" : "none";
+  }
+
+  $("plugFcm")?.addEventListener("change", () => {
+    syncPluginSetupCards();
+    if ($("plugFcm")?.checked && !$("cfgGoogleServices")?.value.trim()) {
+      $("cfgGoogleServices")?.focus();
+    }
+  });
+  $("plugBiometric")?.addEventListener("change", syncPluginSetupCards);
+  syncPluginSetupCards();
+
+  // Keep Render Server URL synced between Overview and Native Plugins
+  $("cfgBackendApiUrl")?.addEventListener("input", () => {
+    if ($("cfgPluginRenderUrl")) $("cfgPluginRenderUrl").value = $("cfgBackendApiUrl").value;
+  });
+  $("cfgPluginRenderUrl")?.addEventListener("input", () => {
+    if ($("cfgBackendApiUrl")) $("cfgBackendApiUrl").value = $("cfgPluginRenderUrl").value;
+  });
+
+  function buildAgentIntegrationMarkdown() {
+    const appName = $("cfgAppName")?.value.trim() || "MyApp";
+    const renderUrl = ($("cfgBackendApiUrl")?.value || $("cfgPluginRenderUrl")?.value || "https://your-app.onrender.com").trim().replace(/\/+$/, "");
+    const fcmEnabled = Boolean($("plugFcm")?.checked);
+    const bioEnabled = Boolean($("plugBiometric")?.checked);
+
+    return `# ${appName} — StylePeek Mobile + Python Render JSON Backend Integration Guide
+
+> Copy-paste this guide into your coding agent so the frontend, Android native bridges (\`window.StylePeekNative\`), SQL database, and Render Python server work together cleanly (Google Play & Apple 2.5.2 safe).
+
+---
+
+## 1. How Phone <-> Render Python Server Communicates (JSON SDUI)
+- **Rule:** Never send \`<script>\` or raw HTML pages from the server to execute on the phone. Always send **JSON** from \`${renderUrl}\`.
+- **Render Endpoint:** \`${renderUrl}\`
+
+\`\`\`python
+# Python (FastAPI / ThreadingHTTPServer) — JSON endpoint example
+# GET ${renderUrl}/api/ui/home -> returns pure JSON
+{
+  "version": 1,
+  "blocks": [
+    {"type": "banner", "title": "Exam Week", "body": "Midterm permits are ready.", "visible": True}
+  ]
+}
+\`\`\`
+
+\`\`\`javascript
+// Frontend JS inside the app (already bundled offline)
+const res = await fetch("${renderUrl}/api/ui/home", { headers: { Accept: "application/json" } });
+const data = await res.json();
+// Render blocks locally (or call window.StylePeekSDUI.render("/api/ui/home", "#mount"))
+\`\`\`
+
+---
+
+## 2. ${fcmEnabled ? "ACTIVE" : "Optional"}: Firebase Cloud Messaging (FCM) + SQL Push Tokens
+1. Download \`google-services.json\` from Firebase Console and load it in StylePeek Android Studio -> **Native Plugins**.
+2. Add this SQL table to your SQLite / PostgreSQL / Supabase database:
+
+\`\`\`sql
+CREATE TABLE IF NOT EXISTS device_push_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id TEXT NOT NULL,
+  fcm_token TEXT NOT NULL UNIQUE,
+  platform TEXT DEFAULT 'android',
+  updated_at TEXT DEFAULT CURRENT_TIMESTAMP
+);
+\`\`\`
+
+3. In your frontend JS after login, read the native Android FCM token and save it to your Render backend:
+
+\`\`\`javascript
+async function registerPushToken(userId) {
+  const token = window.__STYLEPEEK_FCM_TOKEN__ || window.StylePeekNative?.getFcmToken?.() || "";
+  if (!token) return;
+  await fetch("${renderUrl}/api/devices/register", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: userId, fcm_token: token, platform: "android" })
+  });
+}
+window.addEventListener("stylepeek:fcm-token", (e) => {
+  if (window.currentUserId) registerPushToken(window.currentUserId);
+});
+\`\`\`
+
+4. In Python on Render (\`pip install firebase-admin\`), send push notifications when SQL rows change:
+
+\`\`\`python
+import firebase_admin
+from firebase_admin import credentials, messaging
+
+cred = credentials.Certificate("firebase-service-account.json") # Store on Render server ONLY (never in APK!)
+firebase_admin.initialize_app(cred)
+
+def send_push_to_user(fcm_token: str, title: str, body: str):
+    msg = messaging.Message(
+        notification=messaging.Notification(title=title, body=body),
+        token=fcm_token,
+    )
+    return messaging.send(msg)
+\`\`\`
+
+---
+
+## 3. ${bioEnabled ? "ACTIVE" : "Optional"}: Native Biometric Auth (Fingerprint / Face Unlock on Next Login)
+When the user logs in once and enables Biometric Login, store a flag locally and use \`window.StylePeekNative.authenticateBiometric()\` on the next login:
+
+\`\`\`javascript
+function promptBiometricLogin(onSuccess) {
+  if (!window.StylePeekNative?.authenticateBiometric) return;
+  window.onStylePeekBiometricResult = (ok, message) => {
+    if (ok) {
+      // Unlock saved session / refresh token from ${renderUrl}/api/auth/session
+      onSuccess();
+    } else {
+      console.warn("Biometric cancelled/failed:", message);
+    }
+  };
+  window.StylePeekNative.authenticateBiometric("Unlock ${appName}", "Use Fingerprint or Face to sign in");
+}
+\`\`\`
+`;
+  }
+
+  async function copyAgentIntegrationMd(btnEl) {
+    const md = buildAgentIntegrationMarkdown();
+    try {
+      await navigator.clipboard.writeText(md);
+      if (btnEl) {
+        const prev = btnEl.textContent;
+        btnEl.textContent = "Copied .MD!";
+        setTimeout(() => { btnEl.textContent = prev; }, 1600);
+      }
+      setBuildStatus("Copied Coding Agent Setup Prompt (.md) to clipboard!", "ok");
+    } catch {
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
+      a.download = "STYLEPEEK_BACKEND_INTEGRATION.md";
+      a.click();
+    }
+  }
+
+  $("btnCopyAgentIntegrationMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyAgentIntegrationMd")));
+  $("btnCopyOverviewAgentMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyOverviewAgentMd")));
 })();
