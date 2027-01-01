@@ -641,27 +641,29 @@
 
   $("btnNotifDiffBefore")?.addEventListener("click", async () => {
     const statusEl = $("notifSchemaStatus");
-    if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#57534E"; statusEl.textContent = "Capturing BEFORE JSON snapshot..."; }
+    if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#57534E"; statusEl.textContent = "Capturing snapshot..."; }
     try {
       const { fullUrl, json } = await fetchFirstJsonEndpoint();
       notifBeforeSnapshot = json;
       notifBeforeUrl = fullUrl;
+      if ($("notifStep1Row")) $("notifStep1Row").style.display = "none";
+      if ($("notifStep2Row")) $("notifStep2Row").style.display = "flex";
       if (statusEl) {
         statusEl.style.color = "#0369A1";
-        statusEl.textContent = `Captured BEFORE (${new URL(fullUrl).pathname}). Trigger 1 notification in your app, then click "2. After (Diff + Valentine)".`;
+        statusEl.textContent = `Snapshot saved (${new URL(fullUrl).pathname}).`;
       }
     } catch (err) {
-      if (statusEl) { statusEl.style.color = "#DC2626"; statusEl.textContent = `Before capture failed (${err.message || err}).`; }
+      if (statusEl) { statusEl.style.color = "#DC2626"; statusEl.textContent = `Snapshot failed (${err.message || err}).`; }
     }
   });
 
   $("btnNotifDiffAfter")?.addEventListener("click", async () => {
     const statusEl = $("notifSchemaStatus");
     if (!notifBeforeSnapshot) {
-      if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#DC2626"; statusEl.textContent = "Click '1. Before' first before triggering a notification."; }
+      if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#DC2626"; statusEl.textContent = "Take Step 1 snapshot first."; }
       return;
     }
-    if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#57534E"; statusEl.textContent = "Diffing AFTER JSON with jsondiffpatch + Valentine..."; }
+    if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#57534E"; statusEl.textContent = "Detecting notification fields..."; }
     try {
       const resp = await fetch(notifBeforeUrl, { headers: { Accept: "application/json" }, cache: "no-store" });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -669,13 +671,15 @@
       const canary = ($("cfgNotifCanaryText")?.value || "").trim();
       const probe = canary ? { title: canary, body: canary } : {};
       let map = window.spComplianceScanner?.discoverNotificationSchemaFromDiff?.(notifBeforeSnapshot, afterJson, probe);
-      if (!map) throw new Error("No newly inserted row detected between Before and After");
+      if (!map) throw new Error("No new notification detected yet");
       map = await refineSchemaWithValentine(map, probe);
       const { sampleRows, ...cleanMap } = map;
       learnedNotifSchema = { ...cleanMap, endpoint: notifBeforeUrl };
+      if ($("notifStep2Row")) $("notifStep2Row").style.display = "none";
+      if ($("notifStep1Row")) $("notifStep1Row").style.display = "flex";
       showLockedSchemaStatus(statusEl, notifBeforeUrl, learnedNotifSchema);
     } catch (err) {
-      if (statusEl) { statusEl.style.color = "#DC2626"; statusEl.textContent = `Diff failed (${err.message || err}).`; }
+      if (statusEl) { statusEl.style.color = "#DC2626"; statusEl.textContent = `Detect failed (${err.message || err}).`; }
     }
   });
 

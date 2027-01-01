@@ -929,29 +929,51 @@
             <div><div class="toggle-title">Push Notifications (Android 13+)</div><div class="toggle-sub">Adds POST_NOTIFICATIONS permission.</div></div>
             <input type="checkbox" id="permNotifications" checked>
           </label>
-          <div id="notifPermMdRow" style="display:flex;flex-direction:column;gap:8px;margin:4px 0 8px;padding:10px 12px;border-radius:8px;background:#F0F9FF;border:1px solid #BAE6FD;">
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;cursor:pointer;">
-              <span style="font-size:11.5px;font-weight:600;color:#0C4A6E;">Only send native Android popup when app is closed / background <span style="font-weight:400;color:#0369A1;">(in-app banner when open)</span></span>
-              <input type="checkbox" id="cfgNotifBackgroundOnly" checked style="width:16px;height:16px;accent-color:#0284C7;flex-shrink:0;">
-            </label>
-            <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;cursor:pointer;">
-              <span style="font-size:11.5px;font-weight:600;color:#0C4A6E;">Move Notifications to Android Only <span style="font-weight:400;color:#0369A1;">(hides web notification bell &amp; routes to native Android)</span></span>
-              <input type="checkbox" id="cfgNotifNativeOnly" style="width:16px;height:16px;accent-color:#0284C7;flex-shrink:0;">
-            </label>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <input type="text" id="cfgNotifTestEndpoint" value="/api/notifications/test" placeholder="/api/notifications/test or /api/state" style="flex:1;padding:5px 8px;border:1px solid #93C5FD;border-radius:6px;font-family:var(--font-mono);font-size:11px;background:#FFFFFF;color:#0C4A6E;">
-              <button type="button" id="btnLearnNotifSchema" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Learn JSON</button>
-            </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <input type="text" id="cfgNotifCanaryText" value="" placeholder="Optional canary value (e.g. SP_TEST_991)" style="flex:1;min-width:140px;padding:4px 8px;border:1px solid #BAE6FD;border-radius:6px;font-family:var(--font-mono);font-size:10.5px;background:#FFFFFF;color:#0C4A6E;">
-              <button type="button" id="btnNotifDiffBefore" class="btn-secondary" style="white-space:nowrap;font-size:11px;border-color:#0284C7;color:#0369A1;">1. Before</button>
-              <button type="button" id="btnNotifDiffAfter" class="btn-secondary" style="white-space:nowrap;font-size:11px;border-color:#15803D;color:#15803D;">2. After (Diff + Valentine)</button>
-            </div>
-            <div id="notifSchemaStatus" style="display:none;font-family:var(--font-mono);font-size:10.5px;color:#0369A1;"></div>
+          <div id="notifPermMdRow" style="display:flex;flex-direction:column;gap:10px;margin:4px 0 10px;padding:10px 12px;border-radius:8px;background:#F8FAFC;border:1px solid #E2E8F0;">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
-              <span style="font-size:11.5px;color:#0369A1;">Copy the SQL + test notification prompt for your coding agent:</span>
-              <button type="button" id="btnCopyNotifPermMd" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Copy .MD</button>
+              <span style="font-size:12px;color:#334155;">Need backend wiring for notifications?</span>
+              <button type="button" id="btnCopyNotifPermMd" class="btn-secondary" style="white-space:nowrap;">Copy Prompt (.MD)</button>
             </div>
+            <details id="notifAdvancedDetails" style="border-top:1px solid #E2E8F0;padding-top:8px;">
+              <summary style="font-size:11.5px;font-weight:600;color:#475569;cursor:pointer;list-style:none;display:flex;align-items:center;justify-content:space-between;">
+                <span>Notification behavior &amp; endpoint setup</span>
+                <span style="font-size:11px;font-weight:400;color:#64748B;">Options</span>
+              </summary>
+              <div style="display:flex;flex-direction:column;gap:10px;margin-top:10px;">
+                <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;cursor:pointer;">
+                  <span style="font-size:12px;color:#1E293B;">Only notify when app is closed</span>
+                  <input type="checkbox" id="cfgNotifBackgroundOnly" checked style="width:15px;height:15px;accent-color:#18181B;flex-shrink:0;">
+                </label>
+                <label style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;cursor:pointer;">
+                  <span style="font-size:12px;color:#1E293B;">Move notifications to Android only</span>
+                  <input type="checkbox" id="cfgNotifNativeOnly" style="width:15px;height:15px;accent-color:#18181B;flex-shrink:0;">
+                </label>
+
+                <div style="border-top:1px solid #E2E8F0;padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <input type="text" id="cfgNotifTestEndpoint" value="/api/notifications/test" placeholder="/api/notifications or /api/state" style="flex:1;padding:6px 8px;border:1px solid #CBD5E1;border-radius:6px;font-family:var(--font-mono);font-size:11px;background:#FFFFFF;color:#0F172A;">
+                    <button type="button" id="btnLearnNotifSchema" class="btn-secondary" style="white-space:nowrap;">Auto-Detect</button>
+                  </div>
+
+                  <div id="notifStep1Row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <span style="font-size:11px;color:#64748B;">Custom or non-English keys?</span>
+                    <button type="button" id="btnNotifDiffBefore" class="btn-secondary" style="white-space:nowrap;font-size:11px;">Step 1: Snapshot Before</button>
+                  </div>
+
+                  <div id="notifStep2Row" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:6px;background:#F0FDF4;border:1px solid #BBF7D0;">
+                    <span style="font-size:11.5px;color:#166534;">Trigger 1 notification in your app, then finish:</span>
+                    <button type="button" id="btnNotifDiffAfter" style="white-space:nowrap;font-size:11px;font-weight:600;padding:5px 10px;border-radius:6px;border:none;background:#15803D;color:#FFFFFF;cursor:pointer;">Step 2: Finish Detect</button>
+                  </div>
+
+                  <details style="font-size:11px;color:#64748B;">
+                    <summary style="cursor:pointer;">Match specific test text (optional)</summary>
+                    <input type="text" id="cfgNotifCanaryText" value="" placeholder="Exact text sent in your test notification" style="width:100%;margin-top:6px;padding:5px 8px;border:1px solid #CBD5E1;border-radius:6px;font-family:var(--font-mono);font-size:11px;background:#FFFFFF;color:#0F172A;">
+                  </details>
+
+                  <div id="notifSchemaStatus" style="display:none;font-family:var(--font-mono);font-size:10.5px;color:#334155;"></div>
+                </div>
+              </div>
+            </details>
           </div>
           <label class="toggle-row">
             <div><div class="toggle-title">Contacts Access</div><div class="toggle-sub">Adds READ_CONTACTS for invite/contact pickers.</div></div>
