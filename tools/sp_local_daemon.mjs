@@ -820,16 +820,26 @@ const server = http.createServer((req, res) => {
     try {
       const u = new URL(req.url, `http://127.0.0.1:${PORT}`);
       const pkg = u.searchParams.get("pkg") || "";
-      const statusPath = path.join(getCachedBuildDir(pkg), "build_status.json");
+      const buildDir = getCachedBuildDir(pkg);
+      const statusPath = path.join(buildDir, "build_status.json");
+      const logPath = path.join(buildDir, "build.log");
       if (!fs.existsSync(statusPath)) {
         res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, state: "idle", percent: 0, message: "" }));
+        res.end(JSON.stringify({ ok: true, state: "idle", percent: 0, message: "", logTail: "" }));
         return;
       }
       const raw = fs.readFileSync(statusPath, "utf8").replace(/^\uFEFF/, "");
       const parsed = JSON.parse(raw);
+      let logTail = "";
+      try {
+        if (fs.existsSync(logPath)) {
+          const fullLog = fs.readFileSync(logPath, "utf8");
+          const lines = fullLog.split(/\r?\n/);
+          logTail = lines.slice(-80).join("\n").trim();
+        }
+      } catch {}
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, ...parsed }));
+      res.end(JSON.stringify({ ok: true, ...parsed, logTail }));
     } catch (err) {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ ok: true, state: "building", percent: 50, message: "Building APK..." }));

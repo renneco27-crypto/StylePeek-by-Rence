@@ -902,6 +902,13 @@
         if (!res.ok) return;
         const st = await res.json();
         if (!st || !st.state || st.state === "idle") return;
+        const logDetails = $("buildLogDetails");
+        const logPre = $("buildLogPre");
+        if (st.logTail && logDetails && logPre) {
+          logDetails.style.display = "block";
+          logPre.textContent = st.logTail;
+          logPre.scrollTop = logPre.scrollHeight;
+        }
         if (st.state === "building") {
           setBuildProgress(st.percent || 50, st.message || "Building APK with shared cache...", 1, "active");
         } else if (st.state === "waiting_for_device") {
@@ -915,7 +922,7 @@
           buildInFlight = false;
           $("btnDownloadAndroidZip").disabled = false;
         } else if (st.state === "error") {
-          setBuildProgress(100, st.message || "Build failed — check PowerShell window.", 1, "err");
+          setBuildProgress(100, st.message || "Build failed — expand arrow below for exact error.", 1, "err");
           clearInterval(statusPollTimer);
           statusPollTimer = null;
           buildInFlight = false;
@@ -1066,6 +1073,16 @@
 
   $("btnDownloadAndroidZip").addEventListener("click", () => runAndroidBuild(false));
   $("btnDownloadZipOnly")?.addEventListener("click", () => runAndroidBuild(true));
+  $("btnCopyBuildLog")?.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const txt = $("buildLogPre")?.textContent || "";
+    if (!txt) return;
+    navigator.clipboard.writeText(txt).then(() => {
+      const btn = $("btnCopyBuildLog");
+      if (btn) { btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy Log"; }, 1400); }
+    }).catch(() => {});
+  });
 
   /* ── Zero-LLM Store Compliance Scanner (Acorn AST + Live Network MIME) ── */
   function escapeHtml(s) {

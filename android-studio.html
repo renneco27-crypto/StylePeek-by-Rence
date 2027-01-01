@@ -1272,6 +1272,13 @@
             <span id="bpStep2" class="build-step">2. Connect Phone</span>
             <span id="bpStep3" class="build-step">3. Installed on Phone</span>
           </div>
+          <details id="buildLogDetails" style="display:none;margin-top:10px;border-top:1px solid #E2DFD5;padding-top:8px;">
+            <summary style="font-size:11.5px;font-weight:600;color:#57534E;cursor:pointer;display:flex;align-items:center;justify-content:space-between;user-select:none;">
+              <span>&#9662; Show build log &amp; error details</span>
+              <button type="button" id="btnCopyBuildLog" style="font-size:10.5px;padding:2px 7px;border-radius:5px;border:1px solid #D4D1C7;background:#FFF;color:#3F3F46;cursor:pointer;">Copy Log</button>
+            </summary>
+            <pre id="buildLogPre" style="margin:8px 0 0;padding:10px;border-radius:7px;background:#18181B;color:#E4E4E7;font-family:var(--font-mono);font-size:10.5px;line-height:1.45;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;"></pre>
+          </details>
         </div>
         <div id="buildStatus" class="status-pill" style="display:none;"></div>
       </section>
