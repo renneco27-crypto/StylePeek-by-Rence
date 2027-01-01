@@ -1304,6 +1304,18 @@
   function buildAgentIntegrationMarkdown() {
     const appName = $("cfgAppName")?.value.trim() || "MyApp";
     const renderUrl = resolveServerUrl();
+    const rawTarget = ($("cfgTargetUrl")?.value || "").trim();
+    let pagePath = "/requirements";
+    try {
+      if (/^https?:\/\//i.test(rawTarget)) {
+        const p = new URL(rawTarget).pathname;
+        if (p && p !== "/") pagePath = p;
+      }
+    } catch {}
+    const notifEpRaw = ($("cfgNotifTestEndpoint")?.value || "/api/notifications/test").trim();
+    const notifEndpoint = /^https?:\/\//i.test(notifEpRaw)
+      ? (() => { try { return new URL(notifEpRaw).pathname; } catch { return "/api/notifications/test"; } })()
+      : `/${notifEpRaw.replace(/^\/+/, "")}`;
 
     const fcmOn = Boolean($("plugFcm")?.checked);
     const bioOn = Boolean($("plugBiometric")?.checked || $("permBiometric")?.checked);
@@ -1325,10 +1337,62 @@
     if (bioOn) tickedPerms.push("biometric");
 
     const sections = [];
-    sections.push(`# ${appName} — Android Bridge & Backend Endpoint Prompt`);
+    sections.push(`# ${appName} — Render Python Backend, HTML Design & Secure Supabase Prompt`);
     sections.push(
-      `This is the server link: \`${renderUrl}\`\n` +
-      `Create the JSON \`/api/...\` endpoints on this server and wire ONLY the ticked Android features below (never return remote \`<script>\` or raw HTML pages for UI updates — JSON only).`
+      `Create this app with a **Python backend hosted on Render** at \`${renderUrl}\` and wire ONLY the ticked Android features below.\n` +
+      `- **Render Base URL (give to StylePeek):** \`${renderUrl}\`\n` +
+      `- **HTML Design Route:** Create and serve the mobile-first HTML/CSS design at \`${renderUrl}${pagePath}\`\n` +
+      `- **JSON Endpoint (give to StylePeek):** \`${renderUrl}${notifEndpoint}\` (returns \`Content-Type: application/json\`, never remote \`<script>\` tags for UI updates)`
+    );
+
+    sections.push(
+      `## Python Backend Structure (Render)\n` +
+      `Build \`server.py\` (FastAPI or Python \`ThreadingHTTPServer\`) listening on \`PORT = int(os.environ.get("PORT", 8080))\` with:\n` +
+      `1. \`GET ${pagePath}\` — serves the app's HTML/CSS design.\n` +
+      `2. \`GET ${notifEndpoint}\` — returns JSON notifications/state (requires valid OAuth Bearer token for DB access).\n` +
+      `3. \`POST /api/send\` (and ALL database-backed routes) — verifies the caller's logged-in Supabase OAuth JWT and rejects unauthenticated/unauthorized callers with \`401 Unauthorized\`.\n` +
+      `\`\`\`python\n` +
+      `import os, json, urllib.request\n` +
+      `from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler\n\n` +
+      `SUPABASE_URL = os.environ["SUPABASE_URL"]          # Server env only\n` +
+      `SUPABASE_ANON_KEY = os.environ["SUPABASE_ANON_KEY"]\n\n` +
+      `def verify_oauth_supabase_token(auth_header: str):\n` +
+      `    if not auth_header or not auth_header.startswith("Bearer "):\n` +
+      `        return None\n` +
+      `    jwt = auth_header.split(" ", 1)[1].strip()\n` +
+      `    req = urllib.request.Request(\n` +
+      `        f"{SUPABASE_URL}/auth/v1/user",\n` +
+      `        headers={"Authorization": f"Bearer {jwt}", "apikey": SUPABASE_ANON_KEY}\n` +
+      `    )\n` +
+      `    try:\n` +
+      `        with urllib.request.urlopen(req, timeout=8) as r:\n` +
+      `            user = json.loads(r.read().decode("utf-8"))\n` +
+      `            meta = user.get("app_metadata") or {}\n` +
+      `            providers = meta.get("providers") or []\n` +
+      `            if "google" not in providers and meta.get("provider") != "google":\n` +
+      `                return None\n` +
+      `            return user\n` +
+      `    except Exception:\n` +
+      `        return None\n` +
+      `# Reject ANY database read/write request with HTTP 401 if verify_oauth_supabase_token(headers.get("Authorization")) is None!\n` +
+      `\`\`\``
+    );
+
+    sections.push(
+      `## Strict OAuth-Only Database Access (Receiver-Only Phone \`.env\`)\n` +
+      `- **Phone / APK \`.env\` is RECEIVER-ONLY:** Only bundle public \`SUPABASE_URL\` + \`SUPABASE_ANON_KEY\` (never \`SUPABASE_SERVICE_ROLE_KEY\`, \`FIREBASE_SERVICE_ACCOUNT_JSON\`, or admin secrets in the APK/frontend).\n` +
+      `- **Zero Unauthenticated DB Access:** Nobody can read or write the database unless logged in and authorized via **Supabase OAuth** (\`supabase.auth.signInWithOAuth({ provider: "google" })\`).\n` +
+      `- **Mandatory OAuth Token Check:** Every request from the phone attaches \`Authorization: Bearer <session.access_token>\`. If missing, expired, or not OAuth-authenticated, BOTH the Render Python server (\`401 Unauthorized\`) and Supabase **RLS** reject database access:\n` +
+      `\`\`\`sql\n` +
+      `-- Block all anonymous/unauthenticated DB access completely:\n` +
+      `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;\n` +
+      `ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;\n\n` +
+      `-- Require logged-in Google OAuth session for BOTH reading and sending:\n` +
+      `CREATE POLICY "oauth_logged_in_read" ON notifications FOR SELECT TO authenticated\n` +
+      `  USING (auth.uid() IS NOT NULL AND (auth.jwt()->'app_metadata'->>'provider') = 'google');\n` +
+      `CREATE POLICY "oauth_logged_in_send" ON notifications FOR INSERT TO authenticated\n` +
+      `  WITH CHECK (auth.uid() IS NOT NULL AND (auth.jwt()->'app_metadata'->>'provider') = 'google');\n` +
+      `\`\`\``
     );
 
     if (tickedPerms.length) {
@@ -1338,13 +1402,6 @@
         `\n\nOn-demand JS trigger: \`window.StylePeekNative?.requestPermission?.("<permission>")\``
       );
     }
-
-    // Always include the core JSON endpoint rule using their exact server link
-    sections.push(
-      `## JSON Endpoint (\`${renderUrl}/api/ui/home\`)\n` +
-      `Create \`GET ${renderUrl}/api/ui/home\` returning pure JSON (\`Content-Type: application/json\`):\n` +
-      `\`\`\`json\n{\n  "version": 1,\n  "blocks": [\n    { "type": "banner", "title": "Update", "body": "Live JSON update", "visible": true }\n  ]\n}\n\`\`\``
-    );
 
     if (fcmOn) {
       sections.push(
