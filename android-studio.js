@@ -816,10 +816,12 @@
     const fill = $("buildProgressFill");
     const pct = $("buildProgressPct");
     const txt = $("buildProgressText");
+    const stopBtn = $("btnCancelAndroidBuild");
     if (!wrap) return;
     wrap.classList.add("show");
     wrap.classList.toggle("done", state === "done");
     wrap.classList.toggle("err", state === "err");
+    if (stopBtn) stopBtn.style.display = state === "active" ? "inline-flex" : "none";
     const clamped = Math.max(0, Math.min(100, Math.round(percent)));
     if (fill) fill.style.width = `${clamped}%`;
     if (pct) pct.textContent = state === "err" ? "Failed" : `${clamped}%`;
@@ -1093,6 +1095,24 @@
 
   $("btnDownloadAndroidZip").addEventListener("click", () => runAndroidBuild(false));
   $("btnDownloadZipOnly")?.addEventListener("click", () => runAndroidBuild(true));
+  $("btnCancelAndroidBuild")?.addEventListener("click", async () => {
+    const stopBtn = $("btnCancelAndroidBuild");
+    if (stopBtn) { stopBtn.disabled = true; stopBtn.textContent = "Stopping..."; }
+    try {
+      await fetch("http://127.0.0.1:47821/android-build-cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ packageId: activeBuildPackageId || "" })
+      });
+    } catch {}
+    if (statusPollTimer) { clearInterval(statusPollTimer); statusPollTimer = null; }
+    buildInFlight = false;
+    activeBuildPackageId = "";
+    cancelSentOnClose = false;
+    $("btnDownloadAndroidZip").disabled = false;
+    if (stopBtn) { stopBtn.disabled = false; stopBtn.textContent = "Stop Build"; stopBtn.style.display = "none"; }
+    setBuildProgress(0, "Build stopped. You can adjust settings and build again.", 1, "err");
+  });
   $("btnCopyBuildLog")?.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();

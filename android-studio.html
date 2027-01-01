@@ -1272,7 +1272,10 @@
         <div id="buildProgressWrap" class="build-progress-box">
           <div class="build-progress-top">
             <span id="buildProgressText">Starting build...</span>
-            <span id="buildProgressPct" class="build-progress-pct">0%</span>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span id="buildProgressPct" class="build-progress-pct">0%</span>
+              <button type="button" id="btnCancelAndroidBuild" style="display:none;font-size:11px;font-weight:700;padding:3px 9px;border-radius:6px;border:1px solid #FCA5A5;background:#FEF2F2;color:#B91C1C;cursor:pointer;">Stop Build</button>
+            </div>
           </div>
           <div class="build-progress-track">
             <div id="buildProgressFill" class="build-progress-fill"></div>
