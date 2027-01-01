@@ -673,52 +673,78 @@
     const norm = (v) => String(v || "").trim().toLowerCase();
     const probeTitle = norm(probe.title);
     const probeBody = norm(probe.body);
+    const isIsoOrTime = (s) => /^\d{4}-\d{2}-\d{2}[T\s]/.test(s) || /^\d+\s*(s|m|h|d|min|hr)s?(\s+ago)?$/i.test(s) || /^just now$/i.test(s);
+    const isImgUrl = (s) => /^https?:\/\/.+\.(png|jpe?g|webp|gif|avif|ico)(\?.*)?$/i.test(s) || /\/storage\/v1\/object\/|data:image\//i.test(s);
+    const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 
-    // Find the notification record object + listPath (supports root object, root array, or nested array like data.notifications)
-    let listPath = "";
-    let sampleObj = null;
+    // Collect & score all candidate notification arrays/objects so multi-array state payloads (/api/state) pick notifications instead of students/grades
+    const candidates = [];
 
-    function findCandidate(node, pathParts = []) {
-      if (sampleObj || !node || typeof node !== "object") return;
+    function scoreCandidate(pathStr, arrOrObj) {
+      const sample = Array.isArray(arrOrObj)
+        ? (arrOrObj.find((x) => x && typeof x === "object" && !Array.isArray(x)) || null)
+        : arrOrObj;
+      if (!sample || typeof sample !== "object") return null;
+
+      let score = 0;
+      const items = Array.isArray(arrOrObj) ? arrOrObj.filter((x) => x && typeof x === "object" && !Array.isArray(x)) : [sample];
+
+      // 1. Exact canary probe match wins unconditionally
+      if (probeTitle || probeBody) {
+        const matched = items.find((item) => {
+          const vals = Object.values(item).map(norm);
+          return (probeTitle && vals.some((v) => v.includes(probeTitle))) ||
+                 (probeBody && vals.some((v) => v.includes(probeBody)));
+        });
+        if (matched) return { pathStr, sample: matched, score: 1000 };
+      }
+
+      // 2. Path signal (strong hint for multi-table state responses, zero-dependency fallback when unnamed)
+      if (/notif|alert|inbox|toast|announce|push|bell|message/i.test(pathStr)) score += 45;
+      if (/student|user|grade|receipt|due|attendance|roster|token|course|schedule|subject|class/i.test(pathStr)) score -= 25;
+
+      // 3. Data-shape scoring (works even when keys are x1, x2, x3)
+      const vals = Object.values(sample);
+      const keys = Object.keys(sample);
+      if (vals.some((v) => typeof v === "boolean")) score += 20;
+      if (keys.some((k) => /unread|is_?read|seen/i.test(k))) score += 25;
+      if (vals.some((v) => typeof v === "string" && isIsoOrTime(v.trim()))) score += 15;
+      const textStrings = vals.filter((v) => typeof v === "string" && v.trim().length >= 3 && !isIsoOrTime(v.trim()) && !isImgUrl(v.trim()) && !isEmail(v.trim()) && !/^https?:\/\//i.test(v.trim()));
+      if (textStrings.length >= 2) score += 15;
+
+      return { pathStr, sample, score };
+    }
+
+    function collectCandidates(node, pathParts = [], depth = 0) {
+      if (!node || typeof node !== "object" || depth > 5) return;
       if (Array.isArray(node)) {
-        const firstObj = node.find((x) => x && typeof x === "object" && !Array.isArray(x));
-        if (firstObj) {
-          if (probeTitle) {
-            const vals = Object.values(firstObj).map(norm);
-            if (vals.some((v) => v.includes(probeTitle))) {
-              listPath = pathParts.join(".");
-              sampleObj = firstObj;
-              return;
-            }
-          } else if (!sampleObj) {
-            listPath = pathParts.join(".");
-            sampleObj = firstObj;
-            return;
-          }
-        }
+        const cand = scoreCandidate(pathParts.join("."), node);
+        if (cand) candidates.push(cand);
         return;
       }
-      if (probeTitle) {
-        const vals = Object.values(node).map((v) => (typeof v === "string" ? norm(v) : ""));
-        if (vals.some((v) => v && v.includes(probeTitle))) {
-          listPath = pathParts.join(".");
-          sampleObj = node;
-          return;
-        }
+      if (probeTitle || probeBody) {
+        const cand = scoreCandidate(pathParts.join("."), node);
+        if (cand && cand.score >= 1000) candidates.push(cand);
       }
       for (const [k, v] of Object.entries(node)) {
-        if (v && typeof v === "object") findCandidate(v, pathParts.concat(k));
-        if (sampleObj) return;
+        if (v && typeof v === "object") collectCandidates(v, pathParts.concat(k), depth + 1);
       }
     }
 
-    findCandidate(payload, []);
-    if (!sampleObj && !Array.isArray(payload)) sampleObj = payload;
+    collectCandidates(payload, []);
+    candidates.sort((a, b) => b.score - a.score);
+
+    let listPath = "";
+    let sampleObj = null;
+    if (candidates.length) {
+      listPath = candidates[0].pathStr;
+      sampleObj = candidates[0].sample;
+    } else if (!Array.isArray(payload)) {
+      sampleObj = payload;
+    }
     if (!sampleObj) return null;
 
     const entries = Object.entries(sampleObj);
-    const isIsoOrTime = (s) => /^\d{4}-\d{2}-\d{2}[T\s]/.test(s) || /^\d+\s*(s|m|h|d|min|hr)s?(\s+ago)?$/i.test(s) || /^just now$/i.test(s);
-    const isImgUrl = (s) => /^https?:\/\/.+\.(png|jpe?g|webp|gif|avif|ico)(\?.*)?$/i.test(s) || /\/storage\/v1\/object\/|data:image\//i.test(s);
 
     let idKey = "";
     let titleKey = "";
@@ -738,15 +764,24 @@
       }
     }
 
-    // Pass 2: Data-shape profiling (works even if column names are x1, x2, x3...)
+    // Pass 2a: Resolve idKey first so numeric id=1 is never misclassified as unreadKey
+    for (const [k, v] of entries) {
+      if (typeof v === "number" || (typeof v === "string" && /^[0-9a-f-]{16,}$/i.test(v))) {
+        if (/^id$|_id$|Id$/i.test(k)) { idKey = k; break; }
+        if (!idKey) idKey = k;
+      }
+    }
+
+    // Pass 2b: Data-shape profiling (works even if column names are x1, x2, x3...)
     const plainStrings = [];
     const imgKeys = [];
     for (const [k, v] of entries) {
-      if (!idKey && (typeof v === "number" || (typeof v === "string" && /^[0-9a-f-]{16,}$/i.test(v)))) {
-        if (/id$/i.test(k) || !idKey) idKey = k;
-      }
-      if (!unreadKey && (typeof v === "boolean" || v === 0 || v === 1)) {
-        if (/unread|read/i.test(k) || !unreadKey) unreadKey = k;
+      if (k !== idKey && !unreadKey) {
+        if (typeof v === "boolean") {
+          unreadKey = k;
+        } else if ((v === 0 || v === 1) && !/id$/i.test(k)) {
+          unreadKey = k;
+        }
       }
       if (!actionsKey && Array.isArray(v) && v.length && typeof v[0] === "object") {
         actionsKey = k;
@@ -756,7 +791,7 @@
         if (!s || isIsoOrTime(s)) continue;
         if (isImgUrl(s)) {
           imgKeys.push(k);
-        } else if (!/^https?:\/\//i.test(s) && k !== idKey) {
+        } else if (!/^https?:\/\//i.test(s) && !isEmail(s) && k !== idKey) {
           plainStrings.push({ key: k, len: s.length });
         }
       }
@@ -775,7 +810,8 @@
       imageKey = imgKeys.find((k) => k !== logoKey) || "";
     }
 
-    return { listPath, idKey, titleKey, bodyKey, logoKey, imageKey, unreadKey, actionsKey };
+    const unreadInverted = Boolean(unreadKey && /^read$|^is_?read$|^seen$/i.test(unreadKey));
+    return { listPath, idKey, titleKey, bodyKey, logoKey, imageKey, unreadKey, unreadInverted, actionsKey };
   }
 
   SP.complianceScanner = {

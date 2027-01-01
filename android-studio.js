@@ -590,27 +590,42 @@
     const statusEl = $("notifSchemaStatus");
     const ep = ($("cfgNotifTestEndpoint")?.value || "/api/notifications/test").trim();
     const base = resolveServerUrl();
-    const fullUrl = /^https?:\/\//i.test(ep) ? ep : `${base}/${ep.replace(/^\/+/, "")}`;
+    const primaryUrl = /^https?:\/\//i.test(ep) ? ep : `${base}/${ep.replace(/^\/+/, "")}`;
+    const candidates = [primaryUrl];
+    if (!/^https?:\/\//i.test(ep)) {
+      ["/api/notifications", "/api/state"].forEach((fb) => {
+        const u = `${base}${fb}`;
+        if (!candidates.includes(u)) candidates.push(u);
+      });
+    }
     if (statusEl) {
       statusEl.style.display = "block";
-      statusEl.textContent = `Probing ${fullUrl}...`;
+      statusEl.style.color = "#57534E";
+      statusEl.textContent = `Probing ${primaryUrl}...`;
     }
-    try {
-      const resp = await fetch(fullUrl, { headers: { Accept: "application/json" }, cache: "no-store" });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = await resp.json();
-      const map = window.spComplianceScanner?.discoverNotificationSchemaFromSample?.(json);
-      if (!map || (!map.titleKey && !map.bodyKey)) throw new Error("No notification fields found in JSON");
-      learnedNotifSchema = { ...map, endpoint: fullUrl };
-      if (statusEl) {
-        statusEl.style.color = "#15803D";
-        statusEl.textContent = `Locked JSON schema: ${map.listPath ? map.listPath + "[]" : "root"}.{id:${map.idKey || "-"}, title:${map.titleKey || "-"}, body:${map.bodyKey || "-"}, logo:${map.logoKey || "-"}, img:${map.imageKey || "-"}}`;
+    let lastErr = null;
+    for (const fullUrl of candidates) {
+      try {
+        const resp = await fetch(fullUrl, { headers: { Accept: "application/json" }, cache: "no-store" });
+        if (!resp.ok) { lastErr = new Error(`HTTP ${resp.status} at ${fullUrl}`); continue; }
+        const ct = resp.headers.get("content-type") || "";
+        if (!ct.includes("application/json")) { lastErr = new Error(`Non-JSON response at ${fullUrl}`); continue; }
+        const json = await resp.json();
+        const map = window.spComplianceScanner?.discoverNotificationSchemaFromSample?.(json);
+        if (!map || (!map.titleKey && !map.bodyKey)) { lastErr = new Error(`No notification fields in ${fullUrl}`); continue; }
+        learnedNotifSchema = { ...map, endpoint: fullUrl };
+        if (statusEl) {
+          statusEl.style.color = "#15803D";
+          statusEl.textContent = `Locked JSON schema (${new URL(fullUrl).pathname}): ${map.listPath ? map.listPath + "[]" : "root"}.{id:${map.idKey || "-"}, title:${map.titleKey || "-"}, body:${map.bodyKey || "-"}, unread:${map.unreadKey || "-"}}`;
+        }
+        return;
+      } catch (err) {
+        lastErr = err;
       }
-    } catch (err) {
-      if (statusEl) {
-        statusEl.style.color = "#DC2626";
-        statusEl.textContent = `Probe failed (${err.message || err}) — build will still use data-shape auto-mapping.`;
-      }
+    }
+    if (statusEl) {
+      statusEl.style.color = "#DC2626";
+      statusEl.textContent = `Probe failed (${lastErr?.message || lastErr}) — build will still use data-shape auto-mapping.`;
     }
   });
 
