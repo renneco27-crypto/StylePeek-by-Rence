@@ -689,77 +689,75 @@
       <!-- 1. OVERVIEW -->
       <section id="sec-overview" class="section-panel active">
         <h1 class="section-title">App Overview</h1>
-        <p class="section-desc">Configure your website as a native Android APK with automatic safe areas, zero scrollbars, and your site's favicon as the launcher icon.</p>
-
-        <div id="securityAuditReminder" class="audit-reminder">
-          <div>
-            <strong>Pre-Publish Security Audit Reminder</strong>
-            Before publishing, lock admin access (Server &harr; SaaS &amp; Admin &harr; SaaS only), enable Cloudflare Turnstile + WAF geo-lock, and verify receiver-only <code>.env</code> + row-scoped RLS.
-            <div style="margin-top:8px;">
-              <button type="button" id="btnDownloadSecurityPlan" style="background:#18181B;color:#FFFFFF;font-size:11.5px;font-weight:700;padding:6px 11px;border-radius:7px;cursor:pointer;border:none;">
-                Download Security Setup Plan (.md)
-              </button>
-            </div>
-          </div>
-          <button type="button" id="btnDismissAuditReminder" title="Dismiss reminder">&times;</button>
-        </div>
+        <p class="section-desc">Turn your website into a native Android APK.</p>
 
         <div class="field-group">
           <div class="field">
             <label for="cfgAppName">App Name</label>
-            <input type="text" id="cfgAppName" placeholder="StudyUp">
+            <input type="text" id="cfgAppName" placeholder="MyApp">
           </div>
           <div class="field">
             <label for="cfgPackageId">Android Package ID</label>
-            <input type="text" id="cfgPackageId" placeholder="com.stylepeek.studyup">
+            <input type="text" id="cfgPackageId" placeholder="com.stylepeek.myapp">
           </div>
           <div class="field">
             <label for="cfgTargetUrl">Website URL</label>
             <input type="url" id="cfgTargetUrl" placeholder="https://example.com">
             <div id="localFileNotice" class="local-url-notice">
-              <strong>Local PC file detected (<code>file://</code>).</strong> Android phones cannot read computer paths like <code>C:/Users/...</code>. StylePeek automatically switched to <strong>Offline Bundled Mode</strong> (PNPMAndroid pattern) so your site is packaged inside <code>android/app/src/main/assets/public/</code> and served at <code>https://appassets.androidplatform.net/index.html</code>.
+              <strong>Local PC file detected (<code>file://</code>).</strong> Automatically switched to <strong>Offline Bundled Mode</strong> so the app works on your phone.
             </div>
           </div>
           <div class="field">
-            <label for="cfgMode">App Packaging Mode</label>
+            <label for="cfgMode">App Mode</label>
             <select id="cfgMode">
-              <option value="offline" selected>Offline Bundled App (Default — HTML/CSS/JS inside APK, HTTPS-only backend APIs)</option>
-              <option value="live">Live HTTPS URL Wrapper (Median.co style, requires internet)</option>
+              <option value="offline" selected>Offline Bundled App (Default)</option>
+              <option value="live">Live Website (Requires Internet)</option>
             </select>
           </div>
-        </div>
-
-        <div class="field-group">
-          <h3>Backend API &amp; Server-Driven UI (Python / TypeScript / PHP / Any JSON API)</h3>
           <div class="field">
-            <label for="cfgBackendApiUrl">Render Server / JSON Backend URL (Python, Node/TS, PHP)</label>
+            <label for="cfgBackendApiUrl">Render Server URL (Optional)</label>
             <div style="display:flex;gap:8px;">
               <input type="url" id="cfgBackendApiUrl" placeholder="https://your-app.onrender.com">
-              <button type="button" id="btnCopyOverviewAgentMd" class="btn-secondary" style="white-space:nowrap;">Copy Agent .MD</button>
+              <button type="button" id="btnCopyOverviewAgentMd" class="btn-secondary" style="white-space:nowrap;">Copy Prompt (.MD)</button>
             </div>
-          </div>
-          <div class="field">
-            <label for="cfgBackendTemplate">Include Ready-to-Run JSON SDUI Backend Starter in ZIP</label>
-            <select id="cfgBackendTemplate">
-              <option value="none" selected>None (My app already fetches its own JSON API)</option>
-              <option value="python-fastapi">Python (FastAPI) + Safe Local JSON SDUI Renderer</option>
-              <option value="typescript-hono">TypeScript (Node / Hono) + Safe Local JSON SDUI Renderer</option>
-              <option value="php-json">PHP (Plain / Laravel JSON) + Safe Local JSON SDUI Renderer</option>
-              <option value="divkit-json">DivKit-Style JSON Schema Example + Local Renderer</option>
-            </select>
           </div>
         </div>
 
-        <div class="field-group">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;">
-            <h3 style="margin:0;">Store Compliance Scanner (Zero-LLM · Acorn AST)</h3>
-            <button type="button" id="btnRunComplianceScan" class="btn-secondary">Scan Page Now</button>
+        <details class="field-group" style="cursor:pointer;">
+          <summary style="font-size:13px;font-weight:700;color:var(--ink);list-style:none;display:flex;align-items:center;justify-content:space-between;">
+            <span>Advanced &amp; Store Checks</span>
+            <span style="font-size:11px;font-weight:500;color:#71717A;">Click to expand</span>
+          </summary>
+
+          <div style="margin-top:14px;display:flex;flex-direction:column;gap:14px;cursor:default;">
+            <div class="field">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px;">
+                <label style="margin:0;">Play Store Readiness Check</label>
+                <button type="button" id="btnRunComplianceScan" class="btn-secondary">Scan Now</button>
+              </div>
+              <div id="complianceReportBox" style="display:none;border-radius:9px;border:1px solid #E2DFD5;background:#FAF9F6;padding:10px 12px;font-size:12px;line-height:1.45;"></div>
+            </div>
+
+            <div class="field">
+              <label for="cfgBackendTemplate">Include Backend Starter in ZIP (Optional)</label>
+              <select id="cfgBackendTemplate">
+                <option value="none" selected>None (I already have my backend)</option>
+                <option value="python-fastapi">Python (FastAPI) JSON Starter</option>
+                <option value="typescript-hono">TypeScript (Hono) JSON Starter</option>
+                <option value="php-json">PHP JSON Starter</option>
+                <option value="divkit-json">DivKit JSON Schema Example</option>
+              </select>
+            </div>
+
+            <div id="securityAuditReminder" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:8px;background:#FAF9F6;border:1px solid #E2DFD5;">
+              <span style="font-size:12px;color:#57534E;">Pre-publish security checklist (.md)</span>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button type="button" id="btnDownloadSecurityPlan" class="btn-secondary" style="white-space:nowrap;">Download Plan (.md)</button>
+                <button type="button" id="btnDismissAuditReminder" title="Hide" style="display:none;">&times;</button>
+              </div>
+            </div>
           </div>
-          <div style="font-size:12px;color:#71717A;margin-bottom:10px;line-height:1.45;">
-            Detects Play Store &amp; Apple Guideline 2.5.2 risks using Acorn JS AST + MIME rules: flags remote <code>&lt;script&gt;</code>, <code>eval()</code>, and remote HTML fetches while approving safe JSON APIs.
-          </div>
-          <div id="complianceReportBox" style="display:none;border-radius:9px;border:1px solid #E2DFD5;background:#FAF9F6;padding:10px 12px;font-size:12px;line-height:1.45;"></div>
-        </div>
+        </details>
       </section>
 
       <!-- 2. BRANDING -->
