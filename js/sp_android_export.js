@@ -407,8 +407,8 @@ public class OfflineResourceInterceptor {
     const startUrl = (cfg.mode === "live" && isHttpTarget)
       ? escapeJava(cfg.targetUrl.trim())
       : "https://appassets.androidplatform.net/index.html";
-    const statusBg = escapeJava(cfg.statusBarBg || "#0F172A");
-    const navBg = escapeJava(cfg.navBarBg || "#0F172A");
+    const statusBg = escapeJava(cfg.statusBarBg || "#000000");
+    const navBg = escapeJava(cfg.navBarBg || "#000000");
     const injectedCss = escapeJava(buildMobileCssInjection(cfg));
     const customJs = escapeJava(cfg.customJs || "");
     const customUa = escapeJava(cfg.customUserAgent || "");
@@ -422,6 +422,7 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
@@ -454,6 +455,11 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 ${cfg.plugins?.fcm ? `import com.google.firebase.messaging.FirebaseMessaging;` : ""}
+${cfg.plugins?.firebaseAnalytics ? `import com.google.firebase.analytics.FirebaseAnalytics;` : ""}
+${cfg.plugins?.oneSignal ? `import com.onesignal.OneSignal;` : ""}
+${cfg.plugins?.qrScanner ? `import com.google.mlkit.vision.barcode.BarcodeScanning;
+import com.google.mlkit.vision.barcode.common.Barcode;
+import com.google.mlkit.vision.common.InputImage;` : ""}
 
 import java.util.ArrayList;
 import java.util.List;
@@ -463,9 +469,13 @@ public class MainActivity extends AppCompatActivity {
     private WebView webView;
     private ValueCallback<Uri[]> filePathCallback;
     private PermissionRequest pendingWebPermissionRequest;
+    private String pendingGeoOrigin;
+    private GeolocationPermissions.Callback pendingGeoCallback;
     private String cachedFcmToken = "";
     private static final int FILE_CHOOSER_REQ = 1001;
     private static final int WEB_PERM_REQ = 2002;
+    private static final int GEO_PERM_REQ = 2004;
+    private static final int QR_CAMERA_REQ = 3001;
     private static final String START_URL = "${startUrl}";
     private static final String INJECTED_CSS = "${injectedCss}";
     private static final String CUSTOM_JS = "${customJs}";
@@ -529,6 +539,48 @@ public class MainActivity extends AppCompatActivity {
         public void authenticateBiometric(String title, String subtitle) {
             ${cfg.plugins?.biometric ? `runOnUiThread(() -> showNativeBiometricPrompt(title, subtitle));` : `runOnUiThread(() -> dispatchBiometricResult(false, "Biometric plugin not enabled in build"));`}
         }
+
+        @JavascriptInterface
+        public void subscribeTopic(String topic) {
+            ${cfg.plugins?.fcm ? `if (topic != null && !topic.trim().isEmpty()) {
+                try { FirebaseMessaging.getInstance().subscribeToTopic(topic.trim()); } catch (Exception ignored) {}
+            }` : ""}
+        }
+
+        @JavascriptInterface
+        public void logEvent(String name, String jsonParams) {
+            ${cfg.plugins?.firebaseAnalytics ? `if (name == null || name.trim().isEmpty()) return;
+            try {
+                Bundle b = new Bundle();
+                if (jsonParams != null && !jsonParams.trim().isEmpty()) {
+                    org.json.JSONObject obj = new org.json.JSONObject(jsonParams);
+                    java.util.Iterator<String> keys = obj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        b.putString(k, String.valueOf(obj.opt(k)));
+                    }
+                }
+                FirebaseAnalytics.getInstance(MainActivity.this).logEvent(name.trim(), b);
+            } catch (Exception ignored) {}` : ""}
+        }
+
+        @JavascriptInterface
+        public String getOneSignalId() {
+            ${cfg.plugins?.oneSignal ? `try { return OneSignal.getUser().getPushSubscription().getId(); } catch (Exception ignored) {}` : ""}
+            return "";
+        }
+
+        @JavascriptInterface
+        public void scanQrCode() {
+            ${cfg.plugins?.qrScanner ? `runOnUiThread(() -> {
+                try {
+                    Intent camIntent = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    startActivityForResult(camIntent, QR_CAMERA_REQ);
+                } catch (Exception e) {
+                    dispatchQrResult("", e.getMessage() != null ? e.getMessage() : "Camera unavailable");
+                }
+            });` : `runOnUiThread(() -> dispatchQrResult("", "QR Scanner plugin not enabled in build"));`}
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -591,6 +643,7 @@ public class MainActivity extends AppCompatActivity {
 
         requestDeclaredRuntimePermissions();
         ${cfg.plugins?.fcm ? `fetchAndExposeFcmToken();` : ""}
+        ${cfg.plugins?.oneSignal && cfg.pluginTokens?.oneSignalAppId ? `try { OneSignal.initWithContext(this, "${escapeJava(cfg.pluginTokens.oneSignalAppId)}"); } catch (Exception ignored) {}` : ""}
         ${cfg.plugins?.biometric && cfg.biometricOnLaunch !== false ? `showNativeBiometricPrompt("Unlock ${escapeJava(cfg.appName || "App")}", "Verify with Fingerprint or Face");` : ""}
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
@@ -678,7 +731,21 @@ public class MainActivity extends AppCompatActivity {
 
             @Override
             public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
-                callback.invoke(origin, true, false);
+                runOnUiThread(() -> {
+                    boolean hasFine = ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                    boolean hasCoarse = ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+                    if (hasFine || hasCoarse) {
+                        callback.invoke(origin, true, false);
+                    } else {
+                        pendingGeoOrigin = origin;
+                        pendingGeoCallback = callback;
+                        ActivityCompat.requestPermissions(
+                            MainActivity.this,
+                            new String[] { Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION },
+                            GEO_PERM_REQ
+                        );
+                    }
+                });
             }
         });
         webView.setWebViewClient(new WebViewClient() {
@@ -821,11 +888,47 @@ public class MainActivity extends AppCompatActivity {
             if (allGranted) pendingWebPermissionRequest.grant(pendingWebPermissionRequest.getResources());
             else pendingWebPermissionRequest.deny();
             pendingWebPermissionRequest = null;
+        } else if (requestCode == GEO_PERM_REQ && pendingGeoCallback != null) {
+            boolean anyGranted = false;
+            if (grantResults != null) {
+                for (int r : grantResults) {
+                    if (r == PackageManager.PERMISSION_GRANTED) { anyGranted = true; break; }
+                }
+            }
+            pendingGeoCallback.invoke(pendingGeoOrigin, anyGranted, false);
+            pendingGeoOrigin = null;
+            pendingGeoCallback = null;
         }
+    }
+
+    private void dispatchQrResult(String value, String error) {
+        if (webView == null) return;
+        String js = "window.__STYLEPEEK_QR_RESULT__=" + org.json.JSONObject.quote(value != null ? value : "") + ";" +
+            "if(typeof window.onStylePeekQrResult==='function'){window.onStylePeekQrResult(" + org.json.JSONObject.quote(value != null ? value : "") + "," + org.json.JSONObject.quote(error != null ? error : "") + ");}" +
+            "window.dispatchEvent(new CustomEvent('stylepeek:qr',{detail:{value:" + org.json.JSONObject.quote(value != null ? value : "") + ",error:" + org.json.JSONObject.quote(error != null ? error : "") + "}}));";
+        webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == QR_CAMERA_REQ) {
+            ${cfg.plugins?.qrScanner ? `if (resultCode == RESULT_OK && data != null && data.getExtras() != null) {
+                Object rawBmp = data.getExtras().get("data");
+                if (rawBmp instanceof Bitmap) {
+                    InputImage img = InputImage.fromBitmap((Bitmap) rawBmp, 0);
+                    BarcodeScanning.getClient().process(img)
+                        .addOnSuccessListener(barcodes -> {
+                            String val = (barcodes != null && !barcodes.isEmpty() && barcodes.get(0).getRawValue() != null)
+                                ? barcodes.get(0).getRawValue() : "";
+                            dispatchQrResult(val, val.isEmpty() ? "No QR/barcode found" : "");
+                        })
+                        .addOnFailureListener(e -> dispatchQrResult("", e.getMessage()));
+                    return;
+                }
+            }
+            dispatchQrResult("", "QR scan cancelled");` : ""}
+            return;
+        }
         if (requestCode == FILE_CHOOSER_REQ && filePathCallback != null) {
             Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
             filePathCallback.onReceiveValue(results);
@@ -1457,7 +1560,7 @@ pause
       ["mipmap-xxhdpi", 144],
       ["mipmap-xxxhdpi", 192]
     ];
-    const splashBg = cfg.splashBgLight || "#FFFFFF";
+    const splashBg = cfg.splashBgLight || cfg.statusBarBg || "#000000";
     const isCustomIcon = Boolean(cfg.isCustomIcon);
     for (const [folder, px] of iconSizes) {
       const sq = await renderIconPngBytes(cfg.iconDataUrl, px, false, splashBg, isCustomIcon);
@@ -1478,7 +1581,7 @@ pause
     android:id="@+id/root_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="${escapeXml(cfg.statusBarBg || "#0F172A")}">
+    android:background="${escapeXml(cfg.statusBarBg || "#000000")}">
     <WebView
         android:id="@+id/webview"
         android:layout_width="match_parent"
@@ -1514,8 +1617,8 @@ pause
       },
       styling: {
         androidStatusBarStyle: cfg.statusBarStyle || "dark",
-        androidStatusBarBackgroundColor: cfg.statusBarBg || "#0F172A",
-        androidSystemNavBarColor: cfg.navBarBg || "#0F172A"
+        androidStatusBarBackgroundColor: cfg.statusBarBg || "#000000",
+        androidSystemNavBarColor: cfg.navBarBg || "#000000"
       },
       services: {
         firebaseMessaging: { active: Boolean(cfg.plugins?.fcm) },

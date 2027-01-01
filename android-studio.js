@@ -266,9 +266,9 @@
     statusBar.style.display = safeOn ? "flex" : "none";
     navBar.style.display = safeOn ? "flex" : "none";
     navBar.classList.toggle("three-btn", isThreeBtnNav);
-    statusBar.style.background = $("cfgStatusBg").value || "#0F172A";
+    statusBar.style.background = $("cfgStatusBg").value || "#000000";
     statusBar.style.color = $("cfgStatusStyle").value === "light" ? "#111827" : "#F8FAFC";
-    navBar.style.background = $("cfgNavBg").value || "#0F172A";
+    navBar.style.background = $("cfgNavBg").value || "#000000";
     navBar.style.color = $("cfgStatusStyle").value === "light" ? "#111827" : "#F8FAFC";
 
     screen.classList.toggle("dark-mode", isDarkSim);
@@ -844,6 +844,7 @@
 
       let scannedHtml = "";
       let liveFileInputs = [];
+      let externalScriptTexts = [];
       if (isLocalPcUrl(targetUrl)) {
         const resp = await fetch(targetUrl).catch(() => null);
         if (resp && resp.ok) {
@@ -864,10 +865,15 @@
               capture: el.hasAttribute("capture"),
               webkitdirectory: el.hasAttribute("webkitdirectory")
             }));
+            const scriptUrls = Array.from(document.querySelectorAll("script[src]"))
+              .map((s) => s.src)
+              .filter((u) => u && u.startsWith(location.origin))
+              .slice(0, 15);
             return {
               html: "<!DOCTYPE html>\n" + document.documentElement.outerHTML,
               resources,
-              fileInputs
+              fileInputs,
+              scriptUrls
             };
           }
         }).catch(() => [{}]);
@@ -882,11 +888,20 @@
         if (Array.isArray(result?.fileInputs)) {
           liveFileInputs = result.fileInputs;
         }
+        if (Array.isArray(result?.scriptUrls) && result.scriptUrls.length) {
+          const fetched = await Promise.all(
+            result.scriptUrls.map((u) =>
+              fetch(u).then((r) => (r.ok ? r.text() : "")).catch(() => "")
+            )
+          );
+          externalScriptTexts = fetched.filter((t) => t && t.length <= 450000);
+        }
       }
 
-      // Auto-tick required Android permissions based on live DOM + Acorn AST (immune to AI variable/function names)
-      if ((scannedHtml || liveFileInputs.length) && typeof window.spComplianceScanner.detectRequiredPermissions === "function") {
-        const det = window.spComplianceScanner.detectRequiredPermissions(scannedHtml, $("cfgCustomJs")?.value || "", liveFileInputs);
+      // Auto-tick required Android permissions based on live DOM + inline & external JS bundles (Acorn AST)
+      const combinedExtraJs = [$("cfgCustomJs")?.value || "", ...externalScriptTexts].filter(Boolean).join("\n");
+      if ((scannedHtml || combinedExtraJs || liveFileInputs.length) && typeof window.spComplianceScanner.detectRequiredPermissions === "function") {
+        const det = window.spComplianceScanner.detectRequiredPermissions(scannedHtml, combinedExtraJs, liveFileInputs);
         const map = [
           ["permMedia", det.media],
           ["permStorage", det.storage],
@@ -1020,21 +1035,37 @@ window.addEventListener("stylepeek:fcm-token", (e) => {
 });
 \`\`\`
 
-4. In Python on Render (\`pip install firebase-admin\`), send push notifications when SQL rows change:
+4. In Python on Render, send push notifications using **Zero-SDK FCM HTTP v1** (no \`firebase-admin\` bloat needed, just standard \`requests\` + \`cryptography\` or \`google-auth\`):
 
 \`\`\`python
-import firebase_admin
-from firebase_admin import credentials, messaging
+# Render Server ONLY — store FIREBASE_SERVICE_ACCOUNT_JSON in Render Environment Variables (never in APK!)
+import json, os, time, urllib.request
+from google.oauth2 import service_account
+from google.auth.transport.requests import Request
 
-cred = credentials.Certificate("firebase-service-account.json") # Store on Render server ONLY (never in APK!)
-firebase_admin.initialize_app(cred)
-
-def send_push_to_user(fcm_token: str, title: str, body: str):
-    msg = messaging.Message(
-        notification=messaging.Notification(title=title, body=body),
-        token=fcm_token,
+def send_fcm_v1(fcm_token: str, title: str, body: str, data: dict | None = None):
+    sa = json.loads(os.environ["FIREBASE_SERVICE_ACCOUNT_JSON"])
+    creds = service_account.Credentials.from_service_account_info(
+        sa, scopes=["https://www.googleapis.com/auth/firebase.messaging"]
     )
-    return messaging.send(msg)
+    creds.refresh(Request())
+    url = f"https://fcm.googleapis.com/v1/projects/{sa['project_id']}/messages:send"
+    payload = {
+        "message": {
+            "token": fcm_token,
+            "notification": {"title": title, "body": body},
+            "data": data or {},
+            "android": {"priority": "HIGH"},
+        }
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Authorization": f"Bearer {creds.token}", "Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
 \`\`\`
 
 ---
@@ -1055,6 +1086,35 @@ function promptBiometricLogin(onSuccess) {
   };
   window.StylePeekNative.authenticateBiometric("Unlock ${appName}", "Use Fingerprint or Face to sign in");
 }
+\`\`\`
+
+---
+
+## 4. Complete \`window.StylePeekNative\` Bridge Cheat Sheet (Web <-> Android)
+\`\`\`javascript
+// 1. FCM Push Token & Topic
+const fcmToken = window.__STYLEPEEK_FCM_TOKEN__ || window.StylePeekNative?.getFcmToken?.();
+window.StylePeekNative?.subscribeTopic?.("all_devices");
+
+// 2. Firebase Analytics Event
+window.StylePeekNative?.logEvent?.("deck_opened", JSON.stringify({ deck_id: "123" }));
+
+// 3. OneSignal Subscription ID
+const osId = window.StylePeekNative?.getOneSignalId?.();
+
+// 4. Haptics / Vibration
+window.StylePeekNative?.vibrate?.(40);
+
+// 5. Biometric Fingerprint / Face Unlock
+window.StylePeekNative?.authenticateBiometric?.("Unlock ${appName}", "Verify identity");
+
+// 6. ML Kit QR / Barcode Scanner
+window.onStylePeekQrResult = (code, err) => console.log("Scanned QR:", code, err);
+window.StylePeekNative?.scanQrCode?.();
+
+// 7. Native Share Sheet & Runtime Permissions
+window.StylePeekNative?.share?.("${appName}", "Check this out", "${renderUrl}");
+window.StylePeekNative?.requestPermission?.("camera"); // "camera" | "microphone" | "location" | "notifications" | "photos" | "storage"
 \`\`\`
 `;
   }
