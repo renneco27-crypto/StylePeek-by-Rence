@@ -363,10 +363,29 @@
 
     const topPad = Math.max(0, Math.min(80, Number($("cfgTopPadding")?.value ?? 10) || 0));
     if ($("cfgTopPaddingVal")) $("cfgTopPaddingVal").textContent = `${topPad}px`;
+    const phoneScreen = $("phoneScreen");
+    if (phoneScreen) {
+      phoneScreen.style.background = statusBgVal;
+    }
     const iframeWrap = document.querySelector(".phone-iframe-wrap");
     if (iframeWrap) {
       iframeWrap.style.paddingTop = `${topPad}px`;
       iframeWrap.style.background = statusBgVal;
+    }
+    const simIframe = $("simIframe");
+    if (simIframe) {
+      if ($("cfgHideScrollbars")?.checked) {
+        if (!window.__SP_SCROLLBAR_W__) {
+          const probe = document.createElement("div");
+          probe.style.cssText = "position:fixed;top:-9999px;width:80px;height:80px;overflow:scroll;";
+          document.body.appendChild(probe);
+          window.__SP_SCROLLBAR_W__ = Math.max(15, probe.offsetWidth - probe.clientWidth);
+          probe.remove();
+        }
+        simIframe.style.width = `calc(100% + ${window.__SP_SCROLLBAR_W__}px)`;
+      } else {
+        simIframe.style.width = "100%";
+      }
     }
 
     screen.classList.toggle("dark-mode", isDarkSim);
