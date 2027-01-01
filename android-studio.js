@@ -13,7 +13,7 @@
   let isCustomIcon = false;
   let isLandscape = false;
   let isDarkSim = false;
-  let isThreeBtnNav = false;
+  let isThreeBtnNav = true;
   let activeLiveSimUrl = "";
 
   const $ = (id) => document.getElementById(id);
@@ -346,6 +346,7 @@
     statusBar.style.display = safeOn ? "flex" : "none";
     navBar.style.display = safeOn ? "flex" : "none";
     navBar.classList.toggle("three-btn", isThreeBtnNav);
+    $("simNavStyleBtn")?.classList.toggle("active", isThreeBtnNav);
     const statusBgVal = $("cfgStatusBg").value || "#000000";
     const navBgVal = $("cfgNavBg").value || "#000000";
     const isLightHex = (hex) => {
