@@ -1301,6 +1301,46 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/match-notif-schema") {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      try {
+        const scriptPath = path.join(DAEMON_DIR, "sp_valentine_match.py");
+        if (!fs.existsSync(scriptPath)) {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: "sp_valentine_match.py not found" }));
+          return;
+        }
+        const child = spawn("python", [scriptPath], { cwd: DAEMON_DIR, windowsHide: true });
+        let out = "";
+        let errOut = "";
+        child.stdout.on("data", (d) => { out += d.toString(); });
+        child.stderr.on("data", (d) => { errOut += d.toString(); });
+        child.on("error", (err) => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: false, error: err.message }));
+        });
+        child.on("close", () => {
+          try {
+            const parsed = JSON.parse(out.trim() || "{}");
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify(parsed));
+          } catch {
+            res.writeHead(200, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ ok: false, error: errOut.trim() || out.trim() || "Valentine parse error" }));
+          }
+        });
+        child.stdin.write(body || "{}");
+        child.stdin.end();
+      } catch (err) {
+        res.writeHead(500, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: false, error: err.message }));
+      }
+    });
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/detect") {
     let body = "";
     req.on("data", (chunk) => { body += chunk; });

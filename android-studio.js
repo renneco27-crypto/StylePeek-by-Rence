@@ -585,9 +585,10 @@
   loadSimUrl();
 
   let learnedNotifSchema = null;
+  let notifBeforeSnapshot = null;
+  let notifBeforeUrl = "";
 
-  $("btnLearnNotifSchema")?.addEventListener("click", async () => {
-    const statusEl = $("notifSchemaStatus");
+  async function fetchFirstJsonEndpoint() {
     const ep = ($("cfgNotifTestEndpoint")?.value || "/api/notifications/test").trim();
     const base = resolveServerUrl();
     const primaryUrl = /^https?:\/\//i.test(ep) ? ep : `${base}/${ep.replace(/^\/+/, "")}`;
@@ -598,34 +599,104 @@
         if (!candidates.includes(u)) candidates.push(u);
       });
     }
-    if (statusEl) {
-      statusEl.style.display = "block";
-      statusEl.style.color = "#57534E";
-      statusEl.textContent = `Probing ${primaryUrl}...`;
-    }
     let lastErr = null;
     for (const fullUrl of candidates) {
       try {
         const resp = await fetch(fullUrl, { headers: { Accept: "application/json" }, cache: "no-store" });
         if (!resp.ok) { lastErr = new Error(`HTTP ${resp.status} at ${fullUrl}`); continue; }
         const ct = resp.headers.get("content-type") || "";
-        if (!ct.includes("application/json")) { lastErr = new Error(`Non-JSON response at ${fullUrl}`); continue; }
-        const json = await resp.json();
-        const map = window.spComplianceScanner?.discoverNotificationSchemaFromSample?.(json);
-        if (!map || (!map.titleKey && !map.bodyKey)) { lastErr = new Error(`No notification fields in ${fullUrl}`); continue; }
-        learnedNotifSchema = { ...map, endpoint: fullUrl };
-        if (statusEl) {
-          statusEl.style.color = "#15803D";
-          statusEl.textContent = `Locked JSON schema (${new URL(fullUrl).pathname}): ${map.listPath ? map.listPath + "[]" : "root"}.{id:${map.idKey || "-"}, title:${map.titleKey || "-"}, body:${map.bodyKey || "-"}, unread:${map.unreadKey || "-"}}`;
-        }
-        return;
+        if (!ct.includes("application/json")) { lastErr = new Error(`Non-JSON at ${fullUrl}`); continue; }
+        return { fullUrl, json: await resp.json() };
       } catch (err) {
         lastErr = err;
       }
     }
-    if (statusEl) {
-      statusEl.style.color = "#DC2626";
-      statusEl.textContent = `Probe failed (${lastErr?.message || lastErr}) — build will still use data-shape auto-mapping.`;
+    throw lastErr || new Error("No JSON endpoint responded");
+  }
+
+  async function refineSchemaWithValentine(schema, probe) {
+    if (!schema || !Array.isArray(schema.sampleRows) || !schema.sampleRows.length) return schema;
+    try {
+      const resp = await fetch("http://127.0.0.1:47821/match-notif-schema", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rows: schema.sampleRows, probe })
+      });
+      if (!resp.ok) return schema;
+      const valRes = await resp.json();
+      if (valRes && valRes.ok && typeof window.spComplianceScanner?.mergeValentineMapping === "function") {
+        return window.spComplianceScanner.mergeValentineMapping(schema, valRes, probe);
+      }
+    } catch {}
+    return schema;
+  }
+
+  function showLockedSchemaStatus(statusEl, fullUrl, map) {
+    if (!statusEl) return;
+    statusEl.style.display = "block";
+    statusEl.style.color = "#15803D";
+    const engineTag = [map.discoveryMethod, map.valentineEngine].filter(Boolean).join(" + ") || "shape";
+    statusEl.textContent = `Locked [${engineTag}] (${new URL(fullUrl).pathname}): ${map.listPath ? map.listPath + "[]" : "root"}.{id:${map.idKey || "-"}, title:${map.titleKey || "-"}, body:${map.bodyKey || "-"}, unread:${map.unreadKey || "-"}}`;
+  }
+
+  $("btnNotifDiffBefore")?.addEventListener("click", async () => {
+    const statusEl = $("notifSchemaStatus");
+    if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#57534E"; statusEl.textContent = "Capturing BEFORE JSON snapshot..."; }
+    try {
+      const { fullUrl, json } = await fetchFirstJsonEndpoint();
+      notifBeforeSnapshot = json;
+      notifBeforeUrl = fullUrl;
+      if (statusEl) {
+        statusEl.style.color = "#0369A1";
+        statusEl.textContent = `Captured BEFORE (${new URL(fullUrl).pathname}). Trigger 1 notification in your app, then click "2. After (Diff + Valentine)".`;
+      }
+    } catch (err) {
+      if (statusEl) { statusEl.style.color = "#DC2626"; statusEl.textContent = `Before capture failed (${err.message || err}).`; }
+    }
+  });
+
+  $("btnNotifDiffAfter")?.addEventListener("click", async () => {
+    const statusEl = $("notifSchemaStatus");
+    if (!notifBeforeSnapshot) {
+      if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#DC2626"; statusEl.textContent = "Click '1. Before' first before triggering a notification."; }
+      return;
+    }
+    if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#57534E"; statusEl.textContent = "Diffing AFTER JSON with jsondiffpatch + Valentine..."; }
+    try {
+      const resp = await fetch(notifBeforeUrl, { headers: { Accept: "application/json" }, cache: "no-store" });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const afterJson = await resp.json();
+      const canary = ($("cfgNotifCanaryText")?.value || "").trim();
+      const probe = canary ? { title: canary, body: canary } : {};
+      let map = window.spComplianceScanner?.discoverNotificationSchemaFromDiff?.(notifBeforeSnapshot, afterJson, probe);
+      if (!map) throw new Error("No newly inserted row detected between Before and After");
+      map = await refineSchemaWithValentine(map, probe);
+      const { sampleRows, ...cleanMap } = map;
+      learnedNotifSchema = { ...cleanMap, endpoint: notifBeforeUrl };
+      showLockedSchemaStatus(statusEl, notifBeforeUrl, learnedNotifSchema);
+    } catch (err) {
+      if (statusEl) { statusEl.style.color = "#DC2626"; statusEl.textContent = `Diff failed (${err.message || err}).`; }
+    }
+  });
+
+  $("btnLearnNotifSchema")?.addEventListener("click", async () => {
+    const statusEl = $("notifSchemaStatus");
+    if (statusEl) { statusEl.style.display = "block"; statusEl.style.color = "#57534E"; statusEl.textContent = "Probing JSON + Valentine schema matcher..."; }
+    try {
+      const { fullUrl, json } = await fetchFirstJsonEndpoint();
+      const canary = ($("cfgNotifCanaryText")?.value || "").trim();
+      const probe = canary ? { title: canary, body: canary } : {};
+      let map = window.spComplianceScanner?.discoverNotificationSchemaFromSample?.(json, probe);
+      if (!map || (!map.titleKey && !map.bodyKey)) throw new Error("No notification fields found in JSON");
+      map = await refineSchemaWithValentine(map, probe);
+      const { sampleRows, ...cleanMap } = map;
+      learnedNotifSchema = { ...cleanMap, endpoint: fullUrl };
+      showLockedSchemaStatus(statusEl, fullUrl, learnedNotifSchema);
+    } catch (err) {
+      if (statusEl) {
+        statusEl.style.color = "#DC2626";
+        statusEl.textContent = `Probe failed (${err.message || err}) — use 1. Before / 2. After Diff for zero-guess discovery.`;
+      }
     }
   });
 

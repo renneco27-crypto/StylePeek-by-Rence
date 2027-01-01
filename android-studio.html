@@ -941,8 +941,13 @@
               <input type="checkbox" id="cfgNotifNativeOnly" style="width:16px;height:16px;accent-color:#0284C7;flex-shrink:0;">
             </label>
             <div style="display:flex;align-items:center;gap:6px;">
-              <input type="text" id="cfgNotifTestEndpoint" value="/api/notifications/test" placeholder="/api/notifications/test" style="flex:1;padding:5px 8px;border:1px solid #93C5FD;border-radius:6px;font-family:var(--font-mono);font-size:11px;background:#FFFFFF;color:#0C4A6E;">
-              <button type="button" id="btnLearnNotifSchema" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Learn Test JSON</button>
+              <input type="text" id="cfgNotifTestEndpoint" value="/api/notifications/test" placeholder="/api/notifications/test or /api/state" style="flex:1;padding:5px 8px;border:1px solid #93C5FD;border-radius:6px;font-family:var(--font-mono);font-size:11px;background:#FFFFFF;color:#0C4A6E;">
+              <button type="button" id="btnLearnNotifSchema" class="btn-secondary" style="white-space:nowrap;border-color:#0284C7;color:#0369A1;">Learn JSON</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <input type="text" id="cfgNotifCanaryText" value="" placeholder="Optional canary value (e.g. SP_TEST_991)" style="flex:1;min-width:140px;padding:4px 8px;border:1px solid #BAE6FD;border-radius:6px;font-family:var(--font-mono);font-size:10.5px;background:#FFFFFF;color:#0C4A6E;">
+              <button type="button" id="btnNotifDiffBefore" class="btn-secondary" style="white-space:nowrap;font-size:11px;border-color:#0284C7;color:#0369A1;">1. Before</button>
+              <button type="button" id="btnNotifDiffAfter" class="btn-secondary" style="white-space:nowrap;font-size:11px;border-color:#15803D;color:#15803D;">2. After (Diff + Valentine)</button>
             </div>
             <div id="notifSchemaStatus" style="display:none;font-family:var(--font-mono);font-size:10.5px;color:#0369A1;"></div>
             <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
@@ -1308,6 +1313,7 @@
 
   <script src="dist/jszip.min.js"></script>
   <script src="dist/acorn.min.js"></script>
+  <script src="dist/jsondiffpatch.min.js"></script>
   <script src="js/sp_compliance_scanner.js"></script>
   <script src="js/sp_security_plan.js"></script>
   <script src="js/sp_android_export.js"></script>

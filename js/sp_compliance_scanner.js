@@ -667,85 +667,18 @@
     }).filter((c) => c.title || c.body);
   }
 
-  /* ── 7. Canary / Probe-Based Recursive JSON-Path Notification Schema Discovery (Zero-AI) ── */
-  function discoverNotificationSchemaFromSample(payload, probe = {}) {
-    if (!payload || typeof payload !== "object") return null;
+  /* ── 7. Zero-Word-Guessing Notification Schema Discovery (jsondiffpatch Diff + Canary Probe + Pure Data-Shape + Valentine Merge) ── */
+  function profileNotificationRecordShape(sampleObj, probe = {}, opts = {}) {
+    if (!sampleObj || typeof sampleObj !== "object") return null;
     const norm = (v) => String(v || "").trim().toLowerCase();
     const probeTitle = norm(probe.title);
     const probeBody = norm(probe.body);
+    const probeImage = norm(probe.image);
     const isIsoOrTime = (s) => /^\d{4}-\d{2}-\d{2}[T\s]/.test(s) || /^\d+\s*(s|m|h|d|min|hr)s?(\s+ago)?$/i.test(s) || /^just now$/i.test(s);
     const isImgUrl = (s) => /^https?:\/\/.+\.(png|jpe?g|webp|gif|avif|ico)(\?.*)?$/i.test(s) || /\/storage\/v1\/object\/|data:image\//i.test(s);
     const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
 
-    // Collect & score all candidate notification arrays/objects so multi-array state payloads (/api/state) pick notifications instead of students/grades
-    const candidates = [];
-
-    function scoreCandidate(pathStr, arrOrObj) {
-      const sample = Array.isArray(arrOrObj)
-        ? (arrOrObj.find((x) => x && typeof x === "object" && !Array.isArray(x)) || null)
-        : arrOrObj;
-      if (!sample || typeof sample !== "object") return null;
-
-      let score = 0;
-      const items = Array.isArray(arrOrObj) ? arrOrObj.filter((x) => x && typeof x === "object" && !Array.isArray(x)) : [sample];
-
-      // 1. Exact canary probe match wins unconditionally
-      if (probeTitle || probeBody) {
-        const matched = items.find((item) => {
-          const vals = Object.values(item).map(norm);
-          return (probeTitle && vals.some((v) => v.includes(probeTitle))) ||
-                 (probeBody && vals.some((v) => v.includes(probeBody)));
-        });
-        if (matched) return { pathStr, sample: matched, score: 1000 };
-      }
-
-      // 2. Path signal (strong hint for multi-table state responses, zero-dependency fallback when unnamed)
-      if (/notif|alert|inbox|toast|announce|push|bell|message/i.test(pathStr)) score += 45;
-      if (/student|user|grade|receipt|due|attendance|roster|token|course|schedule|subject|class/i.test(pathStr)) score -= 25;
-
-      // 3. Data-shape scoring (works even when keys are x1, x2, x3)
-      const vals = Object.values(sample);
-      const keys = Object.keys(sample);
-      if (vals.some((v) => typeof v === "boolean")) score += 20;
-      if (keys.some((k) => /unread|is_?read|seen/i.test(k))) score += 25;
-      if (vals.some((v) => typeof v === "string" && isIsoOrTime(v.trim()))) score += 15;
-      const textStrings = vals.filter((v) => typeof v === "string" && v.trim().length >= 3 && !isIsoOrTime(v.trim()) && !isImgUrl(v.trim()) && !isEmail(v.trim()) && !/^https?:\/\//i.test(v.trim()));
-      if (textStrings.length >= 2) score += 15;
-
-      return { pathStr, sample, score };
-    }
-
-    function collectCandidates(node, pathParts = [], depth = 0) {
-      if (!node || typeof node !== "object" || depth > 5) return;
-      if (Array.isArray(node)) {
-        const cand = scoreCandidate(pathParts.join("."), node);
-        if (cand) candidates.push(cand);
-        return;
-      }
-      if (probeTitle || probeBody) {
-        const cand = scoreCandidate(pathParts.join("."), node);
-        if (cand && cand.score >= 1000) candidates.push(cand);
-      }
-      for (const [k, v] of Object.entries(node)) {
-        if (v && typeof v === "object") collectCandidates(v, pathParts.concat(k), depth + 1);
-      }
-    }
-
-    collectCandidates(payload, []);
-    candidates.sort((a, b) => b.score - a.score);
-
-    let listPath = "";
-    let sampleObj = null;
-    if (candidates.length) {
-      listPath = candidates[0].pathStr;
-      sampleObj = candidates[0].sample;
-    } else if (!Array.isArray(payload)) {
-      sampleObj = payload;
-    }
-    if (!sampleObj) return null;
-
     const entries = Object.entries(sampleObj);
-
     let idKey = "";
     let titleKey = "";
     let bodyKey = "";
@@ -754,32 +687,33 @@
     let unreadKey = "";
     let actionsKey = "";
 
-    // Pass 1: Exact probe matches (100% deterministic canary lock)
-    if (probeTitle || probeBody) {
+    // Pass 1: Exact canary value probe matches (100% deterministic, zero key-name assumptions)
+    if (probeTitle || probeBody || probeImage) {
       for (const [k, v] of entries) {
         if (typeof v !== "string") continue;
         const nv = norm(v);
         if (probeTitle && !titleKey && nv.includes(probeTitle)) titleKey = k;
         else if (probeBody && !bodyKey && nv.includes(probeBody)) bodyKey = k;
+        else if (probeImage && !imageKey && nv.includes(probeImage)) imageKey = k;
       }
     }
 
-    // Pass 2a: Resolve idKey first so numeric id=1 is never misclassified as unreadKey
+    // Pass 2a: Pure data-type ID detection (integer/UUID primary identifier first so numeric 1 never collides with unread)
     for (const [k, v] of entries) {
-      if (typeof v === "number" || (typeof v === "string" && /^[0-9a-f-]{16,}$/i.test(v))) {
-        if (/^id$|_id$|Id$/i.test(k)) { idKey = k; break; }
-        if (!idKey) idKey = k;
+      if ((typeof v === "number" && Number.isInteger(v)) || (typeof v === "string" && /^[0-9a-f-]{16,}$/i.test(v))) {
+        idKey = k;
+        break;
       }
     }
 
-    // Pass 2b: Data-shape profiling (works even if column names are x1, x2, x3...)
+    // Pass 2b: Pure data-shape profiling (zero key-name regexes — works identically on x1, x2, x3)
     const plainStrings = [];
     const imgKeys = [];
     for (const [k, v] of entries) {
       if (k !== idKey && !unreadKey) {
         if (typeof v === "boolean") {
           unreadKey = k;
-        } else if ((v === 0 || v === 1) && !/id$/i.test(k)) {
+        } else if (v === 0 || v === 1) {
           unreadKey = k;
         }
       }
@@ -805,13 +739,215 @@
       if (!bodyKey && sorted.length) bodyKey = sorted.pop().key;
     }
 
-    if (imgKeys.length) {
-      logoKey = imgKeys.find((k) => /avatar|logo|icon|pfp|sender/i.test(k)) || imgKeys[0];
-      imageKey = imgKeys.find((k) => k !== logoKey) || "";
+    if (imgKeys.length && !logoKey && !imageKey) {
+      logoKey = imgKeys[0];
+      imageKey = imgKeys[1] || "";
     }
 
-    const unreadInverted = Boolean(unreadKey && /^read$|^is_?read$|^seen$/i.test(unreadKey));
-    return { listPath, idKey, titleKey, bodyKey, logoKey, imageKey, unreadKey, unreadInverted, actionsKey };
+    // Pure mathematical polarity detection (ZERO language/word regexes!):
+    // A newly inserted notification row (from jsondiffpatch diff) is unread by definition,
+    // so if its flag value is false or 0 (e.g. Tagalog nabasa_na:false, seen:0, x99:0), unreadInverted = true!
+    let unreadInverted = false;
+    if (unreadKey) {
+      const flagVal = sampleObj[unreadKey];
+      if (opts.isNewlyInserted) {
+        unreadInverted = (flagVal === false || flagVal === 0);
+      } else {
+        unreadInverted = Boolean((flagVal === false || flagVal === 0) && /^read$|^is_?read$|^seen$/i.test(unreadKey));
+      }
+    }
+    return { idKey, titleKey, bodyKey, logoKey, imageKey, unreadKey, unreadInverted, actionsKey };
+  }
+
+  function discoverNotificationSchemaFromDiff(beforeJson, afterJson, probe = {}) {
+    if (!beforeJson || !afterJson || typeof beforeJson !== "object" || typeof afterJson !== "object") return null;
+
+    let inserted = null; // { listPath, insertedRow, rows }
+
+    // 1. Primary: benjamine/jsondiffpatch (LCS + objectHash) — 0% word-guessing
+    if (typeof window !== "undefined" && window.jsondiffpatch && typeof window.jsondiffpatch.create === "function") {
+      try {
+        const differ = window.jsondiffpatch.create({
+          objectHash: (obj, idx) => {
+            if (!obj || typeof obj !== "object") return String(idx);
+            const firstScalar = Object.values(obj).find((v) => typeof v === "number" || typeof v === "string");
+            return firstScalar !== undefined ? `${firstScalar}:${JSON.stringify(obj).slice(0, 64)}` : `$$idx:${idx}`;
+          },
+          arrays: { detectMove: true }
+        });
+        const delta = differ.diff(beforeJson, afterJson);
+        if (delta && typeof delta === "object") {
+          const walkDelta = (dNode, afterNode, pathParts = []) => {
+            if (inserted || !dNode || typeof dNode !== "object") return;
+            if (dNode._t === "a" && Array.isArray(afterNode)) {
+              // Array delta in jsondiffpatch: numeric key with [newValue] array of length 1 means inserted item!
+              for (const [k, v] of Object.entries(dNode)) {
+                if (k === "_t" || k.startsWith("_")) continue;
+                if (Array.isArray(v) && v.length === 1 && v[0] && typeof v[0] === "object" && !Array.isArray(v[0])) {
+                  inserted = { listPath: pathParts.join("."), insertedRow: v[0], rows: afterNode };
+                  return;
+                }
+              }
+            }
+            for (const [k, v] of Object.entries(dNode)) {
+              if (k === "_t" || k.startsWith("_")) continue;
+              if (v && typeof v === "object" && afterNode && afterNode[k] !== undefined) {
+                walkDelta(v, afterNode[k], pathParts.concat(k));
+                if (inserted) return;
+              }
+            }
+          };
+          walkDelta(delta, afterJson, []);
+        }
+      } catch {}
+    }
+
+    // 2. Built-in structural array-growth diff fallback (still 0% word-guessing)
+    if (!inserted) {
+      const walkArrays = (bNode, aNode, pathParts = [], depth = 0) => {
+        if (inserted || !aNode || typeof aNode !== "object" || depth > 5) return;
+        if (Array.isArray(aNode)) {
+          const bArr = Array.isArray(bNode) ? bNode : [];
+          if (aNode.length > bArr.length) {
+            const bSet = new Set(bArr.map((x) => JSON.stringify(x)));
+            const added = aNode.find((x) => x && typeof x === "object" && !Array.isArray(x) && !bSet.has(JSON.stringify(x)));
+            if (added) {
+              inserted = { listPath: pathParts.join("."), insertedRow: added, rows: aNode };
+              return;
+            }
+          }
+          return;
+        }
+        for (const [k, v] of Object.entries(aNode)) {
+          if (v && typeof v === "object") {
+            walkArrays(bNode && typeof bNode === "object" ? bNode[k] : null, v, pathParts.concat(k), depth + 1);
+            if (inserted) return;
+          }
+        }
+      };
+      walkArrays(beforeJson, afterJson, []);
+    }
+
+    if (!inserted) return null;
+    const profiled = profileNotificationRecordShape(inserted.insertedRow, probe, { isNewlyInserted: true });
+    if (!profiled) return null;
+    return {
+      listPath: inserted.listPath,
+      ...profiled,
+      sampleRows: inserted.rows.slice(0, 25),
+      discoveryMethod: "jsondiffpatch"
+    };
+  }
+
+  function discoverNotificationSchemaFromSample(payload, probe = {}) {
+    if (!payload || typeof payload !== "object") return null;
+    const norm = (v) => String(v || "").trim().toLowerCase();
+    const probeTitle = norm(probe.title);
+    const probeBody = norm(probe.body);
+    const probeImage = norm(probe.image);
+    const isIsoOrTime = (s) => /^\d{4}-\d{2}-\d{2}[T\s]/.test(s) || /^\d+\s*(s|m|h|d|min|hr)s?(\s+ago)?$/i.test(s) || /^just now$/i.test(s);
+    const isImgUrl = (s) => /^https?:\/\/.+\.(png|jpe?g|webp|gif|avif|ico)(\?.*)?$/i.test(s) || /\/storage\/v1\/object\/|data:image\//i.test(s);
+    const isEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+
+    // Pure Canary Value + Pure Data-Shape scoring (ZERO hardcoded domain/table word lists)
+    const candidates = [];
+
+    function scoreCandidate(pathStr, arrOrObj) {
+      const items = Array.isArray(arrOrObj)
+        ? arrOrObj.filter((x) => x && typeof x === "object" && !Array.isArray(x))
+        : [arrOrObj];
+      const sample = items[0] || null;
+      if (!sample || typeof sample !== "object") return null;
+
+      // 1. Exact canary probe value match wins unconditionally (works on any key/array name)
+      if (probeTitle || probeBody || probeImage) {
+        const matched = items.find((item) => {
+          const vals = Object.values(item).map(norm);
+          return (probeTitle && vals.some((v) => v.includes(probeTitle))) ||
+                 (probeBody && vals.some((v) => v.includes(probeBody))) ||
+                 (probeImage && vals.some((v) => v.includes(probeImage)));
+        });
+        if (matched) return { pathStr, sample: matched, rows: items, score: 1000, method: "canary" };
+      }
+
+      // 2. Pure value-shape scoring only (booleans, relative/ISO timestamps, short title + longer sentence body)
+      let score = 0;
+      const vals = Object.values(sample);
+      const hasBool = vals.some((v) => typeof v === "boolean");
+      const hasTime = vals.some((v) => typeof v === "string" && isIsoOrTime(v.trim()));
+      const textLens = vals
+        .filter((v) => typeof v === "string" && v.trim().length >= 3 && !isIsoOrTime(v.trim()) && !isImgUrl(v.trim()) && !isEmail(v.trim()) && !/^https?:\/\//i.test(v.trim()))
+        .map((v) => v.trim().length)
+        .sort((a, b) => a - b);
+      const hasShortAndLongText = textLens.length >= 2 && textLens[0] <= 60 && textLens[textLens.length - 1] >= textLens[0] + 6;
+      const hasSentenceSpace = vals.some((v) => typeof v === "string" && /\s/.test(v.trim()) && v.trim().length >= 12);
+
+      if (hasBool) score += 30;
+      if (hasTime) score += 25;
+      if (hasShortAndLongText) score += 25;
+      if (hasSentenceSpace) score += 10;
+
+      return { pathStr, sample, rows: items, score, method: "shape" };
+    }
+
+    function collectCandidates(node, pathParts = [], depth = 0) {
+      if (!node || typeof node !== "object" || depth > 5) return;
+      if (Array.isArray(node)) {
+        const cand = scoreCandidate(pathParts.join("."), node);
+        if (cand) candidates.push(cand);
+        return;
+      }
+      if (probeTitle || probeBody || probeImage) {
+        const cand = scoreCandidate(pathParts.join("."), node);
+        if (cand && cand.score >= 1000) candidates.push(cand);
+      }
+      for (const [k, v] of Object.entries(node)) {
+        if (v && typeof v === "object") collectCandidates(v, pathParts.concat(k), depth + 1);
+      }
+    }
+
+    collectCandidates(payload, []);
+    candidates.sort((a, b) => b.score - a.score);
+
+    let listPath = "";
+    let sampleObj = null;
+    let sampleRows = [];
+    let discoveryMethod = "shape";
+    if (candidates.length) {
+      listPath = candidates[0].pathStr;
+      sampleObj = candidates[0].sample;
+      sampleRows = candidates[0].rows.slice(0, 25);
+      discoveryMethod = candidates[0].method;
+    } else if (!Array.isArray(payload)) {
+      sampleObj = payload;
+      sampleRows = [payload];
+    }
+    if (!sampleObj) return null;
+
+    const profiled = profileNotificationRecordShape(sampleObj, probe);
+    if (!profiled) return null;
+    return { listPath, ...profiled, sampleRows, discoveryMethod };
+  }
+
+  function mergeValentineMapping(baseSchema, valentineRes, probe = {}) {
+    if (!baseSchema) return null;
+    const valMap = valentineRes && valentineRes.ok && valentineRes.mapping ? valentineRes.mapping : null;
+    if (!valMap) return baseSchema;
+    // Priority: 1. Canary probe lock (if probe provided) > 2. Valentine COMA/Distribution match > 3. Data-shape profile
+    const hasProbeTitle = Boolean(String(probe.title || "").trim());
+    const hasProbeBody = Boolean(String(probe.body || "").trim());
+    const hasProbeImage = Boolean(String(probe.image || "").trim());
+    return {
+      ...baseSchema,
+      idKey: valMap.idKey || baseSchema.idKey,
+      titleKey: (hasProbeTitle ? baseSchema.titleKey : "") || valMap.titleKey || baseSchema.titleKey,
+      bodyKey: (hasProbeBody ? baseSchema.bodyKey : "") || valMap.bodyKey || baseSchema.bodyKey,
+      logoKey: valMap.logoKey || baseSchema.logoKey,
+      imageKey: (hasProbeImage ? baseSchema.imageKey : "") || valMap.imageKey || baseSchema.imageKey,
+      unreadKey: valMap.unreadKey || baseSchema.unreadKey,
+      valentineEngine: valentineRes.engine || "valentine",
+      valentineScores: valentineRes.scores || {}
+    };
   }
 
   SP.complianceScanner = {
@@ -822,7 +958,9 @@
     summarizeFindings,
     detectRequiredPermissions,
     extractNotificationSlotsFromHtml,
-    discoverNotificationSchemaFromSample
+    discoverNotificationSchemaFromSample,
+    discoverNotificationSchemaFromDiff,
+    mergeValentineMapping
   };
   window.spComplianceScanner = SP.complianceScanner;
 })();
