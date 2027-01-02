@@ -10,6 +10,7 @@
   const sourceTabId = Number(params.get("tabId") || 0) || null;
 
   let currentIconDataUrl = initialFavicon || "";
+  let rawOriginalIconDataUrl = initialFavicon || "";
   let isCustomIcon = false;
   let isLandscape = false;
   let isDarkSim = false;
@@ -167,23 +168,139 @@
     });
   }
 
+  // Senior edge-connected BFS flood-fill background remover (never punches holes inside closed interior shapes)
+  async function removeSolidBorderBackground(dataUrl) {
+    return new Promise((resolve) => {
+      if (!dataUrl) return resolve(dataUrl);
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        try {
+          const maxDim = 512;
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || 64) * scale));
+          const h = Math.max(1, Math.round((img.height || 64) * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          ctx.drawImage(img, 0, 0, w, h);
+          const imgData = ctx.getImageData(0, 0, w, h);
+          const d = imgData.data;
+
+          // 1. Sample ONLY the 2px outer border to detect if a uniform solid background exists
+          let totalBorder = 0, transBorder = 0, opaqueBorder = 0;
+          const buckets = new Map();
+          const borderCoords = [];
+          for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+              if (x >= 2 && x < w - 2 && y >= 2 && y < h - 2) continue;
+              totalBorder++;
+              const idx = (y * w + x) * 4;
+              const a = d[idx + 3];
+              if (a < 24) { transBorder++; continue; }
+              opaqueBorder++;
+              borderCoords.push([x, y]);
+              const qr = Math.round(d[idx] / 12) * 12;
+              const qg = Math.round(d[idx + 1] / 12) * 12;
+              const qb = Math.round(d[idx + 2] / 12) * 12;
+              const key = `${qr},${qg},${qb}`;
+              const prev = buckets.get(key) || { r: 0, g: 0, b: 0, count: 0 };
+              prev.r += d[idx]; prev.g += d[idx + 1]; prev.b += d[idx + 2]; prev.count++;
+              buckets.set(key, prev);
+            }
+          }
+
+          // Already a transparent PNG cutout -> keep untouched
+          if (totalBorder > 0 && (transBorder / totalBorder) >= 0.25) return resolve(dataUrl);
+          if (opaqueBorder < 12 || buckets.size === 0) return resolve(dataUrl);
+
+          let best = null;
+          for (const b of buckets.values()) {
+            if (!best || b.count > best.count) best = b;
+          }
+          if (!best || (best.count / opaqueBorder) < 0.45) return resolve(dataUrl);
+
+          const bgR = best.r / best.count;
+          const bgG = best.g / best.count;
+          const bgB = best.b / best.count;
+          const colorDist = (idx) => {
+            const dr = d[idx] - bgR, dg = d[idx + 1] - bgG, db = d[idx + 2] - bgB;
+            return Math.sqrt(dr * dr + dg * dg + db * db);
+          };
+
+          // 2. BFS flood-fill strictly from outer edges inward (interior white shapes stay 100% safe!)
+          const hardTol = 26;
+          const softTol = 44;
+          const visited = new Uint8Array(w * h);
+          const queue = new Int32Array(w * h);
+          let head = 0, tail = 0;
+
+          for (const [bx, by] of borderCoords) {
+            const p = by * w + bx;
+            const idx = p * 4;
+            if (!visited[p] && colorDist(idx) <= softTol) {
+              visited[p] = 1;
+              queue[tail++] = p;
+            }
+          }
+
+          let removedCount = 0;
+          while (head < tail) {
+            const p = queue[head++];
+            const idx = p * 4;
+            const dist = colorDist(idx);
+            if (dist <= hardTol) {
+              d[idx + 3] = 0;
+              removedCount++;
+              const x = p % w, y = (p - x) / w;
+              if (x > 0) { const np = p - 1; if (!visited[np] && d[np * 4 + 3] > 0 && colorDist(np * 4) <= softTol) { visited[np] = 1; queue[tail++] = np; } }
+              if (x < w - 1) { const np = p + 1; if (!visited[np] && d[np * 4 + 3] > 0 && colorDist(np * 4) <= softTol) { visited[np] = 1; queue[tail++] = np; } }
+              if (y > 0) { const np = p - w; if (!visited[np] && d[np * 4 + 3] > 0 && colorDist(np * 4) <= softTol) { visited[np] = 1; queue[tail++] = np; } }
+              if (y < h - 1) { const np = p + w; if (!visited[np] && d[np * 4 + 3] > 0 && colorDist(np * 4) <= softTol) { visited[np] = 1; queue[tail++] = np; } }
+            } else if (dist <= softTol) {
+              // Smooth alpha feathering on the boundary so there's no jagged halo
+              const t = (dist - hardTol) / (softTol - hardTol);
+              d[idx + 3] = Math.min(d[idx + 3], Math.round(t * 255));
+            }
+          }
+
+          if (removedCount < 10) return resolve(dataUrl);
+          ctx.putImageData(imgData, 0, 0);
+          resolve(canvas.toDataURL("image/png"));
+        } catch {
+          resolve(dataUrl);
+        }
+      };
+      img.onerror = () => resolve(dataUrl);
+      img.src = dataUrl;
+    });
+  }
+
   async function setIconPreview(rawDataUrl, custom) {
-    currentIconDataUrl = rawDataUrl;
+    rawOriginalIconDataUrl = rawDataUrl;
+    const shouldStripBg = $("cfgRemoveLogoBg") ? $("cfgRemoveLogoBg").checked : true;
+    const processedUrl = shouldStripBg ? await removeSolidBorderBackground(rawDataUrl) : rawDataUrl;
+    currentIconDataUrl = processedUrl;
     isCustomIcon = Boolean(custom);
-    let previewUrl = rawDataUrl;
+    let previewUrl = processedUrl;
     if (!isCustomIcon && typeof window.StylePeek?.encloseDefaultFaviconDataUrl === "function") {
-      previewUrl = await window.StylePeek.encloseDefaultFaviconDataUrl(rawDataUrl, 256);
+      previewUrl = await window.StylePeek.encloseDefaultFaviconDataUrl(processedUrl, 256);
     }
     $("sidebarAppIcon").src = previewUrl;
     $("brandingIconPreview").src = previewUrl;
 
     // Auto-match Icon / Splash Background to the uploaded/hydrated logo's edge color
-    const edgeHex = await sampleLogoEdgeColor(rawDataUrl);
+    const edgeHex = await sampleLogoEdgeColor(processedUrl);
     if (edgeHex && $("cfgSplashLight") && $("cfgSplashLightHex")) {
       $("cfgSplashLight").value = edgeHex;
       $("cfgSplashLightHex").value = edgeHex;
     }
   }
+
+  $("cfgRemoveLogoBg")?.addEventListener("change", () => {
+    if (rawOriginalIconDataUrl) setIconPreview(rawOriginalIconDataUrl, isCustomIcon);
+  });
 
   async function hydrateFavicon(url, faviconUrl, asCustom = false) {
     const candidates = [faviconUrl];

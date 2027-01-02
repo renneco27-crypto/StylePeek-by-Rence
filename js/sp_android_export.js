@@ -301,14 +301,135 @@ import android.webkit.ServiceWorkerController;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class OfflineResourceInterceptor {
     private static final String TAG = "OfflineInterceptor";
+    private static final ExecutorService SWR_POOL = Executors.newFixedThreadPool(3);
+
+    public static void clearHttpCache(Context context) {
+        try {
+            File dir = new File(context.getCacheDir(), "sp_http_cache");
+            if (dir.exists() && dir.isDirectory()) {
+                File[] files = dir.listFiles();
+                if (files != null) {
+                    for (File f : files) f.delete();
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private static String sha256Hex(String input) {
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] b = md.digest(input.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (byte x : b) sb.append(String.format("%02x", x));
+            return sb.toString();
+        } catch (Exception e) {
+            return String.valueOf(input.hashCode());
+        }
+    }
+
+    private static boolean isCacheableAssetUrl(String urlLower) {
+        return urlLower.matches(".*\\\\.(png|jpe?g|webp|gif|svg|avif|ico|woff2?|ttf|css|js)(\\\\?.*)?$")
+            || urlLower.contains("/storage/v1/object/");
+    }
+
+    private static WebResourceResponse handleSwrDiskCache(Context context, WebResourceRequest request) {
+        String fullUrl = request.getUrl().toString();
+        File cacheDir = new File(context.getCacheDir(), "sp_http_cache");
+        if (!cacheDir.exists()) cacheDir.mkdirs();
+        String key = sha256Hex(fullUrl);
+        File dataFile = new File(cacheDir, key + ".bin");
+        File metaFile = new File(cacheDir, key + ".meta");
+
+        if (dataFile.exists() && dataFile.length() > 0) {
+            String mime = getMimeType(request.getUrl().getPath() != null ? request.getUrl().getPath() : "");
+            String savedEtag = "";
+            try {
+                if (metaFile.exists()) {
+                    try (FileInputStream mis = new FileInputStream(metaFile)) {
+                        byte[] mb = new byte[(int) Math.min(metaFile.length(), 1024)];
+                        int mn = mis.read(mb);
+                        String metaStr = new String(mb, 0, Math.max(0, mn), StandardCharsets.UTF_8);
+                        String[] parts = metaStr.split("\\\\n", 2);
+                        if (parts.length >= 1 && !parts[0].isEmpty()) mime = parts[0];
+                        if (parts.length >= 2) savedEtag = parts[1];
+                    }
+                }
+            } catch (Exception ignored) {}
+
+            // Stale-While-Revalidate: return cached image/asset immediately (0ms), check server in background
+            final String etagToCheck = savedEtag;
+            SWR_POOL.execute(() -> fetchAndStoreAsset(fullUrl, dataFile, metaFile, etagToCheck));
+            try {
+                return new WebResourceResponse(mime, "UTF-8", 200, "OK", getCorsHeaders(), new FileInputStream(dataFile));
+            } catch (Exception ignored) {}
+        }
+
+        // First load: fetch synchronously, store to disk cache, and serve
+        byte[] fresh = fetchAndStoreAsset(fullUrl, dataFile, metaFile, "");
+        if (fresh != null && fresh.length > 0) {
+            String mime = getMimeType(request.getUrl().getPath() != null ? request.getUrl().getPath() : "");
+            return new WebResourceResponse(mime, "UTF-8", 200, "OK", getCorsHeaders(), new ByteArrayInputStream(fresh));
+        }
+        return null;
+    }
+
+    private static byte[] fetchAndStoreAsset(String fullUrl, File dataFile, File metaFile, String ifNoneMatch) {
+        try {
+            HttpURLConnection conn = (HttpURLConnection) new URL(fullUrl).openConnection();
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(7000);
+            conn.setInstanceFollowRedirects(true);
+            if (ifNoneMatch != null && !ifNoneMatch.isEmpty()) {
+                conn.setRequestProperty("If-None-Match", ifNoneMatch);
+            }
+            int code = conn.getResponseCode();
+            if (code == 304) return null; // Server version unchanged
+            if (code < 200 || code >= 300) return null;
+            String ct = conn.getContentType();
+            String mime = (ct != null && !ct.isEmpty()) ? ct.split(";")[0].trim() : "application/octet-stream";
+            String etag = conn.getHeaderField("ETag");
+            if (etag == null) etag = conn.getHeaderField("Last-Modified");
+            if (etag == null) etag = "";
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            try (InputStream is = conn.getInputStream()) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    if (bos.size() + n > 12 * 1024 * 1024) return null; // cap single cached file at 12MB
+                    bos.write(buf, 0, n);
+                }
+            }
+            byte[] bytes = bos.toByteArray();
+            if (bytes.length > 0) {
+                File tmp = new File(dataFile.getParentFile(), dataFile.getName() + ".tmp");
+                try (FileOutputStream fos = new FileOutputStream(tmp)) { fos.write(bytes); }
+                tmp.renameTo(dataFile);
+                try (FileOutputStream mfos = new FileOutputStream(metaFile)) {
+                    mfos.write((mime + "\\n" + etag).getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            return bytes;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
 
     public static void attachServiceWorkerInterceptor(Context context) {
         try {
@@ -340,6 +461,9 @@ public class OfflineResourceInterceptor {
         }
 
         if (!"appassets.androidplatform.net".equals(host)) {
+            if ("GET".equalsIgnoreCase(request.getMethod()) && (urlStr.startsWith("https://") || urlStr.startsWith("http://")) && isCacheableAssetUrl(urlStr)) {
+                return handleSwrDiskCache(context, request);
+            }
             return null;
         }
 
@@ -603,42 +727,134 @@ public class OfflineResourceInterceptor {
       window.Notification.requestPermission = function () { return Promise.resolve("granted"); };
     }
 
+    // Facebook-style Stale-While-Revalidate (SWR) IndexedDB Data Cache + Logout Clear
+    if (!window.StylePeekCache) {
+      var DB_NAME = "sp_swr_cache_v1", STORE_NAME = "api_records";
+      var openCacheDb = function () {
+        return new Promise(function (resolve) {
+          if (typeof indexedDB === "undefined") return resolve(null);
+          try {
+            var req = indexedDB.open(DB_NAME, 1);
+            req.onupgradeneeded = function () {
+              var db = req.result;
+              if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "id" });
+            };
+            req.onsuccess = function () { resolve(req.result); };
+            req.onerror = function () { resolve(null); };
+          } catch (e) { resolve(null); }
+        });
+      };
+      var hashStr = function (s) {
+        var h = 2166136261;
+        for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+        return (h >>> 0).toString(16);
+      };
+      window.StylePeekCache = {
+        get: function (id) {
+          return openCacheDb().then(function (db) {
+            if (!db) return null;
+            return new Promise(function (resolve) {
+              try {
+                var tx = db.transaction(STORE_NAME, "readonly");
+                var r = tx.objectStore(STORE_NAME).get(String(id));
+                r.onsuccess = function () { resolve(r.result || null); };
+                r.onerror = function () { resolve(null); };
+              } catch (e) { resolve(null); }
+            });
+          });
+        },
+        set: function (id, bodyText, versionTag) {
+          return openCacheDb().then(function (db) {
+            if (!db) return false;
+            return new Promise(function (resolve) {
+              try {
+                var tx = db.transaction(STORE_NAME, "readwrite");
+                tx.objectStore(STORE_NAME).put({ id: String(id), body: String(bodyText), version: String(versionTag || hashStr(String(bodyText))), updatedAt: Date.now() });
+                tx.oncomplete = function () { resolve(true); };
+                tx.onerror = function () { resolve(false); };
+              } catch (e) { resolve(false); }
+            });
+          });
+        },
+        clearOnLogout: function () {
+          try { if (window.StylePeekNative && window.StylePeekNative.clearUserCache) window.StylePeekNative.clearUserCache(); } catch (e) {}
+          return openCacheDb().then(function (db) {
+            if (!db) return;
+            return new Promise(function (resolve) {
+              try {
+                var tx = db.transaction(STORE_NAME, "readwrite");
+                tx.objectStore(STORE_NAME).clear();
+                tx.oncomplete = function () { resolve(); };
+                tx.onerror = function () { resolve(); };
+              } catch (e) { resolve(); }
+            });
+          });
+        }
+      };
+    }
+
     var spSchema = ${schemaJson};
-    if (spSchema && typeof window.fetch === "function" && !window.__SP_FETCH_NOTIF_HOOKED__) {
-      window.__SP_FETCH_NOTIF_HOOKED__ = true;
+    if (typeof window.fetch === "function" && !window.__SP_FETCH_HOOKED__) {
+      window.__SP_FETCH_HOOKED__ = true;
       var origFetch = window.fetch;
-      window.fetch = function () {
+      window.fetch = function (input, init) {
+        var reqUrl = (typeof input === "string") ? input : (input && input.url ? input.url : "");
+        var method = ((init && init.method) || (input && input.method) || "GET").toUpperCase();
+        if (/\\/(logout|signout|sign-out)(\\?|$)/i.test(reqUrl)) {
+          try { window.StylePeekCache && window.StylePeekCache.clearOnLogout(); } catch (e) {}
+        }
+        var shouldCacheGet = method === "GET" && reqUrl && !/\\/(auth|login|logout|signout|token)(\\/|\\?|$)/i.test(reqUrl);
         return origFetch.apply(this, arguments).then(function (resp) {
           try {
             var ct = (resp.headers && resp.headers.get("content-type")) || "";
             if (resp.ok && ct.indexOf("application/json") !== -1) {
-              resp.clone().json().then(function (j) {
-                var node = j;
-                if (spSchema.listPath) {
-                  spSchema.listPath.split(".").forEach(function (k) { if (node) node = node[k]; });
-                }
-                var isUnread = function (r) {
-                  if (!spSchema.unreadKey) return true;
-                  var u = r[spSchema.unreadKey];
-                  return spSchema.unreadInverted ? (u === false || u === 0) : (u !== false && u !== 0);
-                };
-                var row = Array.isArray(node)
-                  ? (node.find(function (r) { return r && typeof r === "object" && isUnread(r); }) || null)
-                  : node;
-                if (row && typeof row === "object" && isUnread(row)) {
-                  spEmitSafe({
-                    id: Number(row[spSchema.idKey]) || (Date.now() % 100000),
-                    style: "message",
-                    title: String(row[spSchema.titleKey] || ""),
-                    body: String(row[spSchema.bodyKey] || ""),
-                    logoUrl: String(row[spSchema.logoKey] || ""),
-                    imageUrl: String(row[spSchema.imageKey] || "")
+              resp.clone().text().then(function (txt) {
+                if (shouldCacheGet && window.StylePeekCache) {
+                  var ver = (resp.headers.get("etag") || resp.headers.get("last-modified") || "");
+                  window.StylePeekCache.get(reqUrl).then(function (prev) {
+                    var nextVer = ver || (function (s) { var h = 2166136261; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16); })(txt);
+                    if (!prev || prev.version !== nextVer) window.StylePeekCache.set(reqUrl, txt, nextVer);
                   });
+                }
+                if (spSchema) {
+                  var j = JSON.parse(txt);
+                  var node = j;
+                  if (spSchema.listPath) {
+                    spSchema.listPath.split(".").forEach(function (k) { if (node) node = node[k]; });
+                  }
+                  var isUnread = function (r) {
+                    if (!spSchema.unreadKey) return true;
+                    var u = r[spSchema.unreadKey];
+                    return spSchema.unreadInverted ? (u === false || u === 0) : (u !== false && u !== 0);
+                  };
+                  var row = Array.isArray(node)
+                    ? (node.find(function (r) { return r && typeof r === "object" && isUnread(r); }) || null)
+                    : node;
+                  if (row && typeof row === "object" && isUnread(row)) {
+                    spEmitSafe({
+                      id: Number(row[spSchema.idKey]) || (Date.now() % 100000),
+                      style: "message",
+                      title: String(row[spSchema.titleKey] || ""),
+                      body: String(row[spSchema.bodyKey] || ""),
+                      logoUrl: String(row[spSchema.logoKey] || ""),
+                      imageUrl: String(row[spSchema.imageKey] || "")
+                    });
+                  }
                 }
               }).catch(function () {});
             }
           } catch (e) {}
           return resp;
+        }).catch(function (err) {
+          if (shouldCacheGet && window.StylePeekCache) {
+            return window.StylePeekCache.get(reqUrl).then(function (cached) {
+              if (cached && cached.body) {
+                return new Response(cached.body, { status: 200, headers: { "Content-Type": "application/json", "X-StylePeek-Cache": "offline-swr" } });
+              }
+              throw err;
+            });
+          }
+          throw err;
         });
       };
     }
@@ -858,6 +1074,16 @@ public class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> {
                 try {
                     startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void clearUserCache() {
+            OfflineResourceInterceptor.clearHttpCache(MainActivity.this);
+            runOnUiThread(() -> {
+                try {
+                    android.webkit.WebStorage.getInstance().deleteAllData();
                 } catch (Exception ignored) {}
             });
         }
