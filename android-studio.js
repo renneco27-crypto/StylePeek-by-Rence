@@ -1479,7 +1479,7 @@
     return "https://your-app.onrender.com";
   }
 
-  function buildAgentIntegrationMarkdown() {
+  function buildAgentIntegrationMarkdown(mode = "all") {
     const appName = $("cfgAppName")?.value.trim() || "MyApp";
     const renderUrl = resolveServerUrl();
     const rawTarget = ($("cfgTargetUrl")?.value || "").trim();
@@ -1757,26 +1757,42 @@
       );
     }
 
+    if (mode === "security") {
+      return [
+        `# ${appName} — Security Prompt (.MD)`,
+        `> Server URL: \`${renderUrl}\` | Package: \`${$("cfgPackageId")?.value.trim() || "com.example.app"}\``,
+        ...securitySections
+      ].join("\n\n");
+    }
+    if (mode === "api") {
+      return [
+        `# ${appName} — API Calling & Native Android Bridges Prompt (.MD)`,
+        `> Server URL: \`${renderUrl}\` | Package: \`${$("cfgPackageId")?.value.trim() || "com.example.app"}\``,
+        ...sections
+      ].join("\n\n");
+    }
     return [header, ...securitySections, "---", ...sections].join("\n\n");
   }
 
-  async function copyAgentIntegrationMd(btnEl) {
-    const md = buildAgentIntegrationMarkdown();
+  async function copyAgentIntegrationMd(btnEl, mode = "all") {
+    const md = buildAgentIntegrationMarkdown(mode);
+    const label = mode === "security" ? "Security Prompt (.MD)" : mode === "api" ? "API Prompt (.MD)" : "Security + API (.MD)";
     try {
       await navigator.clipboard.writeText(md);
       if (btnEl) {
         const prev = btnEl.textContent;
-        btnEl.textContent = "Copied Security + API (.MD)!";
+        btnEl.textContent = `Copied ${mode === "security" ? "Security" : mode === "api" ? "API" : "All"}!`;
         setTimeout(() => { btnEl.textContent = prev; }, 1600);
       }
-      setBuildStatus("Copied unified 2-part Prompt (Security + API Calling)!", "ok");
+      setBuildStatus(`Copied ${label}!`, "ok");
     } catch {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
-      a.download = "STYLEPEEK_AGENT_PROMPT.md";
+      a.download = mode === "security" ? "STYLEPEEK_SECURITY_PROMPT.md" : mode === "api" ? "STYLEPEEK_API_PROMPT.md" : "STYLEPEEK_AGENT_PROMPT.md";
       a.click();
     }
   }
 
-  $("btnCopyAllPromptMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyAllPromptMd")));
+  $("btnCopySecurityPromptMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopySecurityPromptMd"), "security"));
+  $("btnCopyApiPromptMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyApiPromptMd"), "api"));
 })();

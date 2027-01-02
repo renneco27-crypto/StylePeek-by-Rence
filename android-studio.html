@@ -689,9 +689,12 @@
         </button>
       </nav>
 
-      <div style="padding:10px 4px 6px;border-top:1px solid #222226;margin-top:8px;">
-        <button type="button" id="btnCopyAllPromptMd" style="width:100%;padding:9px 10px;border-radius:8px;border:1px solid #3F3F46;background:#1F1F23;color:#F4F4F5;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;" title="Copies one prompt divided into Part 1: Security & Part 2: API Calling (only ticked features)">
-          Copy Agent Prompt (.MD)
+      <div style="padding:10px 4px 6px;border-top:1px solid #222226;margin-top:8px;display:flex;flex-direction:column;gap:6px;">
+        <button type="button" id="btnCopySecurityPromptMd" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #3F3F46;background:#1F1F23;color:#F4F4F5;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;" title="Copies Security Prompt (.MD): OAuth-only DB, receiver-only .env, WAF/Turnstile & RLS">
+          Copy Security Prompt (.MD)
+        </button>
+        <button type="button" id="btnCopyApiPromptMd" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid #3F3F46;background:#1F1F23;color:#F4F4F5;font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;" title="Copies API Calling Prompt (.MD): Render Python routes, SWR IndexedDB, and ticked native bridges">
+          Copy API Prompt (.MD)
         </button>
       </div>
       <div class="sidebar-footer">
