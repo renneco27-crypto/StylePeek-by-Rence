@@ -1573,6 +1573,18 @@
       `\`\`\``
     );
 
+    sections.push(
+      `## Modular File Architecture (No Monolith Files)\n` +
+      `- Split frontend & backend code cleanly into small, single-responsibility modules (e.g. \`api/client.js\`, \`cache/swrStore.js\`, \`notifications/bridge.js\`, \`auth/oauth.js\`, \`ui/panels/*.js\`, and separate Python route modules) instead of stuffing everything into one giant \`index.html\` or \`server.py\`.`
+    );
+
+    sections.push(
+      `## Offline SWR Caching (Facebook Pattern: IndexedDB + ETag + Logout Wipe)\n` +
+      `- **Server (\`ETag\` / \`version\`):** Include an \`ETag\` or \`version\`/\`updated_at\` field on \`GET\` JSON responses and static assets so StylePeek only replaces cached items when the server version is newer.\n` +
+      `- **Data (IndexedDB — Automatic in APK):** StylePeek's \`window.StylePeekCache\` automatically caches \`GET\` JSON responses in IndexedDB keyed by permanent ID/URL + version hash, serving the saved copy offline.\n` +
+      `- **Logout Cleanup (Mandatory):** Call \`await window.StylePeekCache?.clearOnLogout?.();\` on your sign-out button handler so personal IndexedDB records, WebStorage, and cached images are wiped before the next user signs in.`
+    );
+
     if (tickedPerms.length) {
       const permRecipes = [];
       if ($("permBluetooth")?.checked) {

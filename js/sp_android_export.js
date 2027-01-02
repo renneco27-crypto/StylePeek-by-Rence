@@ -349,6 +349,23 @@ public class OfflineResourceInterceptor {
             || urlLower.contains("/storage/v1/object/");
     }
 
+    private static boolean isCacheablePanelRequest(WebResourceRequest request, String urlLower) {
+        if (urlLower.contains("/api/") || urlLower.contains("/auth") || urlLower.contains("/login") || urlLower.contains("/logout") || urlLower.contains("/signout")) {
+            return false;
+        }
+        if (request.isForMainFrame()) return true;
+        Map<String, String> hdrs = request.getRequestHeaders();
+        String accept = hdrs != null ? String.valueOf(hdrs.get("Accept")).toLowerCase() : "";
+        return accept.contains("text/html") || urlLower.matches(".*\\\\.html?(\\\\?.*)?$");
+    }
+
+    private static String resolveFallbackMime(WebResourceRequest request, String savedMime) {
+        if (savedMime != null && !savedMime.isEmpty()) return savedMime;
+        String path = request.getUrl().getPath() != null ? request.getUrl().getPath() : "";
+        if (request.isForMainFrame() || path.isEmpty() || !path.contains(".")) return "text/html";
+        return getMimeType(path);
+    }
+
     private static WebResourceResponse handleSwrDiskCache(Context context, WebResourceRequest request) {
         String fullUrl = request.getUrl().toString();
         File cacheDir = new File(context.getCacheDir(), "sp_http_cache");
@@ -373,19 +390,18 @@ public class OfflineResourceInterceptor {
                 }
             } catch (Exception ignored) {}
 
-            // Stale-While-Revalidate: return cached image/asset immediately (0ms), check server in background
+            // Stale-While-Revalidate: return cached image/asset/HTML panel immediately (0ms), check server in background
             final String etagToCheck = savedEtag;
             SWR_POOL.execute(() -> fetchAndStoreAsset(fullUrl, dataFile, metaFile, etagToCheck));
             try {
-                return new WebResourceResponse(mime, "UTF-8", 200, "OK", getCorsHeaders(), new FileInputStream(dataFile));
+                return new WebResourceResponse(resolveFallbackMime(request, mime), "UTF-8", 200, "OK", getCorsHeaders(), new FileInputStream(dataFile));
             } catch (Exception ignored) {}
         }
 
         // First load: fetch synchronously, store to disk cache, and serve
         byte[] fresh = fetchAndStoreAsset(fullUrl, dataFile, metaFile, "");
         if (fresh != null && fresh.length > 0) {
-            String mime = getMimeType(request.getUrl().getPath() != null ? request.getUrl().getPath() : "");
-            return new WebResourceResponse(mime, "UTF-8", 200, "OK", getCorsHeaders(), new ByteArrayInputStream(fresh));
+            return new WebResourceResponse(resolveFallbackMime(request, ""), "UTF-8", 200, "OK", getCorsHeaders(), new ByteArrayInputStream(fresh));
         }
         return null;
     }
@@ -461,7 +477,8 @@ public class OfflineResourceInterceptor {
         }
 
         if (!"appassets.androidplatform.net".equals(host)) {
-            if ("GET".equalsIgnoreCase(request.getMethod()) && (urlStr.startsWith("https://") || urlStr.startsWith("http://")) && isCacheableAssetUrl(urlStr)) {
+            if ("GET".equalsIgnoreCase(request.getMethod()) && (urlStr.startsWith("https://") || urlStr.startsWith("http://"))
+                && (isCacheableAssetUrl(urlStr) || isCacheablePanelRequest(request, urlStr))) {
                 return handleSwrDiskCache(context, request);
             }
             return null;
