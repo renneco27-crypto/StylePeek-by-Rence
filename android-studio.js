@@ -1428,7 +1428,7 @@
   // Auto-run once on studio open so permissions are pre-ticked automatically!
   setTimeout(() => { runStoreComplianceScan().catch(() => {}); }, 600);
 
-  /* ── FCM + Biometric Setup Cards + Coding Agent Integration Prompt (.MD) ── */
+  /* ── Unified 2-Part Agent Prompt (.MD): Part 1 (Security) + Part 2 (API Calling & Native Bridges) ── */
   function syncPluginSetupCards() {
     const fcmOn = Boolean($("plugFcm")?.checked);
     const bioOn = Boolean($("plugBiometric")?.checked);
@@ -1514,17 +1514,51 @@
     if ($("permBluetooth")?.checked) tickedPerms.push("bluetooth");
     if (bioOn) tickedPerms.push("biometric");
 
-    const sections = [];
-    sections.push(`# ${appName} — Render Python Backend, HTML Design & Secure Supabase Prompt`);
-    sections.push(
+    const header = [
+      `# ${appName} — Master Setup Prompt (Security + API Calling)`,
+      `> Server URL: \`${renderUrl}\` | Package: \`${$("cfgPackageId")?.value.trim() || "com.example.app"}\``,
+      `> Divided into **Part 1: Security** and **Part 2: API Calling & Native Bridges** (includes ONLY ticked features).`
+    ].join("\n");
+
+    const securitySections = [];
+    securitySections.push(`# PART 1 — SECURITY`);
+    securitySections.push(
+      `## 1.1 Strict OAuth-Only Database Access & Receiver-Only Phone \`.env\`\n` +
+      `- **Phone / APK \`.env\` is RECEIVER-ONLY:** Only bundle public \`SUPABASE_URL\` + \`SUPABASE_ANON_KEY\` (never \`SUPABASE_SERVICE_ROLE_KEY\`, \`FIREBASE_SERVICE_ACCOUNT_JSON\`, or admin secrets in the APK/frontend).\n` +
+      `- **Zero Unauthenticated DB Access:** Nobody can read or write the database unless logged in and authorized via **Supabase OAuth** (\`supabase.auth.signInWithOAuth({ provider: "google" })\`).\n` +
+      `- **Mandatory OAuth Token Check:** Every request from the phone attaches \`Authorization: Bearer <session.access_token>\`. If missing, expired, or not OAuth-authenticated, BOTH the Render Python server (\`401 Unauthorized\`) and Supabase **RLS** reject database access:\n` +
+      `\`\`\`sql\n` +
+      `-- Block all anonymous/unauthenticated DB access completely:\n` +
+      `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;\n` +
+      `ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;\n\n` +
+      `-- Require logged-in Google OAuth session for BOTH reading and sending:\n` +
+      `CREATE POLICY "oauth_logged_in_read" ON notifications FOR SELECT TO authenticated\n` +
+      `  USING (auth.uid() IS NOT NULL AND (auth.jwt()->'app_metadata'->>'provider') = 'google');\n` +
+      `CREATE POLICY "oauth_logged_in_send" ON notifications FOR INSERT TO authenticated\n` +
+      `  WITH CHECK (auth.uid() IS NOT NULL AND (auth.jwt()->'app_metadata'->>'provider') = 'google');\n` +
+      `\`\`\``
+    );
+
+    if (typeof window.buildSecuritySetupPlanMd === "function") {
+      const fullSec = window.buildSecuritySetupPlanMd({
+        appName,
+        packageId: $("cfgPackageId")?.value.trim() || "com.example.app",
+        targetUrl: ($("cfgTargetUrl")?.value || renderUrl).trim()
+      });
+      securitySections.push(`## 1.2 Full Infrastructure, Cloudflare WAF, Turnstile & RLS Checklist\n\n${fullSec}`);
+    }
+
+    const apiSections = [];
+    apiSections.push(`# PART 2 — API CALLING & NATIVE ANDROID BRIDGES`);
+    apiSections.push(
       `Create this app with a **Python backend hosted on Render** at \`${renderUrl}\` and wire ONLY the ticked Android features below.\n` +
       `- **Render Base URL (give to StylePeek):** \`${renderUrl}\`\n` +
       `- **HTML Design Route:** Create and serve the mobile-first HTML/CSS design at \`${renderUrl}${pagePath}\`\n` +
       `- **JSON Endpoint (give to StylePeek):** \`${renderUrl}${notifEndpoint}\` (returns \`Content-Type: application/json\`, never remote \`<script>\` tags for UI updates)`
     );
 
-    sections.push(
-      `## Python Backend Structure (Render)\n` +
+    apiSections.push(
+      `## 2.1 Python Backend Structure (Render)\n` +
       `Build \`server.py\` (FastAPI or Python \`ThreadingHTTPServer\`) listening on \`PORT = int(os.environ.get("PORT", 8080))\` with:\n` +
       `1. \`GET ${pagePath}\` — serves the app's HTML/CSS design.\n` +
       `2. \`GET ${notifEndpoint}\` — returns JSON notifications/state (requires valid OAuth Bearer token for DB access).\n` +
@@ -1556,22 +1590,7 @@
       `\`\`\``
     );
 
-    sections.push(
-      `## Strict OAuth-Only Database Access (Receiver-Only Phone \`.env\`)\n` +
-      `- **Phone / APK \`.env\` is RECEIVER-ONLY:** Only bundle public \`SUPABASE_URL\` + \`SUPABASE_ANON_KEY\` (never \`SUPABASE_SERVICE_ROLE_KEY\`, \`FIREBASE_SERVICE_ACCOUNT_JSON\`, or admin secrets in the APK/frontend).\n` +
-      `- **Zero Unauthenticated DB Access:** Nobody can read or write the database unless logged in and authorized via **Supabase OAuth** (\`supabase.auth.signInWithOAuth({ provider: "google" })\`).\n` +
-      `- **Mandatory OAuth Token Check:** Every request from the phone attaches \`Authorization: Bearer <session.access_token>\`. If missing, expired, or not OAuth-authenticated, BOTH the Render Python server (\`401 Unauthorized\`) and Supabase **RLS** reject database access:\n` +
-      `\`\`\`sql\n` +
-      `-- Block all anonymous/unauthenticated DB access completely:\n` +
-      `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon;\n` +
-      `ALTER TABLE notifications ENABLE ROW LEVEL SECURITY;\n\n` +
-      `-- Require logged-in Google OAuth session for BOTH reading and sending:\n` +
-      `CREATE POLICY "oauth_logged_in_read" ON notifications FOR SELECT TO authenticated\n` +
-      `  USING (auth.uid() IS NOT NULL AND (auth.jwt()->'app_metadata'->>'provider') = 'google');\n` +
-      `CREATE POLICY "oauth_logged_in_send" ON notifications FOR INSERT TO authenticated\n` +
-      `  WITH CHECK (auth.uid() IS NOT NULL AND (auth.jwt()->'app_metadata'->>'provider') = 'google');\n` +
-      `\`\`\``
-    );
+    const sections = apiSections;
 
     sections.push(
       `## Modular File Architecture (No Monolith Files)\n` +
@@ -1738,7 +1757,7 @@
       );
     }
 
-    return sections.join("\n\n");
+    return [header, ...securitySections, "---", ...sections].join("\n\n");
   }
 
   async function copyAgentIntegrationMd(btnEl) {
@@ -1747,20 +1766,17 @@
       await navigator.clipboard.writeText(md);
       if (btnEl) {
         const prev = btnEl.textContent;
-        btnEl.textContent = "Copied .MD!";
+        btnEl.textContent = "Copied Security + API (.MD)!";
         setTimeout(() => { btnEl.textContent = prev; }, 1600);
       }
-      setBuildStatus("Copied focused Agent Prompt (.md) for ticked features!", "ok");
+      setBuildStatus("Copied unified 2-part Prompt (Security + API Calling)!", "ok");
     } catch {
       const a = document.createElement("a");
       a.href = URL.createObjectURL(new Blob([md], { type: "text/markdown" }));
-      a.download = "STYLEPEEK_BACKEND_INTEGRATION.md";
+      a.download = "STYLEPEEK_AGENT_PROMPT.md";
       a.click();
     }
   }
 
-  $("btnCopyAgentIntegrationMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyAgentIntegrationMd")));
-  $("btnCopyOverviewAgentMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyOverviewAgentMd")));
-  $("btnCopyPermAgentMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyPermAgentMd")));
-  $("btnCopyNotifPermMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyNotifPermMd")));
+  $("btnCopyAllPromptMd")?.addEventListener("click", () => copyAgentIntegrationMd($("btnCopyAllPromptMd")));
 })();
